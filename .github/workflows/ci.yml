@@ -320,6 +320,7 @@ jobs:
           workspaces: crates/feedparser-rs-py
 
       - name: Setup Python ${{ matrix.python }}
+        id: setup-python
         uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
@@ -332,6 +333,13 @@ jobs:
 
       - name: Run Python tests
         run: cargo make ci-test-python
+
+      - name: Run Python crate Rust unit tests
+        if: runner.os == 'Linux' && matrix.python == '3.14'
+        run: cargo test -p feedparser-rs-py --lib
+        env:
+          PYO3_PYTHON: ${{ steps.setup-python.outputs.python-path }}
+          LD_LIBRARY_PATH: ${{ env.pythonLocation }}/lib
 
   # Node.js bindings tests
   test-node:

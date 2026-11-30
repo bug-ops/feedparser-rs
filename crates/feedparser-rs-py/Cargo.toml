@@ -17,7 +17,7 @@ crate-type = ["cdylib"]
 [dependencies]
 feedparser-rs = { path = "../feedparser-rs-core" }
 jiff = { workspace = true, features = ["std"] }
-pyo3 = { workspace = true, features = ["extension-module"] }
+pyo3 = { workspace = true }
 serde_json = { workspace = true }
 
 [features]
