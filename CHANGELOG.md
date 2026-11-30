@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Breaking**: Replaced `chrono::DateTime<Utc>` with `jiff::Timestamp` on `FeedMeta`, `Entry`, `Link`, `Source`, and `util::date::parse_date` in `feedparser-rs-core` (#532). Rust callers relying on `chrono` traits (`Datelike`, `Timelike`), methods (`naive_utc()`, `timestamp()`), or `Display` (`UTC` vs `Z` suffix) must update to `jiff::Timestamp` / `jiff::tz::Offset::UTC.to_datetime(ts)`. RFC 3339 timestamps with more than 9 fractional digits now return `None`; Node.js (`f64` milliseconds) and Python (`time.struct_time` and `AutoSi` `+00:00` RFC 3339 strings) binding outputs remain compatible.
 
+### Fixed
+
+- Moved Node.js dependency overrides to `pnpm-workspace.yaml` so newer pnpm versions keep them in the lockfile (#537)
+
 ## [0.7.2] - 2026-11-01
 
 ### Security
