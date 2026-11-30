@@ -94,7 +94,7 @@ def test_autosi_0_3_6_digit_timestamps_compatible_with_fromisoformat(
     assert datetime.fromisoformat(replies_link.thr_updated) == expected_dt
 
 
-def test_atom03_created_dict_access_uses_autosi() -> None:
+def test_atom03_created_dict_access_returns_raw_string() -> None:
     atom03 = b"""<?xml version="1.0" encoding="utf-8"?>
     <feed version="0.3" xmlns="http://purl.org/atom/ns#">
       <title>Atom 0.3</title>
@@ -109,10 +109,9 @@ def test_atom03_created_dict_access_uses_autosi() -> None:
     entry = result.entries[0]
 
     assert entry.created == "2025-01-15T14:30:00.123+02:00"
-    assert entry["created"] == "2025-01-15T12:30:00.123+00:00"
-    assert datetime.fromisoformat(entry["created"]) == datetime(
-        2025, 1, 15, 12, 30, 0, 123_000, tzinfo=timezone.utc
-    )
+    assert entry["created"] == entry.created
+    assert entry.get("created") == entry.created
+    assert dict(entry.items())["created"] == entry.created
 
 
 def test_date_formats_offset_preservation_and_invalid_edge_cases() -> None:

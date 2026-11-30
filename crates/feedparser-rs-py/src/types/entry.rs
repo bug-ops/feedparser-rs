@@ -766,8 +766,8 @@ impl PyEntry {
                 .unbind()),
             "created" => Ok(self
                 .inner
-                .created
-                .map(timestamp_to_rfc3339)
+                .created_str
+                .as_deref()
                 .into_pyobject(py)?
                 .into_any()
                 .unbind()),
@@ -1232,5 +1232,43 @@ impl PyEntry {
                 Err(PyKeyError::new_err(format!("'{}'", key)))
             }
         }
+    }
+}
+
+// Rust-side because no core parser populates `expired`, so pytest cannot reach the `Some` path.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jiff::Timestamp;
+
+    #[test]
+    fn test_expired_some_is_exposed_by_attribute_and_dict_access() -> PyResult<()> {
+        Python::initialize();
+        Python::attach(|py| {
+            let core = CoreEntry {
+                expired: Some(Timestamp::constant(1_736_944_200, 123_000_000)),
+                ..CoreEntry::default()
+            };
+            let entry = PyEntry::from_core(py, core)?;
+            let expected = "2025-01-15T12:30:00.123+00:00";
+
+            assert_eq!(entry.expired().as_deref(), Some(expected));
+            assert_eq!(
+                entry.__getitem__(py, "expired")?.extract::<String>(py)?,
+                expected
+            );
+
+            let parsed = [
+                entry.expired_parsed(py)?,
+                Some(entry.__getitem__(py, "expired_parsed")?),
+            ];
+            for value in parsed {
+                let fields = value
+                    .map(|v| v.extract::<(i32, i32, i32, i32, i32, i32, i32, i32, i32)>(py))
+                    .transpose()?;
+                assert_eq!(fields, Some((2025, 1, 15, 12, 30, 0, 2, 15, 0)));
+            }
+            Ok(())
+        })
     }
 }

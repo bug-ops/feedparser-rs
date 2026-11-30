@@ -2257,3 +2257,25 @@ impl From<CorePodcastIntegrity> for PodcastIntegrity {
         }
     }
 }
+
+// Rust-side because no core parser populates `expired`, so JS tests cannot reach the `Some` path.
+#[cfg(test)]
+mod entry_conversion_tests {
+    use super::{CoreEntry, Entry, Timestamp};
+
+    #[test]
+    fn converts_some_expired_to_string_and_millis() {
+        let core = CoreEntry {
+            expired: Some(Timestamp::constant(1_736_944_200, 123_000_000)),
+            ..CoreEntry::default()
+        };
+
+        let entry = Entry::from(core);
+
+        assert_eq!(
+            entry.expired.as_deref(),
+            Some("2025-01-15T12:30:00.123+00:00")
+        );
+        assert_eq!(entry.expired_parsed, Some(1_736_944_200_123.0));
+    }
+}
