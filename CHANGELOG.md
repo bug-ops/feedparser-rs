@@ -10,11 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 
 - Migrated from unmaintained `chrono` (`0.4.45`, [RUSTSEC-2026-0543](https://rustsec.org/advisories/RUSTSEC-2026-0543)) to `jiff` `1.0.3` (`default-features = false`) across `feedparser-rs`, `feedparser-rs-node`, and `feedparser-rs-py`, removing the temporary `RUSTSEC-2026-0543` ignore entry from `deny.toml` (#532).
-- Updated locked `glob` to 13.0.7 in the Node bindings dev tree (GHSA-3g3m-2fjr-6pw4) (#539)
+- Updated locked `glob` to 13.0.7 in the Node bindings dev tree (GHSA-3g3m-2fjr-6pw4) (#550)
 
 ### Changed
 
-- **Breaking (Python)**: `entry["created"]` / `entry.get("created")` now return the raw feed date string, like `entry.created`, instead of a UTC RFC 3339 string; unparseable dates return the raw string instead of `None` (#533)
+- **Breaking (Python)**: `entry["created"]` / `entry.get("created")` now return the raw feed date string, like `entry.created`, instead of a UTC RFC 3339 string; unparseable dates return the raw string instead of `None` (#550)
 - **Breaking**: Replaced `chrono::DateTime<Utc>` with `jiff::Timestamp` on `FeedMeta`, `Entry`, `Link`, `Source`, and `util::date::parse_date` in `feedparser-rs-core` (#532). Rust callers relying on `chrono` traits (`Datelike`, `Timelike`), methods (`naive_utc()`, `timestamp()`), or `Display` (`UTC` vs `Z` suffix) must update to `jiff::Timestamp` / `jiff::tz::Offset::UTC.to_datetime(ts)`. RFC 3339 timestamps with more than 9 fractional digits now return `None`; Node.js (`f64` milliseconds) and Python (`time.struct_time` and `AutoSi` `+00:00` RFC 3339 strings) binding outputs remain compatible.
 
 ### Fixed
