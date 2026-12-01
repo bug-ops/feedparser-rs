@@ -1,0 +1,118 @@
+---
+aliases:
+  - XML Namespaces
+tags:
+  - sdd
+  - spec
+  - namespaces
+created: 2026-12-01
+status: permanent
+related:
+  - "[[constitution]]"
+  - "[[core-parsing/spec]]"
+---
+
+# Feature: XML Namespace Extensions
+
+> [!info]
+> iTunes and Podcast 2.0 are in [[podcast/spec]].
+
+## 1. Overview
+
+Map common XML extension vocabularies to typed fields.
+
+## 2. User Stories
+
+### US-001: Use extension metadata
+
+AS A consumer I WANT Dublin Core, Media RSS, geo, licence and threading data on the common
+types SO THAT I need no second XML pass.
+
+## 3. Functional Requirements
+
+### FR-001
+
+WHEN `xmlns` declarations are read THE SYSTEM SHALL record them in `ParsedFeed::namespaces`
+(default namespace under `""`).
+
+**Priority**: must
+
+### FR-002
+
+WHEN a vocabulary below appears THE SYSTEM SHALL populate the listed fields.
+
+| Vocabulary | Elements | Fields | RSS 2.0 | Atom | RSS 1.0 |
+|------------|----------|--------|---------|------|---------|
+| Dublin Core `dc:` | creator, date, subject, description, publisher, rights, title, language, identifier, contributor | `dc_*`, and fallbacks into common fields | yes | yes | yes |
+| Content `content:encoded` | encoded | `Entry::content` | yes | yes | yes |
+| Syndication `sy:`/`syn:` | updatePeriod, updateFrequency, updateBase | `FeedMeta::syndication` | yes | no | yes |
+| Media RSS `media:` | content, group, thumbnail, title, description, keywords, category, rating, credit, copyright | `media_*`, tags, enclosures | yes | yes | no |
+| GeoRSS `georss:` incl. GML `where` | point, line, polygon, box, where | `r#where` (`GeoLocation`) | yes | yes | yes |
+| W3C Geo `geo:` | lat, long | `geo_lat`, `geo_long`, `where` | yes | yes | yes |
+| Creative Commons | `creativeCommons:license`, `license` elements (RSS 2.0); `link rel="license"` (Atom) | `license` | yes | yes | no |
+| Threading `thr:` | in-reply-to, total, link count/updated | `in_reply_to`, `thr_total`, `Link::thr_*` | yes | yes | yes |
+| Slash, WFW | comments, hit_parade, commentRss | `slash_*`, `wfw_comment_rss` | yes | yes | no |
+
+**Priority**: must
+
+### FR-003
+
+WHEN Dublin Core or Media RSS (and prefixed iTunes) use a non-standard prefix bound to the
+canonical URI THE SYSTEM SHALL still recognize them. The other vocabularies are matched by
+literal prefix. The public handlers in `namespace/cc.rs` are not called by any parser.
+
+**Priority**: should
+
+### FR-004
+
+WHEN GML coordinates are given THE SYSTEM SHALL honour `srsName` axis order for geographic
+EPSG codes and `srsDimension`; a coordinate count that does not match the dimension SHALL set
+`bozo`. Envelope and MultiSurface forms are supported.
+
+**Priority**: should
+
+## 4. Non-Functional Requirements
+
+### NFR-REL-001
+
+Unknown elements are skipped without setting `bozo`, within the nesting limit.
+
+## 5. Data Model
+
+`SyndicationMeta`, `UpdatePeriod`, `GeoLocation` (`GeoType`, coordinates, `srs_name`),
+`InReplyTo`, `MediaContent`, `MediaThumbnail`, `MediaCredit`, `MediaCopyright`, `MediaRating`.
+
+## 6. Edge Cases
+
+| Scenario | Behaviour |
+|----------|-----------|
+| Invalid coordinates | No location is produced |
+| Dublin Core value where a native value exists | Native `title`, summary, language, id are kept |
+| Unresolvable entity inside a geometry | `bozo` |
+
+## 7. Success Criteria
+
+`namespace_integration.rs`, `namespace_edge_cases.rs`, `test_georss_cc_namespaces.rs`,
+`test_media_namespace.rs`, `test_slash_wfw_namespaces.rs`, `test_thr_namespace.rs` and
+`test_threading_namespace.rs` pass.
+
+## 8. Agent Boundaries
+
+### Always
+- Use the helpers in `parser/common.rs` for tag matching.
+
+### Ask First
+- Adding a vocabulary or changing public field types.
+
+### Never
+- Parse dates outside `parse_date`.
+
+## 9. Known Discrepancies and Open Items
+
+- Dublin Core, Content and Media RSS handlers do not apply collection limits (#554).
+- `parser/namespace_detection.rs` holds prefix types marked unused; matching helpers actually
+  live in `parser/common.rs`, although contributor instructions name the former.
+
+## See Also
+
+- [[MOC-specs]]

@@ -86,6 +86,7 @@ You are a specialized code reviewer for the feedparser-rs project with deep expe
 - [ ] All public APIs documented
 - [ ] Tests cover happy path and error cases
 - [ ] No code duplication (DRY principle)
+- [ ] Functionality changes come with the matching `specs/` update made by the `sdd` agent
 
 ### Python/Node.js Bindings Review
 - [ ] PyO3/napi-rs bindings are idiomatic

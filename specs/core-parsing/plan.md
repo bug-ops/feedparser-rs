@@ -1,0 +1,81 @@
+---
+aliases:
+  - Core Parsing Plan
+tags:
+  - sdd
+  - plan
+  - parser
+created: 2026-12-01
+status: permanent
+related:
+  - "[[core-parsing/spec]]"
+  - "[[constitution]]"
+---
+
+# Technical Plan: Core Parsing
+
+## 1. Architecture
+
+```mermaid
+graph TD
+    P[parser/mod.rs parse_with_options] --> E[util/encoding]
+    P --> D[parser/detect]
+    D --> R[parser/rss]
+    D --> R1[parser/rss10]
+    D --> A[parser/atom]
+    D --> J[parser/json]
+    R --> C[parser/common]
+    A --> C
+    R1 --> C
+    P --> S[util/sanitize sanitize_feed]
+```
+
+| Decision | Choice | Rationale |
+|----------|--------|-----------|
+| XML reading | Streaming `quick-xml` events with reused buffers | Bounded memory, tolerant recovery |
+| Shared state | `XmlCtx` and `EntryCtx` in `parser/context.rs` | Keeps signatures under the argument limit |
+| Sanitization | Post-parse pass | One place for all formats |
+| Recovery | Record bozo, skip to the closing tag | A broken field must not corrupt siblings |
+
+## 2. Project Structure
+
+```
+crates/feedparser-rs-core/src/
+  lib.rs  error.rs  limits.rs  options.rs
+  parser/{mod,detect,common,context,namespace_detection,rss,rss10,atom,json}.rs
+  types/{mod,feed,entry,common,generics,podcast,thread,version}.rs
+  compat/mod.rs
+```
+
+## 3. Testing Strategy
+
+Unit tests inside modules; integration tests in `crates/feedparser-rs-core/tests/`
+(`integration_tests.rs`, `test_rss10.rs`, `test_rss_optional_elements.rs`,
+`test_truncated_feeds.rs`, `test_adversarial_input.rs`, `test_parser_limits.rs`,
+`guid_entity_tests.rs`); fixtures in `tests/fixtures/`.
+
+## 4. Contracts
+
+| Item | Preconditions | Postconditions | Undefined behaviour |
+|------|---------------|----------------|---------------------|
+| `parse(data)` | none | Same as `parse_with_options` with `ParseOptions::default()` | none |
+| `parse_with_limits(data, limits)` | none | Defaults with the given limits | none |
+| `parse_with_options(data, options)` | none | `Ok(ParsedFeed)`; `Err(InvalidFormat)` over the size limit | none |
+| `detect_format(data)` | none | A `FeedVersion`, `Unknown` if unrecognized; never fails | JSON over 1 MiB is detected by substring (#552) |
+| `compat::normalize_version(v)` | none | Equals `v.as_str()` | none |
+| `compat::format_duration(s)` | none | `H:MM:SS` | none |
+| `compat::is_valid_version(s)` | none | Membership in a fixed list (incorrect for 0.91, #558) | none |
+
+Public items also exported at the crate root: `FeedError`, `Result`, `ParseOptions`,
+`ParserLimits`, `LimitError`, the data types, `parse_explicit`, `SyndicationMeta`,
+`UpdatePeriod`, and with feature `http` `FeedHttpClient`, `FeedHttpResponse`, `parse_url*`.
+Format-specific parser modules are private; only `detect_format`, the `parse*` functions and
+`skip_element` leave `parser`.
+
+## 5. Risks
+
+| Risk | Impact | Mitigation |
+|------|--------|------------|
+| Very large `rss.rs` and `atom.rs` | Review cost, duplication | Keep helpers small |
+| Behaviour differs between the three XML parsers | Inconsistent output | Specs state per-format support |
+| No fuzzing | Undiscovered panics | #529 |

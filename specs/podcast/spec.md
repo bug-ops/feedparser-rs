@@ -1,0 +1,172 @@
+---
+aliases:
+  - iTunes and Podcast 2.0
+  - Podcast Chat Podping ValueTimeSplit
+tags:
+  - sdd
+  - spec
+  - podcast-namespace
+created: 2026-12-01
+status: permanent
+related:
+  - "[[constitution]]"
+  - "[[core-parsing/spec]]"
+---
+
+# Feature: iTunes and Podcast 2.0
+
+## 1. Overview
+
+Expose podcast metadata from the iTunes namespace and the
+[Podcast namespace](https://github.com/Podcastindex-org/podcast-namespace/blob/main/docs/1.0.md).
+
+### Out of Scope
+
+Chat client behaviour, Podping network verification, payment execution, fetching feeds referenced
+by `remoteItem`, `podcast:liveItem` (not parsed).
+
+## 2. User Stories
+
+### US-001: Podcast app metadata
+
+AS A podcast app developer I WANT typed episode and show metadata SO THAT I can render them.
+
+### US-002: Value-for-value
+
+AS A payment-capable app developer I WANT `podcast:value` recipients and time splits SO THAT I
+can route payments by playback window.
+
+```
+GIVEN a podcast:value with a valueTimeSplit holding valueRecipient children and another holding a remoteItem
+WHEN parsed from RSS 2.0
+THEN time_splits has two entries with recipients and remote_item respectively
+```
+
+## 3. Functional Requirements
+
+### FR-001
+
+WHEN iTunes elements appear in RSS 2.0 or Atom THE SYSTEM SHALL populate `ItunesFeedMeta`
+(author, owner, categories with subcategory, explicit, image, keywords, type, complete,
+new-feed-url, subtitle, summary, block) and `ItunesEntryMeta` (title, author, duration,
+explicit, image, episode, season, episodeType, subtitle, summary). RSS 1.0 parses no iTunes
+elements.
+
+**Priority**: must
+
+### FR-002
+
+WHEN `itunes:explicit` is `yes`, `true` or `explicit` (case-insensitive) THE SYSTEM SHALL
+report true; any other value reports no value.
+
+**Priority**: must
+
+### FR-003
+
+WHEN iTunes `subtitle` or `summary` are non-empty THE SYSTEM SHALL promote them to the common
+`subtitle` and `summary`, independently of element order. In RSS 2.0 a channel `itunes:image`
+overrides `image`, and the author falls back to `itunes:owner` name, then `itunes:author`, when
+`managingEditor` is absent.
+
+**Priority**: should
+
+### FR-004
+
+WHEN parsing an RSS 2.0 channel THE SYSTEM SHALL populate `PodcastMeta` from `guid`, `funding`,
+`person`, `value`, `medium`, `locked` (with `owner`), `location`, `podroll`/`remoteItem`, `txt`,
+`updateFrequency`, `follow`, `chat` and `podping`.
+
+**Priority**: must
+
+### FR-005
+
+WHEN parsing an RSS 2.0 item THE SYSTEM SHALL populate `PodcastEntryMeta` (and
+`podcast_transcripts`, `podcast_persons`) from `transcript`, `person` (default role `host`),
+`chapters`, `soundbite`, `medium`, `season`, `episode`, `alternateEnclosure` (with `source` and
+`integrity`), `value`, `location`, `socialInteract`, `txt`, `follow` and `chat`.
+
+**Priority**: must
+
+### FR-006
+
+WHEN `podcast:chat` lacks a non-empty `server` or `protocol` THE SYSTEM SHALL skip it without
+`bozo`. Channel and item chats are kept separately; several per level are collected.
+
+**Priority**: must
+
+### FR-007
+
+WHEN channel `podcast:podping` has `usesPodping` equal to `true` or `false` (case-insensitive)
+THE SYSTEM SHALL set `podping_uses_podping`; the first valid occurrence wins; anything else
+leaves it unset without `bozo`.
+
+**Priority**: must
+
+### FR-008
+
+WHEN `podcast:value` contains `valueTimeSplit` THE SYSTEM SHALL record `start_time` and
+`duration` (both required, finite `f64`), `remote_start_time` (default 0), `remote_percentage`
+(default 100, clamped to 0..100), recipients and the first `remoteItem`. A split without the
+required attributes is skipped without `bozo`. Recipients and `remoteItem` are both kept if a
+feed supplies both.
+
+**Priority**: must
+
+### FR-009
+
+WHEN a podcast collection reaches its `max_podcast_*` or `max_value_recipients` limit THE SYSTEM
+SHALL ignore further elements without `bozo`.
+
+**Priority**: must
+
+## 4. Non-Functional Requirements
+
+### NFR-REL-001
+
+Malformed podcast elements are skipped; they never cause a panic.
+
+## 5. Data Model
+
+Types in `types/podcast.rs`. Notable: `PodcastValue { type_, method, suggested, recipients,
+time_splits }`, `PodcastValueTimeSplit`, `PodcastChat { server, protocol, account_id, space }`.
+
+## 6. Edge Cases
+
+| Scenario | Behaviour |
+|----------|-----------|
+| Self-closing `<podcast:valueTimeSplit .../>` | Skipped even with `startTime` and `duration` |
+| Split with start and end tags but no children | Kept with empty recipients |
+| Feed binds the namespace to another prefix | Ignored (#557) |
+| `podcast:` elements in Atom or RSS 1.0 | Ignored (#557) |
+
+## 7. Success Criteria
+
+`test_podcast_namespace.rs`, parser unit tests and the binding tests pass.
+
+## 8. Agent Boundaries
+
+### Always
+- Add a `ParserLimits` field for every new podcast collection.
+- Expose new data in both bindings.
+
+### Ask First
+- Changing numeric types or public struct shapes.
+
+### Never
+- Fetch anything referenced by a feed during parsing.
+
+## 9. Known Discrepancies and Open Items
+
+- The former draft 001 assumed namespace-URI detection; the code matches the literal prefix.
+- The draft required a childless split to be kept; the self-closing form is dropped.
+- The draft's open questions are resolved: `f64` fields; limits `max_podcast_chat` and
+  `max_podcast_value_time_splits`; both recipients and `remoteItem` parsed. Item-level
+  `podcast:value` was added later (#466).
+- [NEEDS CLARIFICATION: whether `podcast:liveItem` support is wanted.]
+- `PodcastMeta::transcripts` exists but no parser fills it; channel-level `podcast:transcript` is
+  ignored. [NEEDS CLARIFICATION: parse it or remove the field.]
+- Podcast text fields are not HTML-sanitized (see [[safety/spec]]).
+
+## See Also
+
+- [[MOC-specs]]

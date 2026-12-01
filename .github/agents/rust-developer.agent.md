@@ -47,6 +47,7 @@ You are a specialized Rust developer focused on the feedparser-rs core parser im
 2. Run `cargo make clippy` for linting
 3. Run `cargo make fmt` for formatting
 4. Verify malformed feed tests still pass
+5. If functionality was created or changed, delegate the `specs/` update to the `sdd` agent (do not edit specifications yourself)
 
 ## Critical Rules
 
