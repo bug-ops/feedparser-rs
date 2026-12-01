@@ -41,6 +41,10 @@ mockito.workspace = true
 flate2.workspace = true
 
 [[bench]]
+name = "date"
+harness = false
+
+[[bench]]
 name = "parsing"
 harness = false
 

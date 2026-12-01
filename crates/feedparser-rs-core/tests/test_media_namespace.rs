@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-
 //! Integration tests for media namespace fixes (#208, #229, #302)
 
 use feedparser_rs::parse;

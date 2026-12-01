@@ -1,3 +1,5 @@
+//! `PyO3` bindings exposing the `feedparser-rs` core as the `feedparser_rs` Python module.
+
 use pyo3::prelude::*;
 use pyo3::types::PyModule;
 
@@ -12,6 +14,10 @@ use limits::PyParserLimits;
 use types::PyParsedFeed;
 
 #[pymodule]
+#[expect(
+    clippy::used_underscore_items,
+    reason = "the leading underscore is the maturin `module-name`; `PyO3` calls it by that name"
+)]
 fn _feedparser_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(parse, m)?)?;
     m.add_function(wrap_pyfunction!(parse_with_limits, m)?)?;
@@ -67,7 +73,7 @@ fn _feedparser_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
 /// # Arguments
 ///
 /// * `source` - URL string, feed content string, or bytes
-/// * `etag` - Optional ETag from previous fetch (for URLs with conditional GET)
+/// * `etag` - Optional `ETag` from previous fetch (for URLs with conditional GET)
 /// * `modified` - Optional Last-Modified timestamp (for URLs with conditional GET)
 /// * `user_agent` - Optional custom User-Agent header (for URLs)
 ///
@@ -99,7 +105,6 @@ fn _feedparser_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
 /// ```
 #[pyfunction]
 #[pyo3(signature = (source, /, etag=None, modified=None, user_agent=None, sanitize_html=true, resolve_relative_uris=true))]
-#[allow(clippy::fn_params_excessive_bools)]
 fn parse(
     py: Python<'_>,
     source: &Bound<'_, PyAny>,
@@ -121,17 +126,17 @@ fn parse(
     )
 }
 
-/// Parse with custom resource limits for DoS protection
+/// Parse with custom resource limits for `DoS` protection
 ///
 /// Like `parse()` but allows specifying custom limits for untrusted feeds.
 ///
 /// # Arguments
 ///
 /// * `source` - URL string, feed content string, or bytes
-/// * `etag` - Optional ETag from previous fetch (for URLs)
+/// * `etag` - Optional `ETag` from previous fetch (for URLs)
 /// * `modified` - Optional Last-Modified timestamp (for URLs)
 /// * `user_agent` - Optional custom User-Agent header (for URLs)
-/// * `limits` - Optional parser limits for DoS protection
+/// * `limits` - Optional parser limits for `DoS` protection
 /// * `sanitize_html` - Sanitize HTML in feed entries to prevent XSS (default: True)
 /// * `resolve_relative_uris` - Resolve relative URLs against the feed's base URL (default: True)
 ///
@@ -153,7 +158,10 @@ fn parse(
 /// ```
 #[pyfunction]
 #[pyo3(signature = (source, /, etag=None, modified=None, user_agent=None, limits=None, sanitize_html=true, resolve_relative_uris=true))]
-#[allow(clippy::fn_params_excessive_bools)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each parameter is a keyword argument of the Python signature"
+)]
 fn parse_with_limits(
     py: Python<'_>,
     source: &Bound<'_, PyAny>,
@@ -177,7 +185,10 @@ fn parse_with_limits(
 }
 
 /// Internal parse function that handles both URL and content sources
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "forwards the keyword arguments of the Python signature one to one"
+)]
 fn parse_internal(
     py: Python<'_>,
     source: &Bound<'_, PyAny>,
@@ -188,7 +199,7 @@ fn parse_internal(
     sanitize_html: bool,
     resolve_relative_uris: bool,
 ) -> PyResult<PyParsedFeed> {
-    let parser_limits = limits.map(|l| l.to_core_limits()).unwrap_or_default();
+    let parser_limits = limits.map_or_default(limits::PyParserLimits::to_core_limits);
     let options = core::ParseOptions {
         limits: parser_limits,
         sanitize_html,
@@ -250,12 +261,12 @@ fn detect_format(source: &Bound<'_, PyAny>) -> PyResult<String> {
 /// Parse feed from HTTP/HTTPS URL with conditional GET support
 ///
 /// Fetches the feed from the given URL and parses it. Supports conditional GET
-/// using ETag and Last-Modified headers for bandwidth-efficient caching.
+/// using `ETag` and Last-Modified headers for bandwidth-efficient caching.
 ///
 /// # Arguments
 ///
 /// * `url` - HTTP or HTTPS URL to fetch
-/// * `etag` - Optional ETag from previous fetch for conditional GET
+/// * `etag` - Optional `ETag` from previous fetch for conditional GET
 /// * `modified` - Optional Last-Modified timestamp from previous fetch
 /// * `user_agent` - Optional custom User-Agent header
 ///
@@ -264,7 +275,7 @@ fn detect_format(source: &Bound<'_, PyAny>) -> PyResult<String> {
 /// Returns a `FeedParserDict` with HTTP metadata fields populated:
 /// - `status`: HTTP status code (200, 304, etc.)
 /// - `href`: Final URL after redirects
-/// - `etag`: ETag header value (for next request)
+/// - `etag`: `ETag` header value (for next request)
 /// - `modified`: Last-Modified header value (for next request)
 /// - `headers`: Full HTTP response headers
 ///
@@ -293,7 +304,6 @@ fn detect_format(source: &Bound<'_, PyAny>) -> PyResult<String> {
 #[cfg(feature = "http")]
 #[pyfunction]
 #[pyo3(signature = (url, etag=None, modified=None, user_agent=None, sanitize_html=true, resolve_relative_uris=true))]
-#[allow(clippy::fn_params_excessive_bools)]
 fn parse_url(
     py: Python<'_>,
     url: &str,
@@ -315,7 +325,7 @@ fn parse_url(
 
 /// Parse feed from URL with custom resource limits
 ///
-/// Like `parse_url` but allows specifying custom limits for DoS protection.
+/// Like `parse_url` but allows specifying custom limits for `DoS` protection.
 ///
 /// # Examples
 ///
@@ -331,7 +341,10 @@ fn parse_url(
 #[cfg(feature = "http")]
 #[pyfunction]
 #[pyo3(signature = (url, etag=None, modified=None, user_agent=None, limits=None, sanitize_html=true, resolve_relative_uris=true))]
-#[allow(clippy::fn_params_excessive_bools)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each parameter is a keyword argument of the Python signature"
+)]
 fn parse_url_with_limits(
     py: Python<'_>,
     url: &str,
@@ -342,7 +355,7 @@ fn parse_url_with_limits(
     sanitize_html: bool,
     resolve_relative_uris: bool,
 ) -> PyResult<PyParsedFeed> {
-    let parser_limits = limits.map(|l| l.to_core_limits()).unwrap_or_default();
+    let parser_limits = limits.map_or_default(limits::PyParserLimits::to_core_limits);
     let options = core::ParseOptions {
         limits: parser_limits,
         sanitize_html,

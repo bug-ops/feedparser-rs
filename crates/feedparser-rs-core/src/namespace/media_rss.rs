@@ -57,7 +57,6 @@ pub const MEDIA_NAMESPACE: &str = "http://search.yahoo.com/mrss/";
 /// assert_eq!(content.url, "https://example.com/video.mp4");
 /// ```
 #[derive(Debug, Clone, Default, PartialEq)]
-#[allow(clippy::derive_partial_eq_without_eq)]
 pub struct MediaContent {
     /// URL of the media object (url attribute)
     ///

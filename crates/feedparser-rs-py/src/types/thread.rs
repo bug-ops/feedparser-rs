@@ -13,7 +13,7 @@ pub struct PyInReplyTo {
 }
 
 impl PyInReplyTo {
-    pub fn from_core(core: CoreInReplyTo) -> Self {
+    pub const fn from_core(core: CoreInReplyTo) -> Self {
         Self { inner: core }
     }
 }
@@ -91,8 +91,7 @@ impl PyInReplyTo {
                 .into_any()
                 .unbind()),
             _ => Err(PyKeyError::new_err(format!(
-                "'InReplyTo' has no key '{}'",
-                key
+                "'InReplyTo' has no key '{key}'"
             ))),
         }
     }

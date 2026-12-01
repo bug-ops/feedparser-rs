@@ -1,4 +1,3 @@
-#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 // Regression guard for issue #456/#460: parser helpers were refactored to keep
 // every function under clippy's default 7-argument threshold via XmlCtx/EntryCtx/*Ctx
 // context structs. `forbid` (not `deny`) so a future `#[allow(clippy::too_many_arguments)]`
@@ -321,6 +320,11 @@ pub fn parse_url_with_limits(
 /// Like `parse_url` but allows specifying HTML sanitization, relative URI
 /// resolution, and resource limits via [`ParseOptions`].
 ///
+/// The `charset` of the response `Content-Type` takes part in decoding: it ranks
+/// below a byte order mark and above the XML declaration, is ignored for JSON
+/// bodies, and gives way to UTF-8 or the XML declaration (setting `bozo`) when the
+/// bytes contradict it.
+///
 /// # Errors
 ///
 /// Returns `FeedError::Http` if the request fails or `FeedError::Parse` if parsing fails.
@@ -378,22 +382,33 @@ pub fn parse_url_with_options(
         });
     }
 
-    let mut feed = parse_with_options(&response.body, options)?;
+    feed_from_response(response, options)
+}
+
+/// Parses a successful response and carries its HTTP metadata into the feed.
+#[cfg(feature = "http")]
+fn feed_from_response(response: FeedHttpResponse, options: &ParseOptions) -> Result<ParsedFeed> {
+    let mut feed =
+        parser::parse_with_content_type(&response.body, response.content_type.as_deref(), options)?;
 
     feed.status = Some(response.status);
     feed.href = Some(response.url);
     feed.etag = response.etag;
     feed.modified = response.last_modified;
-    #[cfg(feature = "http")]
-    {
-        feed.headers = Some(response.headers);
-    }
-
-    if let Some(http_encoding) = response.encoding {
-        feed.encoding = http_encoding;
-    }
+    feed.headers = Some(response.headers);
 
     Ok(feed)
+}
+
+/// Parse `data` as if served with `content_type`; entry point of the `encoding` fuzz target.
+///
+/// # Errors
+///
+/// Same as [`parse_with_options`].
+#[cfg(fuzzing)]
+#[doc(hidden)]
+pub fn fuzz_parse_with_content_type(data: &[u8], content_type: Option<&str>) -> Result<ParsedFeed> {
+    parser::parse_with_content_type(data, content_type, &ParseOptions::default())
 }
 
 #[cfg(test)]
@@ -427,5 +442,64 @@ mod tests {
     fn test_feed_version_display() {
         assert_eq!(FeedVersion::Rss20.to_string(), "rss20");
         assert_eq!(FeedVersion::Atom10.to_string(), "atom10");
+    }
+
+    #[cfg(feature = "http")]
+    fn response(content_type: &str, body: &[u8]) -> FeedHttpResponse {
+        FeedHttpResponse {
+            status: 200,
+            url: "https://example.com/final.xml".to_string(),
+            headers: std::collections::HashMap::from([(
+                "content-type".to_string(),
+                content_type.to_string(),
+            )]),
+            body: body.to_vec(),
+            etag: Some("\"v1\"".to_string()),
+            last_modified: Some("Mon, 01 Jan 2024 00:00:00 GMT".to_string()),
+            content_type: Some(content_type.to_string()),
+        }
+    }
+
+    #[cfg(feature = "http")]
+    #[test]
+    fn test_feed_from_response_decodes_with_header_charset() -> Result<()> {
+        let body = b"<rss version=\"2.0\"><channel><title>\xF0\xD2\xC9\xD7\xC5\xD4</title></channel></rss>";
+        let content_type = "application/rss+xml; charset=koi8-r";
+        let feed = feed_from_response(response(content_type, body), &ParseOptions::default())?;
+
+        assert_eq!(feed.feed.title.as_deref(), Some("Привет"));
+        assert_eq!(feed.encoding, "koi8-r");
+        assert!(!feed.bozo);
+        assert_eq!(feed.status, Some(200));
+        assert_eq!(feed.href.as_deref(), Some("https://example.com/final.xml"));
+        assert_eq!(feed.etag.as_deref(), Some("\"v1\""));
+        assert_eq!(
+            feed.modified.as_deref(),
+            Some("Mon, 01 Jan 2024 00:00:00 GMT")
+        );
+        assert_eq!(
+            feed.headers
+                .and_then(|headers| headers.get("content-type").cloned())
+                .as_deref(),
+            Some(content_type)
+        );
+        Ok(())
+    }
+
+    #[cfg(feature = "http")]
+    #[test]
+    fn test_feed_from_response_reports_encoding_used_not_header_label() -> Result<()> {
+        let body = "<rss version=\"2.0\"><channel><title>héllo</title></channel></rss>";
+        for label in ["no-such-label", "iso-2022-kr"] {
+            let content_type = format!("text/xml; charset={label}");
+            let feed = feed_from_response(
+                response(&content_type, body.as_bytes()),
+                &ParseOptions::default(),
+            )?;
+
+            assert_eq!(feed.encoding, "utf-8", "{label}");
+            assert_eq!(feed.feed.title.as_deref(), Some("héllo"), "{label}");
+        }
+        Ok(())
     }
 }

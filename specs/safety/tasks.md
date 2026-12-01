@@ -20,11 +20,12 @@ related:
 - [x] T002: Wire `ParseOptions` and sanitization into all entry points (FR-001 to FR-004) (#438)
 - [x] T003: HTML nesting and tag-count guard (FR-005)
 - [x] T004: SSRF validation and safe resolution (FR-008, FR-009) (#436)
+- [x] T006: Fuzz targets and CI workflow (NFR-REL-001) (#529)
 
 ## Open
 
 - [ ] T005: Enforce all collection limits (#554)
-- [ ] T006: Fuzz targets (#529)
+- [ ] T007: Check the input size before decoding (#577)
 
 ## See Also
 

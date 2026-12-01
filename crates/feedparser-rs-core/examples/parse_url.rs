@@ -74,8 +74,8 @@ fn simple_fetch_example() -> Result<(), Box<dyn std::error::Error>> {
             }
 
             if let Some(subtitle) = &feed.feed.subtitle {
-                let preview = if subtitle.len() > 100 {
-                    format!("{}...", &subtitle[..100])
+                let preview = if subtitle.chars().count() > 100 {
+                    format!("{}...", subtitle.chars().take(100).collect::<String>())
                 } else {
                     subtitle.clone()
                 };
@@ -112,7 +112,10 @@ fn simple_fetch_example() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-#[allow(clippy::unnecessary_wraps)]
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "same signature as the other examples called from `main`"
+)]
 fn conditional_get_example() -> Result<(), Box<dyn std::error::Error>> {
     println!("Example 2: Conditional GET with Caching");
     println!("{}", "-".repeat(40));

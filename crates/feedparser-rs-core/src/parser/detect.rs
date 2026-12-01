@@ -95,7 +95,7 @@ fn has_netscape_rss091_doctype(data: &[u8]) -> bool {
     let probe = &data[..data.len().min(512)];
     // The canonical Netscape DOCTYPE system identifier
     probe
-        .windows(b"Netscape Communications".len())
+        .array_windows()
         .any(|w| w == b"Netscape Communications")
 }
 

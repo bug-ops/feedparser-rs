@@ -1,4 +1,4 @@
-#![allow(missing_docs)]
+//! Parsing throughput benchmarks.
 
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use feedparser_rs::parse;

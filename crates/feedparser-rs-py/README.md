@@ -55,6 +55,8 @@ for entry in d.entries:
 
 > **Note:** Date fields like `published_parsed` return `time.struct_time` for feedparser compatibility.
 
+**Note:** The `published`, `updated` and `created` strings hold the raw value from the feed. `expired`, `dc_date` and `thr_updated` are normalized to RFC 3339 in UTC. `entry["created"]` and `entry.get("created")` return the same string as `entry.created`, including dates that cannot be parsed. Use `created_parsed` for the parsed value.
+
 ### Fetching from URL
 
 ```python
@@ -77,6 +79,33 @@ d = feedparser_rs.parse_with_limits("https://example.com/feed.xml", limits=limit
 ```
 
 > **Tip:** URL fetching supports automatic compression (gzip, deflate, brotli) and follows redirects.
+
+### Character Encoding
+
+The parser picks the encoding in this order:
+
+1. Byte order mark
+2. `charset` of the HTTP `Content-Type` header (URL fetches only; ignored for JSON bodies)
+3. XML declaration
+4. UTF-8
+
+Unknown labels, and labels that map to the WHATWG `replacement` encoding (such as `iso-2022-kr`), are skipped.
+
+`d.encoding` reports the encoding that decoded the document, as a lowercase WHATWG name: a feed declared as `iso-8859-1` reports `windows-1252`. The bytes can overrule the chosen label. The parser rejects it if:
+
+- the label names a single-byte encoding, and the body contains non-ASCII bytes that are valid UTF-8
+- the label names UTF-16, there is no BOM, and the body starts (after any ASCII whitespace) with a single-byte `<`
+
+When the label is rejected, or decoding with it fails, the parser tries in turn:
+
+1. UTF-8, if the body is valid UTF-8
+2. The XML declaration encoding, if there is no BOM and the body decodes with it without errors (a declaration the rules above reject is not used)
+
+If neither works, invalid sequences become U+FFFD, decoded with the chosen encoding, or with UTF-8 if the label was rejected.
+
+Documents with a UTF-16 BOM, and genuine BOM-less UTF-16 (NUL-interleaved), are decoded as UTF-16.
+
+Decoding with a fallback or replacing a byte sets `d.bozo`, and `d.bozo_exception` describes the problem (unless the parser already recorded another one).
 
 ### HTML Sanitization
 

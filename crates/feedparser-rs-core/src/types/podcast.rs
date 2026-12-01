@@ -235,7 +235,6 @@ pub struct PodcastMeta {
 /// assert_eq!(value.recipients.len(), 2);
 /// ```
 #[derive(Debug, Clone, Default, PartialEq)]
-#[allow(clippy::derive_partial_eq_without_eq)]
 pub struct PodcastValue {
     /// Payment type (type attribute): "lightning", "hive", etc.
     pub type_: String,
@@ -325,7 +324,6 @@ pub struct PodcastValueRecipient {
 /// assert_eq!(split.remote_percentage, 100.0);
 /// ```
 #[derive(Debug, Clone, PartialEq)]
-#[allow(clippy::derive_partial_eq_without_eq)]
 pub struct PodcastValueTimeSplit {
     /// Start time in seconds within the episode (startTime attribute)
     pub start_time: f64,
@@ -519,7 +517,6 @@ pub struct PodcastChapters {
 /// assert_eq!(soundbite.duration, 30.0);
 /// ```
 #[derive(Debug, Clone, Default, PartialEq)]
-#[allow(clippy::derive_partial_eq_without_eq)]
 pub struct PodcastSoundbite {
     /// Start time in seconds (startTime attribute)
     pub start_time: f64,
@@ -562,7 +559,6 @@ pub struct PodcastIntegrity {
 ///
 /// Namespace: `https://podcastindex.org/namespace/1.0`
 #[derive(Debug, Clone, Default, PartialEq)]
-#[allow(clippy::derive_partial_eq_without_eq)]
 pub struct PodcastAlternateEnclosure {
     /// MIME type (type attribute, required)
     pub type_: MimeType,
@@ -915,8 +911,11 @@ mod tests {
         assert!(owner.email.is_none());
     }
 
+    #[expect(
+        clippy::redundant_clone,
+        reason = "the test checks that the clone equals the original"
+    )]
     #[test]
-    #[allow(clippy::redundant_clone)]
     fn test_itunes_category_clone() {
         let category = ItunesCategory {
             text: "Technology".to_string(),
@@ -1035,8 +1034,11 @@ mod tests {
         assert!(ae.integrity.is_none());
     }
 
+    #[expect(
+        clippy::redundant_clone,
+        reason = "the test checks that the clone equals the original"
+    )]
     #[test]
-    #[allow(clippy::redundant_clone)]
     fn test_podcast_transcript_clone() {
         let transcript = PodcastTranscript {
             url: "https://example.com/transcript.txt".to_string().into(),
@@ -1049,8 +1051,11 @@ mod tests {
         assert_eq!(cloned.transcript_type.as_deref(), Some("text/plain"));
     }
 
+    #[expect(
+        clippy::redundant_clone,
+        reason = "the test checks that the clone equals the original"
+    )]
     #[test]
-    #[allow(clippy::redundant_clone)]
     fn test_podcast_funding_clone() {
         let funding = PodcastFunding {
             url: "https://example.com/donate".to_string().into(),
@@ -1061,8 +1066,11 @@ mod tests {
         assert_eq!(cloned.message.as_deref(), Some("Support us!"));
     }
 
+    #[expect(
+        clippy::redundant_clone,
+        reason = "the test checks that the clone equals the original"
+    )]
     #[test]
-    #[allow(clippy::redundant_clone)]
     fn test_podcast_person_clone() {
         let person = PodcastPerson {
             name: "John Doe".to_string(),
@@ -1083,8 +1091,11 @@ mod tests {
         assert!(chapters.type_.is_empty());
     }
 
+    #[expect(
+        clippy::redundant_clone,
+        reason = "the test checks that the clone equals the original"
+    )]
     #[test]
-    #[allow(clippy::redundant_clone)]
     fn test_podcast_chapters_clone() {
         let chapters = PodcastChapters {
             url: "https://example.com/chapters.json".to_string().into(),
@@ -1103,8 +1114,11 @@ mod tests {
         assert!(soundbite.title.is_none());
     }
 
+    #[expect(
+        clippy::redundant_clone,
+        reason = "the test checks that the clone equals the original"
+    )]
     #[test]
-    #[allow(clippy::redundant_clone)]
     fn test_podcast_soundbite_clone() {
         let soundbite = PodcastSoundbite {
             start_time: 120.5,
@@ -1290,8 +1304,11 @@ mod tests {
         assert_eq!(meta.value.as_ref().unwrap().type_, "lightning");
     }
 
+    #[expect(
+        clippy::redundant_clone,
+        reason = "the test checks that the clone equals the original"
+    )]
     #[test]
-    #[allow(clippy::redundant_clone)]
     fn test_podcast_value_clone() {
         let value = PodcastValue {
             type_: "lightning".to_string(),

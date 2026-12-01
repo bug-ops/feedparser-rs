@@ -29,10 +29,11 @@ napi-rs `cdylib` (`src/lib.rs`, `src/error.rs`, `build.rs`); pnpm; Biome for lin
 
 ## 3. Testing Strategy
 
-`cargo make test-node`; `test-node-verify-generated` for drift.
+`cargo make test-node`; `cargo nextest run -p feedparser-rs-node --lib --all-features`;
+`test-node-verify-generated` for drift.
 
 ## 4. Risks
 
 | Risk | Impact | Mitigation |
 |------|--------|------------|
-| Rust unit tests skipped on node-only PRs | Regressions slip | #546 |
+| Rust unit tests run in one CI matrix leg only on Node-only PRs | Platform-specific regressions slip until `main` | `test-rust` on push |

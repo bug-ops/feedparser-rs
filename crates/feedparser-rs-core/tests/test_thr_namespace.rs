@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-
 //! Integration tests for RFC 4685 Atom Threading Extensions (thr: namespace)
 
 use feedparser_rs::parse;

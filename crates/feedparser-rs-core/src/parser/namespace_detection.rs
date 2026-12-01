@@ -20,8 +20,11 @@
 /// This struct stores a namespace prefix (e.g., `"dc:"`) and provides
 /// zero-cost matching against tag names. It uses `const fn` construction
 /// for compile-time initialization.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "not yet adopted by the parsers")
+)]
 #[derive(Debug, Clone, Copy)]
-#[allow(dead_code)] // Future use: Will be adopted when consolidating namespace detection
 pub struct NamespacePrefix {
     prefix: &'static [u8],
     prefix_len: usize,
@@ -37,8 +40,11 @@ impl NamespacePrefix {
     ///
     /// const CUSTOM: NamespacePrefix = NamespacePrefix::new("custom:");
     /// ```
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "not yet adopted by the parsers")
+    )]
     #[must_use]
-    #[allow(dead_code)] // Future use
     pub const fn new(prefix: &'static str) -> Self {
         let prefix_bytes = prefix.as_bytes();
         Self {
@@ -70,9 +76,12 @@ impl NamespacePrefix {
     /// assert_eq!(namespaces::DC.matches(b"content:encoded"), None);
     /// assert_eq!(namespaces::DC.matches(b"dc:"), Some("")); // Empty element name
     /// ```
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "not yet adopted by the parsers")
+    )]
     #[inline]
     #[must_use]
-    #[allow(dead_code)] // Future use
     pub fn matches<'a>(&self, tag_name: &'a [u8]) -> Option<&'a str> {
         if tag_name.starts_with(self.prefix) {
             std::str::from_utf8(&tag_name[self.prefix_len..]).ok()
@@ -100,14 +109,20 @@ impl NamespacePrefix {
     ///
     /// assert_eq!(namespaces::DC.prefix(), "dc:");
     /// ```
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "not yet adopted by the parsers")
+    )]
     #[inline]
     #[must_use]
-    #[allow(dead_code)] // Future use
     pub const fn prefix(&self) -> &'static str {
         // SAFETY: prefix is always constructed from &'static str in new(),
         // which guarantees valid UTF-8. The field is private and immutable,
         // so no external code can violate this invariant.
-        #[allow(unsafe_code)]
+        #[expect(
+            unsafe_code,
+            reason = "`prefix` is only ever built from a `&'static str` in `new`"
+        )]
         unsafe {
             std::str::from_utf8_unchecked(self.prefix)
         }
@@ -143,37 +158,52 @@ pub mod namespaces {
     /// Dublin Core namespace prefix (`dc:`)
     ///
     /// Common elements: `creator`, `publisher`, `rights`, `date`, `identifier`
-    #[allow(dead_code)] // Future use
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "not yet adopted by the parsers")
+    )]
     pub const DC: NamespacePrefix = NamespacePrefix::new("dc:");
 
     /// RSS Content Module namespace prefix (`content:`)
     ///
     /// Common elements: `encoded`
-    #[allow(dead_code)] // Future use
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "not yet adopted by the parsers")
+    )]
     pub const CONTENT: NamespacePrefix = NamespacePrefix::new("content:");
 
     /// Media RSS namespace prefix (`media:`)
     ///
     /// Common elements: `content`, `thumbnail`, `description`, `keywords`
-    #[allow(dead_code)] // Future use
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "not yet adopted by the parsers")
+    )]
     pub const MEDIA: NamespacePrefix = NamespacePrefix::new("media:");
 
     /// iTunes Podcast namespace prefix (`itunes:`)
     ///
     /// Common elements: `author`, `summary`, `explicit`, `category`, `image`
-    #[allow(dead_code)] // Future use
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "not yet adopted by the parsers")
+    )]
     pub const ITUNES: NamespacePrefix = NamespacePrefix::new("itunes:");
 
     /// Podcast 2.0 namespace prefix (`podcast:`)
     ///
     /// Common elements: `transcript`, `chapters`, `soundbite`, `person`
-    #[allow(dead_code)] // Future use
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "not yet adopted by the parsers")
+    )]
     pub const PODCAST: NamespacePrefix = NamespacePrefix::new("podcast:");
 
     /// Atom Threading Extensions namespace prefix (`thr:`)
     ///
     /// Common elements: `in-reply-to`, `total`
-    #[allow(dead_code)] // Future use
+    #[expect(dead_code, reason = "not yet adopted by the parsers")]
     pub const THR: NamespacePrefix = NamespacePrefix::new("thr:");
 }
 

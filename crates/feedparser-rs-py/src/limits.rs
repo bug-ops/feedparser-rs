@@ -1,9 +1,13 @@
 use feedparser_rs::ParserLimits as CoreParserLimits;
 use pyo3::prelude::*;
 
-/// Resource limits for feed parsing (DoS protection)
+/// Resource limits for feed parsing (`DoS` protection)
 #[pyclass(name = "ParserLimits", module = "feedparser_rs", from_py_object)]
 #[derive(Clone)]
+#[expect(
+    clippy::struct_field_names,
+    reason = "field names mirror the public Python attributes"
+)]
 pub struct PyParserLimits {
     max_feed_size_bytes: usize,
     max_entries: usize,
@@ -30,8 +34,11 @@ impl PyParserLimits {
         max_content_blocks=10,
         max_enclosures=20
     ))]
-    #[allow(clippy::too_many_arguments)]
-    fn new(
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each parameter is a keyword argument of `ParserLimits()`"
+    )]
+    const fn new(
         max_feed_size_bytes: usize,
         max_entries: usize,
         max_links_per_feed: usize,
@@ -56,47 +63,47 @@ impl PyParserLimits {
     }
 
     #[getter]
-    fn max_feed_size_bytes(&self) -> usize {
+    const fn max_feed_size_bytes(&self) -> usize {
         self.max_feed_size_bytes
     }
 
     #[getter]
-    fn max_entries(&self) -> usize {
+    const fn max_entries(&self) -> usize {
         self.max_entries
     }
 
     #[getter]
-    fn max_links_per_feed(&self) -> usize {
+    const fn max_links_per_feed(&self) -> usize {
         self.max_links_per_feed
     }
 
     #[getter]
-    fn max_links_per_entry(&self) -> usize {
+    const fn max_links_per_entry(&self) -> usize {
         self.max_links_per_entry
     }
 
     #[getter]
-    fn max_authors(&self) -> usize {
+    const fn max_authors(&self) -> usize {
         self.max_authors
     }
 
     #[getter]
-    fn max_contributors(&self) -> usize {
+    const fn max_contributors(&self) -> usize {
         self.max_contributors
     }
 
     #[getter]
-    fn max_tags(&self) -> usize {
+    const fn max_tags(&self) -> usize {
         self.max_tags
     }
 
     #[getter]
-    fn max_content_blocks(&self) -> usize {
+    const fn max_content_blocks(&self) -> usize {
         self.max_content_blocks
     }
 
     #[getter]
-    fn max_enclosures(&self) -> usize {
+    const fn max_enclosures(&self) -> usize {
         self.max_enclosures
     }
 
@@ -109,7 +116,7 @@ impl PyParserLimits {
 }
 
 impl PyParserLimits {
-    /// Convert to core ParserLimits
+    /// Convert to core `ParserLimits`
     pub(crate) fn to_core_limits(&self) -> CoreParserLimits {
         CoreParserLimits {
             max_feed_size_bytes: self.max_feed_size_bytes,

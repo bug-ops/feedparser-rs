@@ -92,8 +92,11 @@ mod tests {
         assert_eq!(a, b);
     }
 
+    #[expect(
+        clippy::redundant_clone,
+        reason = "the test checks that the clone equals the original"
+    )]
     #[test]
-    #[allow(clippy::redundant_clone)]
     fn test_in_reply_to_clone() {
         let original = InReplyTo {
             ref_: Some("tag:example.com,2024:post/1".into()),

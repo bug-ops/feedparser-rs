@@ -19,13 +19,15 @@ related:
 - [x] T001: Parse functions, limits and error mapping (FR-001 to FR-003, FR-006)
 - [x] T002: Dict and attribute access with aliases, dates (FR-004, FR-005)
 - [x] T003: Podcast and `json_extensions` exposure (FR-007) (#467, #480, #487)
+- [x] T004: Inherit workspace lints and lint in CI (NFR-MNT-001) (#543)
+- [x] T005: Split `__getitem__` dispatch (FR-004) (#545)
+- [x] T006: Drop deprecated maturin feature (NFR-POR-001) (#548)
+- [x] T007: Add the Python 3.14 classifier (NFR-POR-001) (#549)
 
 ## Open
 
-- [ ] T004: Inherit workspace lints and lint in CI (#543)
-- [ ] T005: Split `__getitem__` dispatch (#545)
-- [ ] T006: Drop deprecated maturin feature (#548)
-- [ ] T007: Add the Python 3.14 classifier (#549)
+- [ ] T008: Do not re-decode `str` input (#564)
+- [ ] T009: Build without the `http` feature (#565)
 
 ## See Also
 

@@ -438,8 +438,11 @@ impl ParserLimits {
 }
 
 /// Errors that occur when parser limits are exceeded
+#[expect(
+    missing_docs,
+    reason = "variant fields are described by the `#[error]` messages"
+)]
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[allow(missing_docs)] // Fields are self-explanatory from error messages
 pub enum LimitError {
     /// Feed size exceeds maximum allowed
     #[error("Feed size ({size} bytes) exceeds maximum ({max} bytes)")]
@@ -465,6 +468,7 @@ pub enum LimitError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::assert_matches;
 
     #[test]
     fn test_default_limits() {
@@ -498,7 +502,7 @@ mod tests {
         let limits = ParserLimits::default();
         let result = limits.check_feed_size(200 * 1024 * 1024);
         assert!(result.is_err());
-        assert!(matches!(result, Err(LimitError::FeedTooLarge { .. })));
+        assert_matches!(result, Err(LimitError::FeedTooLarge { .. }));
     }
 
     #[test]
@@ -516,7 +520,7 @@ mod tests {
         let limits = ParserLimits::default();
         let result = limits.check_collection_size(10_001, limits.max_entries, "entries");
         assert!(result.is_err());
-        assert!(matches!(result, Err(LimitError::CollectionTooLarge { .. })));
+        assert_matches!(result, Err(LimitError::CollectionTooLarge { .. }));
     }
 
     #[test]
@@ -530,7 +534,7 @@ mod tests {
         let limits = ParserLimits::default();
         let result = limits.check_nesting_depth(101);
         assert!(result.is_err());
-        assert!(matches!(result, Err(LimitError::NestingTooDeep { .. })));
+        assert_matches!(result, Err(LimitError::NestingTooDeep { .. }));
     }
 
     #[test]
@@ -544,7 +548,7 @@ mod tests {
         let limits = ParserLimits::default();
         let result = limits.check_text_length(20 * 1024 * 1024);
         assert!(result.is_err());
-        assert!(matches!(result, Err(LimitError::TextTooLong { .. })));
+        assert_matches!(result, Err(LimitError::TextTooLong { .. }));
     }
 
     #[test]
@@ -600,7 +604,7 @@ mod tests {
         let result =
             limits.check_collection_size(21, limits.max_value_recipients, "value_recipients");
         assert!(result.is_err());
-        assert!(matches!(result, Err(LimitError::CollectionTooLarge { .. })));
+        assert_matches!(result, Err(LimitError::CollectionTooLarge { .. }));
     }
 
     #[test]
@@ -624,7 +628,7 @@ mod tests {
         );
         let result = limits.check_collection_size(20, limits.max_podcast_chat, "chat");
         assert!(result.is_err());
-        assert!(matches!(result, Err(LimitError::CollectionTooLarge { .. })));
+        assert_matches!(result, Err(LimitError::CollectionTooLarge { .. }));
     }
 
     #[test]
@@ -653,7 +657,7 @@ mod tests {
         let result =
             limits.check_collection_size(20, limits.max_podcast_value_time_splits, "time_splits");
         assert!(result.is_err());
-        assert!(matches!(result, Err(LimitError::CollectionTooLarge { .. })));
+        assert_matches!(result, Err(LimitError::CollectionTooLarge { .. }));
     }
 
     #[test]

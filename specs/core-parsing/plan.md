@@ -18,7 +18,7 @@ related:
 
 ```mermaid
 graph TD
-    P[parser/mod.rs parse_with_options] --> E[util/encoding]
+    P[parser/mod.rs parse_with_content_type] --> E[util/encoding]
     P --> D[parser/detect]
     D --> R[parser/rss]
     D --> R1[parser/rss10]
@@ -36,6 +36,7 @@ graph TD
 | Shared state | `XmlCtx` and `EntryCtx` in `parser/context.rs` | Keeps signatures under the argument limit |
 | Sanitization | Post-parse pass | One place for all formats |
 | Recovery | Record bozo, skip to the closing tag | A broken field must not corrupt siblings |
+| Opening events | `open_tag(event)` yields the element and `ElementForm::{Start, Empty}` | No second destructure or `unreachable!()` |
 
 ## 2. Project Structure
 
@@ -52,7 +53,8 @@ crates/feedparser-rs-core/src/
 Unit tests inside modules; integration tests in `crates/feedparser-rs-core/tests/`
 (`integration_tests.rs`, `test_rss10.rs`, `test_rss_optional_elements.rs`,
 `test_truncated_feeds.rs`, `test_adversarial_input.rs`, `test_parser_limits.rs`,
-`guid_entity_tests.rs`); fixtures in `tests/fixtures/`.
+`guid_entity_tests.rs`); fixtures in `tests/fixtures/`; fuzz targets in `fuzz/`
+([[safety/spec]]).
 
 ## 4. Contracts
 
@@ -61,6 +63,8 @@ Unit tests inside modules; integration tests in `crates/feedparser-rs-core/tests
 | `parse(data)` | none | Same as `parse_with_options` with `ParseOptions::default()` | none |
 | `parse_with_limits(data, limits)` | none | Defaults with the given limits | none |
 | `parse_with_options(data, options)` | none | `Ok(ParsedFeed)`; `Err(InvalidFormat)` over the size limit | none |
+| `parser::parse_with_content_type(data, content_type, options)` (crate-private) | none | As `parse_with_options`, which passes no content type; the header takes part in decoding | none |
+| `parser::common::open_tag(event)` (crate-private) | none | `Some` exactly for `Start` and `Empty` events, with the matching `ElementForm` | none |
 | `detect_format(data)` | none | A `FeedVersion`, `Unknown` if unrecognized; never fails | JSON over 1 MiB is detected by substring (#552) |
 | `compat::normalize_version(v)` | none | Equals `v.as_str()` | none |
 | `compat::format_duration(s)` | none | `H:MM:SS` | none |
@@ -78,4 +82,4 @@ Format-specific parser modules are private; only `detect_format`, the `parse*` f
 |------|--------|------------|
 | Very large `rss.rs` and `atom.rs` | Review cost, duplication | Keep helpers small |
 | Behaviour differs between the three XML parsers | Inconsistent output | Specs state per-format support |
-| No fuzzing | Undiscovered panics | #529 |
+| Fuzz workflow is not a required check | A found crash may be merged | Review the fuzz job result |

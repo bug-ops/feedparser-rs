@@ -60,6 +60,18 @@ pub fn json_extensions_to_py_dict(
     Ok(dict.unbind())
 }
 
+/// `dict.get()` semantics: `default` for a missing key or a `None` value.
+pub fn dict_get(
+    py: Python<'_>,
+    value: PyResult<Py<PyAny>>,
+    default: Option<Py<PyAny>>,
+) -> Py<PyAny> {
+    match value {
+        Ok(v) if !v.is_none(py) => v,
+        Ok(_) | Err(_) => default.unwrap_or_else(|| py.None()),
+    }
+}
+
 #[pyclass(name = "TextConstruct", module = "feedparser_rs", from_py_object)]
 #[derive(Clone)]
 pub struct PyTextConstruct {
@@ -67,12 +79,16 @@ pub struct PyTextConstruct {
 }
 
 impl PyTextConstruct {
-    pub fn from_core(core: CoreTextConstruct) -> Self {
+    pub const fn from_core(core: CoreTextConstruct) -> Self {
         Self { inner: core }
     }
 }
 
 #[pymethods]
+#[expect(
+    clippy::unused_self,
+    reason = "Python dict-protocol methods take `&self` even when the key list is constant"
+)]
 impl PyTextConstruct {
     #[getter]
     fn value(&self) -> &str {
@@ -81,7 +97,7 @@ impl PyTextConstruct {
 
     #[getter]
     #[pyo3(name = "type")]
-    fn content_type(&self) -> &str {
+    const fn content_type(&self) -> &str {
         match self.inner.content_type {
             TextType::Text => "text/plain",
             TextType::Html => "text/html",
@@ -103,7 +119,7 @@ impl PyTextConstruct {
         format!(
             "TextConstruct(type='{}', value='{}')",
             self.content_type(),
-            &self.inner.value.chars().take(50).collect::<String>()
+            self.inner.value.chars().take(50).collect::<String>()
         )
     }
 
@@ -158,12 +174,16 @@ pub struct PyLink {
 }
 
 impl PyLink {
-    pub fn from_core(core: CoreLink) -> Self {
+    pub const fn from_core(core: CoreLink) -> Self {
         Self { inner: core }
     }
 }
 
 #[pymethods]
+#[expect(
+    clippy::unused_self,
+    reason = "Python dict-protocol methods take `&self` even when the key list is constant"
+)]
 impl PyLink {
     #[getter]
     fn href(&self) -> &str {
@@ -197,7 +217,7 @@ impl PyLink {
     }
 
     #[getter]
-    fn thr_count(&self) -> Option<u32> {
+    const fn thr_count(&self) -> Option<u32> {
         self.inner.thr_count
     }
 
@@ -208,13 +228,13 @@ impl PyLink {
 
     #[getter]
     fn thr_updated_parsed(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
-        optional_datetime_to_struct_time(py, &self.inner.thr_updated)
+        optional_datetime_to_struct_time(py, self.inner.thr_updated)
     }
 
     fn __repr__(&self) -> String {
         format!(
             "Link(href='{}', rel='{}')",
-            &self.inner.href,
+            self.inner.href,
             self.inner.rel.as_deref().unwrap_or("alternate")
         )
     }
@@ -272,12 +292,16 @@ pub struct PyPerson {
 }
 
 impl PyPerson {
-    pub fn from_core(core: CorePerson) -> Self {
+    pub const fn from_core(core: CorePerson) -> Self {
         Self { inner: core }
     }
 }
 
 #[pymethods]
+#[expect(
+    clippy::unused_self,
+    reason = "Python dict-protocol methods take `&self` even when the key list is constant"
+)]
 impl PyPerson {
     #[getter]
     fn name(&self) -> Option<&str> {
@@ -343,12 +367,10 @@ impl PyPerson {
     }
 
     fn __repr__(&self) -> String {
-        if let Some(name) = &self.inner.name {
-            format!("Person(name='{}')", name)
-        } else if let Some(email) = &self.inner.email {
-            format!("Person(email='{}')", email)
-        } else {
-            "Person()".to_string()
+        match (&self.inner.name, &self.inner.email) {
+            (Some(name), _) => format!("Person(name='{name}')"),
+            (None, Some(email)) => format!("Person(email='{email}')"),
+            (None, None) => "Person()".to_string(),
         }
     }
 }
@@ -360,12 +382,16 @@ pub struct PyTag {
 }
 
 impl PyTag {
-    pub fn from_core(core: CoreTag) -> Self {
+    pub const fn from_core(core: CoreTag) -> Self {
         Self { inner: core }
     }
 }
 
 #[pymethods]
+#[expect(
+    clippy::unused_self,
+    reason = "Python dict-protocol methods take `&self` even when the key list is constant"
+)]
 impl PyTag {
     #[getter]
     fn term(&self) -> &str {
@@ -383,7 +409,7 @@ impl PyTag {
     }
 
     fn __repr__(&self) -> String {
-        format!("Tag(term='{}')", &self.inner.term)
+        format!("Tag(term='{}')", self.inner.term)
     }
 
     fn __getitem__(&self, key: &str) -> PyResult<Option<String>> {
@@ -435,12 +461,16 @@ pub struct PyImage {
 }
 
 impl PyImage {
-    pub fn from_core(core: CoreImage) -> Self {
+    pub const fn from_core(core: CoreImage) -> Self {
         Self { inner: core }
     }
 }
 
 #[pymethods]
+#[expect(
+    clippy::unused_self,
+    reason = "Python dict-protocol methods take `&self` even when the key list is constant"
+)]
 impl PyImage {
     #[getter]
     fn href(&self) -> &str {
@@ -458,12 +488,12 @@ impl PyImage {
     }
 
     #[getter]
-    fn width(&self) -> Option<u32> {
+    const fn width(&self) -> Option<u32> {
         self.inner.width
     }
 
     #[getter]
-    fn height(&self) -> Option<u32> {
+    const fn height(&self) -> Option<u32> {
         self.inner.height
     }
 
@@ -510,7 +540,7 @@ impl PyImage {
     }
 
     fn __repr__(&self) -> String {
-        format!("Image(href='{}')", &self.inner.url)
+        format!("Image(href='{}')", self.inner.url)
     }
 
     fn __getitem__(&self, key: &str) -> PyResult<Option<String>> {
@@ -571,12 +601,16 @@ pub struct PyEnclosure {
 }
 
 impl PyEnclosure {
-    pub fn from_core(core: CoreEnclosure) -> Self {
+    pub const fn from_core(core: CoreEnclosure) -> Self {
         Self { inner: core }
     }
 }
 
 #[pymethods]
+#[expect(
+    clippy::unused_self,
+    reason = "Python dict-protocol methods take `&self` even when the key list is constant"
+)]
 impl PyEnclosure {
     #[getter]
     fn href(&self) -> &str {
@@ -607,7 +641,7 @@ impl PyEnclosure {
     fn __repr__(&self) -> String {
         format!(
             "Enclosure(href='{}', type='{}')",
-            &self.inner.url,
+            self.inner.url,
             self.inner.enclosure_type.as_deref().unwrap_or("unknown")
         )
     }
@@ -665,12 +699,16 @@ pub struct PyContent {
 }
 
 impl PyContent {
-    pub fn from_core(core: CoreContent) -> Self {
+    pub const fn from_core(core: CoreContent) -> Self {
         Self { inner: core }
     }
 }
 
 #[pymethods]
+#[expect(
+    clippy::unused_self,
+    reason = "Python dict-protocol methods take `&self` even when the key list is constant"
+)]
 impl PyContent {
     #[getter]
     fn value(&self) -> &str {
@@ -703,7 +741,7 @@ impl PyContent {
         format!(
             "Content(type='{}', value='{}')",
             self.inner.content_type.as_deref().unwrap_or("text/plain"),
-            &self.inner.value.chars().take(50).collect::<String>()
+            self.inner.value.chars().take(50).collect::<String>()
         )
     }
 
@@ -759,12 +797,16 @@ pub struct PyGenerator {
 }
 
 impl PyGenerator {
-    pub fn from_core(core: CoreGenerator) -> Self {
+    pub const fn from_core(core: CoreGenerator) -> Self {
         Self { inner: core }
     }
 }
 
 #[pymethods]
+#[expect(
+    clippy::unused_self,
+    reason = "Python dict-protocol methods take `&self` even when the key list is constant"
+)]
 impl PyGenerator {
     /// Generator name (text content of the `<generator>` element)
     #[getter]
@@ -792,7 +834,7 @@ impl PyGenerator {
     fn __repr__(&self) -> String {
         format!(
             "Generator(name='{}', version='{}')",
-            &self.inner.name,
+            self.inner.name,
             self.inner.version.as_deref().unwrap_or("unknown")
         )
     }
@@ -846,12 +888,16 @@ pub struct PySource {
 }
 
 impl PySource {
-    pub fn from_core(core: CoreSource) -> Self {
+    pub const fn from_core(core: CoreSource) -> Self {
         Self { inner: core }
     }
 }
 
 #[pymethods]
+#[expect(
+    clippy::unused_self,
+    reason = "Python dict-protocol methods take `&self` even when the key list is constant"
+)]
 impl PySource {
     #[getter]
     fn title(&self) -> Option<&str> {
@@ -899,7 +945,7 @@ impl PySource {
     /// Parsed updated date as `time.struct_time`.
     #[getter]
     fn updated_parsed(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
-        optional_datetime_to_struct_time(py, &self.inner.updated)
+        optional_datetime_to_struct_time(py, self.inner.updated)
     }
 
     #[getter]
@@ -908,16 +954,15 @@ impl PySource {
     }
 
     #[getter]
-    fn guidislink(&self) -> Option<bool> {
+    const fn guidislink(&self) -> Option<bool> {
         self.inner.guidislink
     }
 
     fn __repr__(&self) -> String {
-        if let Some(title) = &self.inner.title {
-            format!("Source(title='{}')", title)
-        } else {
-            "Source()".to_string()
-        }
+        self.inner.title.as_ref().map_or_else(
+            || "Source()".to_string(),
+            |title| format!("Source(title='{title}')"),
+        )
     }
 
     fn __contains__(&self, key: &str) -> bool {
@@ -937,12 +982,8 @@ impl PySource {
 
     /// Returns the value for `key` if present, otherwise returns `default` (None if omitted).
     #[pyo3(signature = (key, default = None))]
-    fn get(&self, py: Python<'_>, key: &str, default: Option<Py<PyAny>>) -> PyResult<Py<PyAny>> {
-        match self.__getitem__(py, key) {
-            Ok(v) if v.is_none(py) => Ok(default.unwrap_or_else(|| py.None())),
-            Ok(v) => Ok(v),
-            Err(_) => Ok(default.unwrap_or_else(|| py.None())),
-        }
+    fn get(&self, py: Python<'_>, key: &str, default: Option<Py<PyAny>>) -> Py<PyAny> {
+        dict_get(py, self.__getitem__(py, key), default)
     }
 
     fn keys(&self) -> Vec<&'static str> {
@@ -1027,7 +1068,7 @@ impl PySource {
                 .into_pyobject(py)?
                 .into_any()
                 .unbind()),
-            "updated_parsed" => Ok(optional_datetime_to_struct_time(py, &self.inner.updated)?
+            "updated_parsed" => Ok(optional_datetime_to_struct_time(py, self.inner.updated)?
                 .into_pyobject(py)?
                 .into_any()
                 .unbind()),
@@ -1051,7 +1092,7 @@ pub struct PyCloud {
 }
 
 impl PyCloud {
-    pub fn from_core(core: CoreCloud) -> Self {
+    pub const fn from_core(core: CoreCloud) -> Self {
         Self { inner: core }
     }
 }
@@ -1092,7 +1133,7 @@ pub struct PyTextInput {
 }
 
 impl PyTextInput {
-    pub fn from_core(core: CoreTextInput) -> Self {
+    pub const fn from_core(core: CoreTextInput) -> Self {
         Self { inner: core }
     }
 }

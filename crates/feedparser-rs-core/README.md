@@ -15,7 +15,7 @@ This is the core parsing library that powers the Python and Node.js bindings.
 - **Tolerant**: Bozo flag for graceful handling of malformed feeds
 - **Sanitized by default**: HTML-bearing fields are sanitized against XSS unless explicitly disabled via `ParseOptions`
 - **Fast**: Native Rust performance (200+ MB/s throughput)
-- **Safe**: No unsafe code, comprehensive error handling
+- **Safe**: `unsafe_code` is denied (one documented exception), comprehensive error handling
 - **HTTP support**: Fetch feeds from URLs with compression and conditional GET
 - **Podcast support**: iTunes and Podcast 2.0 namespace extensions
 - **Namespace extensions**: Dublin Core, Media RSS (`media:title`, `media:description`, `media:content`, `media:thumbnail`, `media:credit`, `media:copyright`, `media:rating`, `media:keywords`), Syndication, GeoRSS, Creative Commons
@@ -36,7 +36,7 @@ feedparser-rs = "0.7"
 ```
 
 > [!IMPORTANT]
-> Requires Rust 1.91.0 or later (edition 2024).
+> Requires Rust 1.100.0 or later (edition 2024).
 
 ## Quick Start
 
@@ -95,6 +95,42 @@ To disable HTTP support and reduce dependencies:
 ```toml
 [dependencies]
 feedparser-rs = { version = "0.7", default-features = false }
+```
+
+## Character Encoding
+
+The parser picks the encoding in this order:
+
+1. Byte order mark
+2. `charset` of the HTTP `Content-Type` header (`parse_url` only; ignored for JSON bodies)
+3. XML declaration
+4. UTF-8
+
+Unknown labels, and labels that map to the WHATWG `replacement` encoding (such as `iso-2022-kr`), are skipped.
+
+`encoding` reports the encoding that decoded the document, as a lowercase WHATWG name: a feed declared as `iso-8859-1` reports `windows-1252`. The bytes can overrule the chosen label. The parser rejects it if:
+
+- the label names a single-byte encoding, and the body contains non-ASCII bytes that are valid UTF-8
+- the label names UTF-16, there is no BOM, and the body starts (after any ASCII whitespace) with a single-byte `<`
+
+When the label is rejected, or decoding with it fails, the parser tries in turn:
+
+1. UTF-8, if the body is valid UTF-8
+2. The XML declaration encoding, if there is no BOM and the body decodes with it without errors (a declaration the rules above reject is not used)
+
+If neither works, invalid sequences become U+FFFD, decoded with the chosen encoding, or with UTF-8 if the label was rejected.
+
+Documents with a UTF-16 BOM, and genuine BOM-less UTF-16 (NUL-interleaved), are decoded as UTF-16.
+
+Decoding with a fallback or replacing a byte sets `bozo`, and `bozo_exception` describes the problem (unless the parser already recorded another one).
+
+## Dates
+
+Parsed dates are [`jiff::Timestamp`](https://docs.rs/jiff/latest/jiff/struct.Timestamp.html) values. The crate does not re-export `jiff`, so add it to your dependencies to name the type:
+
+```toml
+[dependencies]
+jiff = "1"
 ```
 
 ## Cargo Features
@@ -191,7 +227,7 @@ cargo bench
 
 ## MSRV Policy
 
-Minimum Supported Rust Version: **1.91.0** (edition 2024).
+Minimum Supported Rust Version: **1.100.0** (edition 2024).
 
 MSRV increases are considered breaking changes and will result in a minor version bump.
 

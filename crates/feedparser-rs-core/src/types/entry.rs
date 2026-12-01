@@ -335,7 +335,10 @@ mod tests {
     }
 
     #[test]
-    #[allow(clippy::redundant_clone)]
+    #[expect(
+        clippy::redundant_clone,
+        reason = "the test checks that the clone equals the original"
+    )]
     fn test_entry_clone() {
         fn create_entry() -> Entry {
             Entry {

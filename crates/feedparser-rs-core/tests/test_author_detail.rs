@@ -1,8 +1,6 @@
 //! Regression tests for issue #127: `author_detail.name` must not be None
 //! when the feed provides an author name.
 
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-
 use feedparser_rs::parse;
 
 const ATOM_FEED_LEVEL_AUTHOR: &[u8] = br#"<?xml version="1.0"?>

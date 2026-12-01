@@ -6,7 +6,7 @@
 [![npm](https://img.shields.io/npm/v/feedparser-rs)](https://www.npmjs.com/package/feedparser-rs)
 [![CI](https://img.shields.io/github/actions/workflow/status/bug-ops/feedparser-rs/ci.yml?branch=main)](https://github.com/bug-ops/feedparser-rs/actions)
 [![codecov](https://codecov.io/gh/bug-ops/feedparser-rs/graph/badge.svg)](https://codecov.io/gh/bug-ops/feedparser-rs)
-[![MSRV](https://img.shields.io/badge/MSRV-1.91.0-blue)](https://blog.rust-lang.org/)
+[![MSRV](https://img.shields.io/badge/MSRV-1.100.0-blue)](https://blog.rust-lang.org/)
 [![License](https://img.shields.io/badge/license-MIT%2FApache--2.0-blue)](LICENSE-MIT)
 
 High-performance RSS/Atom/JSON Feed parser written in Rust, with Python and Node.js bindings. A drop-in replacement for Python [feedparser](https://github.com/kurtmckee/feedparser) that is 90-100x faster.
@@ -63,7 +63,7 @@ feedparser-rs = "0.7"
 ```
 
 > [!IMPORTANT]
-> Requires Rust 1.91.0 or later (edition 2024).
+> Requires Rust 1.100.0 or later (edition 2024).
 
 ### Python
 
@@ -203,6 +203,33 @@ const remoteFeed = parseUrl('https://example.com/feed.xml');
 
 See [Node.js API documentation](crates/feedparser-rs-node/README.md) for complete reference.
 
+## Character Encoding
+
+The parser picks the encoding in this order:
+
+1. Byte order mark
+2. `charset` of the HTTP `Content-Type` header (`parse_url` only; ignored for JSON bodies)
+3. XML declaration
+4. UTF-8
+
+Unknown labels, and labels that map to the WHATWG `replacement` encoding (such as `iso-2022-kr`), are skipped.
+
+`encoding` reports the encoding that decoded the document, as a lowercase WHATWG name: a feed declared as `iso-8859-1` reports `windows-1252`. The bytes can overrule the chosen label. The parser rejects it if:
+
+- the label names a single-byte encoding, and the body contains non-ASCII bytes that are valid UTF-8
+- the label names UTF-16, there is no BOM, and the body starts (after any ASCII whitespace) with a single-byte `<`
+
+When the label is rejected, or decoding with it fails, the parser tries in turn:
+
+1. UTF-8, if the body is valid UTF-8
+2. The XML declaration encoding, if there is no BOM and the body decodes with it without errors (a declaration the rules above reject is not used)
+
+If neither works, invalid sequences become U+FFFD, decoded with the chosen encoding, or with UTF-8 if the label was rejected.
+
+Documents with a UTF-16 BOM, and genuine BOM-less UTF-16 (NUL-interleaved), are decoded as UTF-16.
+
+Decoding with a fallback or replacing a byte sets `bozo`, and `bozo_exception` describes the problem (unless the parser already recorded another one).
+
 ## Cargo Features
 
 | Feature | Description | Default |
@@ -225,6 +252,8 @@ feedparser-rs = { version = "0.7", default-features = false }
 | [`feedparser-rs-py`](crates/feedparser-rs-py) | Python bindings | [PyPI](https://pypi.org/project/feedparser-rs) |
 
 ## Development
+
+Building and linting the whole workspace needs a Python 3.10+ interpreter, because it includes the PyO3 bindings. See the [Contributing Guide](CONTRIBUTING.md) for setup, lint policy, and fuzzing.
 
 ```bash
 # Install cargo-make
@@ -270,7 +299,7 @@ Format detection: **128 ns** (near-instant)
 
 ## MSRV Policy
 
-Minimum Supported Rust Version: **1.91.0** (edition 2024).
+Minimum Supported Rust Version: **1.100.0** (edition 2024).
 
 MSRV increases are considered breaking changes and will result in a minor version bump.
 

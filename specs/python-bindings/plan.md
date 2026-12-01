@@ -17,7 +17,9 @@ related:
 
 PyO3 `cdylib` built with maturin; native module `feedparser_rs._feedparser_rs` re-exported by
 `python/feedparser_rs/__init__.py`. `src/lib.rs` functions, `src/limits.rs`, `src/error.rs`,
-`src/types/`.
+`src/types/`
+(`keys.rs`: macro-generated `EntryKey` and `FeedKey`, the single list for name parsing and
+`keys()`).
 
 ## 2. Contracts
 
@@ -29,11 +31,11 @@ PyO3 `cdylib` built with maturin; native module `feedparser_rs._feedparser_rs` r
 
 ## 3. Testing Strategy
 
-`pytest` (`cargo make test-python`); one Rust unit-test run on Linux in CI.
+`pytest` (`cargo make test-python`), including `test_acceptance_545_keys.py`; one Rust unit-test
+run on Linux in CI; workspace clippy (needs a Python interpreter).
 
 ## 4. Risks
 
 | Risk | Impact | Mitigation |
 |------|--------|------------|
-| Crate not covered by workspace lints | Defects slip through | #543 |
-| Large string dispatch in `__getitem__` | Fields missed | #545 |
+| Crate excluded from workspace test, doc and coverage commands | Gaps unnoticed | Python tests in CI |

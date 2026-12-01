@@ -12,7 +12,8 @@ status: moc
 
 > [!abstract]
 > Index of the `feedparser-rs` specifications. They describe the behaviour of the code at
-> commit `460bf69` (v0.7.2 plus the unreleased changes). Where a spec and the code disagree,
+> commit `460bf69` (v0.7.2 plus the unreleased changes) with the
+> `harden-decoding-and-lints` change applied. Where a spec and the code disagree,
 > the code wins and the discrepancy is recorded in the spec.
 
 ## Foundation
@@ -23,18 +24,18 @@ status: moc
 
 | Capability | Spec | Plan | Tasks | Open issues |
 |------------|------|------|-------|-------------|
-| Entry points, format detection, RSS/Atom parsing, bozo | [[core-parsing/spec\|spec]] | [[core-parsing/plan\|plan]] | [[core-parsing/tasks\|tasks]] | #544, #551, #558 |
-| JSON Feed and extension objects | [[json-feed/spec\|spec]] | [[json-feed/plan\|plan]] | [[json-feed/tasks\|tasks]] | #552, #554 |
-| XML namespace extensions | [[namespaces/spec\|spec]] | [[namespaces/plan\|plan]] | [[namespaces/tasks\|tasks]] | #554 |
+| Entry points, format detection, RSS/Atom parsing, bozo | [[core-parsing/spec\|spec]] | [[core-parsing/plan\|plan]] | [[core-parsing/tasks\|tasks]] | #551, #558, #562, #574, #577 |
+| JSON Feed and extension objects | [[json-feed/spec\|spec]] | [[json-feed/plan\|plan]] | [[json-feed/tasks\|tasks]] | #552, #554, #563 |
+| XML namespace extensions | [[namespaces/spec\|spec]] | [[namespaces/plan\|plan]] | [[namespaces/tasks\|tasks]] | #554, #572 |
 | iTunes and Podcast 2.0 | [[podcast/spec\|spec]] | [[podcast/plan\|plan]] | [[podcast/tasks\|tasks]] | #557 |
-| Encoding, dates, text and URL resolution | [[text-processing/spec\|spec]] | [[text-processing/plan\|plan]] | [[text-processing/tasks\|tasks]] | #540, #541, #555, #556, #535 |
-| HTML sanitization, parser limits, URL safety | [[safety/spec\|spec]] | [[safety/plan\|plan]] | [[safety/tasks\|tasks]] | #529, #554 |
-| HTTP fetching | [[http-fetching/spec\|spec]] | [[http-fetching/plan\|plan]] | [[http-fetching/tasks\|tasks]] | #540, #541, #553 |
-| Python bindings | [[python-bindings/spec\|spec]] | [[python-bindings/plan\|plan]] | [[python-bindings/tasks\|tasks]] | #543, #545, #548, #549 |
-| Node.js bindings | [[node-bindings/spec\|spec]] | [[node-bindings/plan\|plan]] | [[node-bindings/tasks\|tasks]] | #546, #553 |
+| Encoding, dates, text and URL resolution | [[text-processing/spec\|spec]] | [[text-processing/plan\|plan]] | [[text-processing/tasks\|tasks]] | #556, #563 |
+| HTML sanitization, parser limits, URL safety | [[safety/spec\|spec]] | [[safety/plan\|plan]] | [[safety/tasks\|tasks]] | #554, #571, #576, #577, #578 |
+| HTTP fetching | [[http-fetching/spec\|spec]] | [[http-fetching/plan\|plan]] | [[http-fetching/tasks\|tasks]] | #553, #569 |
+| Python bindings | [[python-bindings/spec\|spec]] | [[python-bindings/plan\|plan]] | [[python-bindings/tasks\|tasks]] | #564, #565, #566, #570 |
+| Node.js bindings | [[node-bindings/spec\|spec]] | [[node-bindings/plan\|plan]] | [[node-bindings/tasks\|tasks]] | #553, #564, #568 |
 
-Project-wide open issues: #528 (lint policy), #542 (MSRV 1.100.0), #547 (CI cache),
-#559 (instructions and crate docs disagree with the code).
+Project-wide open issues: #559 (instructions and crate docs disagree with the code); #561, #567,
+#573, #575 (CI and tooling, see [[constitution]]).
 
 ## Maintenance
 

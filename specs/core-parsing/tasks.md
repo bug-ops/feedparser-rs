@@ -15,7 +15,7 @@ related:
 # Tasks: Core Parsing
 
 > [!info]
-> Ticked items were verified in the code at `460bf69`.
+> Ticked items were verified in the code at `460bf69` or by the change that ticked them.
 
 ## Implemented
 
@@ -26,13 +26,13 @@ related:
 - [x] T005: RSS 1.0 parser (FR-012)
 - [x] T006: Recovery and bozo reporting (FR-004 to FR-006, FR-015)
 - [x] T007: Entry and feed size limits (FR-013, FR-014)
+- [x] T010: Remove `unreachable!()` re-destructuring (#544)
 
 ## Open
 
 - [ ] T008: Parse unlisted RSS versions (#551)
   - [ ] A `version="2.01"` document yields its title and entries
 - [ ] T009: Fix `compat::is_valid_version` (#558)
-- [ ] T010: Remove `unreachable!()` re-destructuring (#544)
 - [ ] T011: Align crate docs with detection behaviour (#559)
 
 ## See Also

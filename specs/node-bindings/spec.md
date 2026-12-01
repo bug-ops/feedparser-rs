@@ -98,12 +98,14 @@ Committed `index.js` and `index.d.ts` match the generated output (checked in CI)
 | Scenario | Behaviour |
 |----------|-----------|
 | URL string passed to `parse` | Treated as feed content |
+| `string` content whose XML declaration names another encoding | Its UTF-8 bytes are decoded again: possible mojibake, or correct text with `bozo=true` (#564) |
 | `maxSize` with `parseUrlWithOptions` | Applied after download (#553) |
 | Parsing large input | Synchronous; blocks the event loop |
 
 ## 7. Success Criteria
 
-`node --test` suites in `__test__/` pass in CI.
+`node --test` suites in `__test__/` pass in CI; the crate's Rust unit tests also run in the
+Ubuntu, Node.js 22 leg of `test-node`, including on Node-only pull requests.
 
 ## 8. Agent Boundaries
 
@@ -119,10 +121,10 @@ Committed `index.js` and `index.d.ts` match the generated output (checked in CI)
 ## 9. Known Discrepancies and Open Items
 
 - Only `maxSize` is configurable among limits.
-- The Node.js tests were not run while writing this spec.
+- `string` input is re-decoded using the XML declaration (#564).
+- The crate does not compile with `--no-default-features` (#568).
 - [NEEDS CLARIFICATION: the exact field set of each interface is not enumerated here;
   `index.d.ts` is authoritative.]
-- #546.
 
 ## See Also
 

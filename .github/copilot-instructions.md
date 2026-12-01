@@ -6,7 +6,7 @@ High-performance RSS/Atom/JSON Feed parser in Rust with Python (PyO3) and Node.j
 
 **CRITICAL**: API compatibility with Python feedparser is the #1 priority. Field names, types, and behavior must match exactly.
 
-**MSRV:** Rust 1.91.0 | **Edition:** 2024 | **License:** MIT/Apache-2.0
+**MSRV:** Rust 1.100.0 | **Edition:** 2024 | **License:** MIT/Apache-2.0
 
 ## Specifications (MANDATORY)
 
@@ -52,7 +52,10 @@ fn collect_limited<T, I: Iterator<Item = T>>(iter: I, limit: usize) -> Vec<T> {
 - Apply new lifetime elision rules for cleaner signatures
 
 ### Safety Guidelines
-- `#![warn(unsafe_code)]` is enabled — avoid `unsafe` unless absolutely necessary
+- `unsafe_code = "deny"` — avoid `unsafe`; an unavoidable use needs a scoped `#[expect(unsafe_code, reason = "..")]`
+- Warnings fail every Cargo build (`build.warnings = "deny"` in `.cargo/config.toml`)
+- Suppress lints with `#[expect(lint, reason = "..")]`, not a bare `#[allow]`
+- `clippy::string_slice` and `clippy::unreachable` are denied
 - All public APIs must have doc comments (`#![warn(missing_docs)]`)
 - Use `thiserror` for error types with proper `#[error]` attributes
 
@@ -89,11 +92,11 @@ All automation via `cargo-make`:
 | Command | Purpose |
 |---------|---------|
 | `cargo make fmt` | Format with nightly rustfmt |
-| `cargo make clippy` | Lint (excludes py bindings) |
+| `cargo make clippy` | Lint the whole workspace, py bindings included (needs Python) |
 | `cargo make test-rust` | Rust tests (nextest) |
 | `cargo make pre-commit` | fmt + clippy + test-rust |
 | `cargo make bench` | Criterion benchmarks |
-| `cargo make msrv-check` | Verify MSRV 1.91.0 compatibility |
+| `cargo make msrv-check` | Verify MSRV 1.100.0 compatibility |
 
 ### Bindings
 ```bash
@@ -214,7 +217,7 @@ Minimize inline comments. Use comments ONLY for:
 ## What NOT to Do
 - ❌ Don't use `.unwrap()` or `.expect()` in parser code — use bozo pattern
 - ❌ Don't add dependencies without workspace-level declaration in root `Cargo.toml`
-- ❌ Don't skip `--exclude feedparser-rs-py` in workspace-wide Rust commands (PyO3 needs special handling)
+- ❌ Don't drop `--exclude feedparser-rs-py` from workspace-wide test, doc, or coverage commands (clippy includes the crate)
 - ❌ Don't break API compatibility with Python feedparser field names
 - ❌ Don't panic on malformed feeds — set `bozo = true` and continue parsing
 - ❌ Don't fetch URLs without SSRF validation (`is_safe_url()`)

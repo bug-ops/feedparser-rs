@@ -235,22 +235,14 @@ impl FeedHttpClient {
         if let Some(etag_val) = etag {
             // Truncate ETag to 1KB to prevent oversized headers
             const MAX_ETAG_LEN: usize = 1024;
-            let sanitized_etag = if etag_val.len() > MAX_ETAG_LEN {
-                &etag_val[..MAX_ETAG_LEN]
-            } else {
-                etag_val
-            };
+            let sanitized_etag = truncate_at_char_boundary(etag_val, MAX_ETAG_LEN);
             Self::insert_header(&mut headers, IF_NONE_MATCH, sanitized_etag, "ETag")?;
         }
 
         if let Some(modified_val) = modified {
             // Truncate Last-Modified to 64 bytes (RFC 822 dates are ~30 bytes)
             const MAX_MODIFIED_LEN: usize = 64;
-            let sanitized_modified = if modified_val.len() > MAX_MODIFIED_LEN {
-                &modified_val[..MAX_MODIFIED_LEN]
-            } else {
-                modified_val
-            };
+            let sanitized_modified = truncate_at_char_boundary(modified_val, MAX_MODIFIED_LEN);
             Self::insert_header(
                 &mut headers,
                 IF_MODIFIED_SINCE,
@@ -319,11 +311,6 @@ impl FeedHttpClient {
         let last_modified = headers_map.get("last-modified").cloned();
         let content_type = headers_map.get("content-type").cloned();
 
-        // Extract encoding from Content-Type
-        let encoding = content_type
-            .as_ref()
-            .and_then(|ct| FeedHttpResponse::extract_charset_from_content_type(ct));
-
         // Read body (handles gzip/deflate automatically)
         let body = if status == 304 {
             // Not Modified - no body
@@ -345,14 +332,27 @@ impl FeedHttpClient {
             etag,
             last_modified,
             content_type,
-            encoding,
         })
     }
+}
+
+/// Longest prefix of `s` that is at most `max` bytes and ends on a char boundary.
+fn truncate_at_char_boundary(s: &str, max: usize) -> &str {
+    s.get(..s.floor_char_boundary(max)).unwrap_or(s)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_truncate_at_char_boundary() {
+        assert_eq!(truncate_at_char_boundary("abc", 4), "abc");
+        assert_eq!(truncate_at_char_boundary("abc", 3), "abc");
+        assert_eq!(truncate_at_char_boundary("abcd", 3), "abc");
+        assert_eq!(truncate_at_char_boundary("aéé", 4), "aé");
+        assert_eq!(truncate_at_char_boundary("é", 1), "");
+    }
 
     #[test]
     fn test_client_creation() {
@@ -393,8 +393,11 @@ mod tests {
         assert!(result.is_ok());
     }
 
+    #[expect(
+        clippy::significant_drop_tightening,
+        reason = "the mockito server must outlive the request under test"
+    )]
     #[test]
-    #[allow(clippy::significant_drop_tightening)]
     fn test_redirect_to_metadata_endpoint_rejected_end_to_end() {
         let mut server = mockito::Server::new();
         let mock = server
@@ -428,8 +431,11 @@ mod tests {
         mock.assert();
     }
 
+    #[expect(
+        clippy::significant_drop_tightening,
+        reason = "the mockito server must outlive the request under test"
+    )]
     #[test]
-    #[allow(clippy::significant_drop_tightening)]
     fn test_redirect_follows_legitimate_multi_hop_chain() {
         let mut server = mockito::Server::new();
         let addr = server.socket_address();
@@ -471,8 +477,11 @@ mod tests {
         mock3.assert();
     }
 
+    #[expect(
+        clippy::significant_drop_tightening,
+        reason = "the mockito server must outlive the request under test"
+    )]
     #[test]
-    #[allow(clippy::significant_drop_tightening)]
     fn test_redirect_chain_rejects_metadata_after_legitimate_hops() {
         let mut server = mockito::Server::new();
         let addr = server.socket_address();
@@ -565,8 +574,11 @@ mod tests {
 
     // === Timeout enforcement tests (regression for #451) ===
 
+    #[expect(
+        clippy::significant_drop_tightening,
+        reason = "the mockito server must outlive the request under test"
+    )]
     #[test]
-    #[allow(clippy::significant_drop_tightening)]
     fn test_with_timeout_enforced_on_slow_response() {
         let mut server = mockito::Server::new();
         let addr = server.socket_address();
@@ -614,7 +626,10 @@ mod tests {
     }
 
     #[test]
-    #[allow(clippy::significant_drop_tightening)]
+    #[expect(
+        clippy::significant_drop_tightening,
+        reason = "the mockito server must outlive the request under test"
+    )]
     fn test_with_timeout_allows_fast_response() {
         let mut server = mockito::Server::new();
         let addr = server.socket_address();

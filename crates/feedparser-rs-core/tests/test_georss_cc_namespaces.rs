@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-
 //! Integration tests for `GeoRSS` and Creative Commons namespace parsing.
 //!
 //! Exercises the full `parse()` path end-to-end for:

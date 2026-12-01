@@ -1,8 +1,10 @@
 use feedparser_rs::ParsedFeed as CoreParsedFeed;
+use pyo3::IntoPyObjectExt;
 use pyo3::exceptions::{PyAttributeError, PyKeyError};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
+use super::common::dict_get;
 use super::compat::CONTAINER_FIELD_MAP;
 use super::entry::PyEntry;
 use super::feed_meta::PyFeedMeta;
@@ -81,7 +83,7 @@ impl PyParsedFeed {
     }
 
     #[getter]
-    fn bozo(&self) -> bool {
+    const fn bozo(&self) -> bool {
         self.bozo
     }
 
@@ -106,7 +108,7 @@ impl PyParsedFeed {
     }
 
     #[getter]
-    fn status(&self) -> Option<u16> {
+    const fn status(&self) -> Option<u16> {
         self.status
     }
 
@@ -137,12 +139,8 @@ impl PyParsedFeed {
     /// Unlike `__getitem__`, this method never raises `KeyError`.
     /// Returns `default` for both unknown keys and known keys whose value is None.
     #[pyo3(signature = (key, default = None))]
-    fn get(&self, py: Python<'_>, key: &str, default: Option<Py<PyAny>>) -> PyResult<Py<PyAny>> {
-        match self.__getitem__(py, key) {
-            Ok(v) if v.is_none(py) => Ok(default.unwrap_or_else(|| py.None())),
-            Ok(v) => Ok(v),
-            Err(_) => Ok(default.unwrap_or_else(|| py.None())),
-        }
+    fn get(&self, py: Python<'_>, key: &str, default: Option<Py<PyAny>>) -> Py<PyAny> {
+        dict_get(py, self.__getitem__(py, key), default)
     }
 
     fn __repr__(&self) -> String {
@@ -166,32 +164,15 @@ impl PyParsedFeed {
     ///
     /// This method is called by Python when normal attribute lookup fails.
     fn __getattr__(&self, py: Python<'_>, name: &str) -> PyResult<Py<PyAny>> {
-        // Check if this is a deprecated container name
-        if let Some(new_name) = CONTAINER_FIELD_MAP.get(name) {
-            match *new_name {
-                "feed" => {
-                    // Convert Py<PyFeedMeta> to Py<PyAny>
-                    Ok(self.feed.clone_ref(py).into())
-                }
-                "entries" => {
-                    // Convert Vec<Py<PyEntry>> to Py<PyAny> (as Python list)
-                    let entries: Vec<_> = self.entries.iter().map(|e| e.clone_ref(py)).collect();
-                    match entries.into_pyobject(py) {
-                        Ok(list) => Ok(list.unbind()),
-                        Err(e) => Err(e),
-                    }
-                }
-                _ => Err(PyAttributeError::new_err(format!(
-                    "'FeedParserDict' object has no attribute '{}'",
-                    name
-                ))),
+        match CONTAINER_FIELD_MAP.get(name) {
+            Some(&"feed") => Ok(self.feed.clone_ref(py).into()),
+            Some(&"entries") => {
+                let entries: Vec<_> = self.entries.iter().map(|e| e.clone_ref(py)).collect();
+                entries.into_py_any(py)
             }
-        } else {
-            // Field not found - raise AttributeError
-            Err(PyAttributeError::new_err(format!(
-                "'FeedParserDict' object has no attribute '{}'",
-                name
-            )))
+            _ => Err(PyAttributeError::new_err(format!(
+                "'FeedParserDict' object has no attribute '{name}'"
+            ))),
         }
     }
 
@@ -258,11 +239,11 @@ impl PyParsedFeed {
                                 self.entries.iter().map(|e| e.clone_ref(py)).collect();
                             Ok(entries.into_pyobject(py)?.into_any().unbind())
                         }
-                        _ => Err(PyKeyError::new_err(format!("'{}'", key))),
+                        _ => Err(PyKeyError::new_err(format!("'{key}'"))),
                     }
                 } else {
                     // Field not found - raise KeyError
-                    Err(PyKeyError::new_err(format!("'{}'", key)))
+                    Err(PyKeyError::new_err(format!("'{key}'")))
                 }
             }
         }

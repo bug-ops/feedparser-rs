@@ -1,7 +1,10 @@
-#![allow(missing_docs, clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+//! HTTP client tests against a local mock server.
 
+#[expect(
+    clippy::significant_drop_tightening,
+    reason = "the mockito server must outlive the request under test"
+)]
 #[cfg(feature = "http")]
-#[allow(clippy::significant_drop_tightening)]
 mod http_tests {
     use feedparser_rs::FeedError;
     use feedparser_rs::http::{FeedHttpClient, FeedHttpResponse};
@@ -96,10 +99,6 @@ mod http_tests {
         let etag = headers_map.get("etag").cloned();
         let last_modified = headers_map.get("last-modified").cloned();
         let content_type = headers_map.get("content-type").cloned();
-        let encoding = content_type
-            .as_ref()
-            .and_then(|ct| FeedHttpResponse::extract_charset_from_content_type(ct));
-
         let body = if status == 304 {
             Vec::new()
         } else {
@@ -119,7 +118,6 @@ mod http_tests {
             etag,
             last_modified,
             content_type,
-            encoding,
         })
     }
 
@@ -440,7 +438,6 @@ mod http_tests {
         let url = format!("{}/feed.xml", server.url());
         let response = test_get(&url, None, None, None, None).unwrap();
 
-        assert_eq!(response.encoding.as_deref(), Some("utf-8"));
         assert_eq!(
             response.content_type.as_deref(),
             Some("text/xml; charset=utf-8")
@@ -461,7 +458,10 @@ mod http_tests {
         let url = format!("{}/feed.xml", server.url());
         let response = test_get(&url, None, None, None, None).unwrap();
 
-        assert_eq!(response.encoding.as_deref(), Some("iso-8859-1"));
+        assert_eq!(
+            response.content_type.as_deref(),
+            Some("application/xml; charset=iso-8859-1")
+        );
         mock.assert();
     }
 
@@ -478,7 +478,10 @@ mod http_tests {
         let url = format!("{}/feed.xml", server.url());
         let response = test_get(&url, None, None, None, None).unwrap();
 
-        assert_eq!(response.encoding.as_deref(), Some("windows-1252"));
+        assert_eq!(
+            response.content_type.as_deref(),
+            Some("text/xml; charset=\"windows-1252\"")
+        );
         mock.assert();
     }
 
@@ -495,16 +498,8 @@ mod http_tests {
         let url = format!("{}/feed.xml", server.url());
         let response = test_get(&url, None, None, None, None).unwrap();
 
-        assert_eq!(response.encoding, None);
         assert_eq!(response.content_type.as_deref(), Some("application/xml"));
         mock.assert();
-    }
-
-    #[test]
-    fn test_charset_extraction_from_response() {
-        let ct = "text/html; boundary=something; charset=utf-8";
-        let charset = FeedHttpResponse::extract_charset_from_content_type(ct);
-        assert_eq!(charset, Some("utf-8".to_string()));
     }
 
     // === Redirect Tests ===
@@ -792,7 +787,10 @@ mod http_tests {
             response1.last_modified.as_deref(),
             Some("Mon, 01 Jan 2024 00:00:00 GMT")
         );
-        assert_eq!(response1.encoding.as_deref(), Some("utf-8"));
+        assert_eq!(
+            response1.content_type.as_deref(),
+            Some("application/rss+xml; charset=utf-8")
+        );
         mock1.assert();
 
         // Second fetch: 304 Not Modified
