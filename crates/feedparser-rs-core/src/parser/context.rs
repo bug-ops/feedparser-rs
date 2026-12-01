@@ -5,24 +5,44 @@
 //! parameters through every RSS/Atom/RSS 1.0 helper function, keeping their
 //! signatures under clippy's `too_many_arguments` threshold.
 
-use std::{
-    collections::HashMap,
-    ops::{Deref, DerefMut},
-};
+use std::collections::HashMap;
 
-use quick_xml::Reader;
+use quick_xml::{Reader, errors::IllFormedError, events::Event};
 
+use super::common::decode_entity;
 use crate::ParserLimits;
 use crate::types::ParsedFeed;
 use crate::util::base_url::BaseUrlContext;
 
-/// The XML reader of one document plus what text reads learned about it.
+/// Source of XML events: a plain quick-xml reader or an [`XmlReader`].
+pub trait XmlEvents {
+    /// Reads the next event into `buf`.
+    fn next_event<'b>(&mut self, buf: &'b mut Vec<u8>) -> quick_xml::Result<Event<'b>>;
+}
+
+impl XmlEvents for Reader<&[u8]> {
+    fn next_event<'b>(&mut self, buf: &'b mut Vec<u8>) -> quick_xml::Result<Event<'b>> {
+        self.read_event_into(buf)
+    }
+}
+
+impl XmlEvents for XmlReader<'_> {
+    fn next_event<'b>(&mut self, buf: &'b mut Vec<u8>) -> quick_xml::Result<Event<'b>> {
+        self.read_event_into(buf)
+    }
+}
+
+/// The XML reader of one document plus the defects met while reading it.
 ///
-/// Text helpers record unresolvable entities here, so a caller that only wants
-/// the text cannot lose the bozo signal. Dereferences to the quick-xml reader.
+/// [`Self::read_event_into`] is the only way to read, so an unresolvable entity
+/// sets bozo even in skipped content and the element depth stays exact.
 pub struct XmlReader<'d> {
     inner: Reader<&'d [u8]>,
+    depth: usize,
     unresolved_entity: bool,
+    missing_xhtml_div: bool,
+    excess_depth: bool,
+    xml_error: Option<String>,
 }
 
 impl<'d> XmlReader<'d> {
@@ -30,38 +50,81 @@ impl<'d> XmlReader<'d> {
     pub fn new(data: &'d [u8]) -> Self {
         Self {
             inner: Reader::from_reader(data),
+            depth: 0,
             unresolved_entity: false,
+            missing_xhtml_div: false,
+            excess_depth: false,
+            xml_error: None,
         }
     }
 
-    /// Records that a text read met an entity it could not resolve.
-    pub const fn record_unresolved_entity(&mut self) {
-        self.unresolved_entity = true;
+    /// Reads the next event, recording an entity reference that cannot be resolved.
+    pub fn read_event_into<'b>(&mut self, buf: &'b mut Vec<u8>) -> quick_xml::Result<Event<'b>> {
+        // quick-xml closes the open element before reporting a mismatched end tag.
+        let event = self.inner.read_event_into(buf).inspect_err(|error| {
+            if matches!(
+                error,
+                quick_xml::Error::IllFormed(IllFormedError::MismatchedEndTag { .. })
+            ) {
+                self.depth = self.depth.saturating_sub(1);
+            }
+        })?;
+        match &event {
+            Event::Start(_) => self.depth += 1,
+            Event::End(_) => self.depth = self.depth.saturating_sub(1),
+            Event::GeneralRef(reference) if decode_entity(reference).is_none() => {
+                self.unresolved_entity = true;
+            }
+            _ => {}
+        }
+        Ok(event)
     }
 
-    /// Marks `feed` as bozo if any text read recorded an unresolvable entity.
+    /// Records an XML error that the caller recovers from instead of returning.
+    pub fn record_xml_error(&mut self, error: &quick_xml::Error) {
+        self.xml_error
+            .get_or_insert_with(|| format!("XML parsing error: {error}"));
+    }
+
+    /// Number of elements currently open.
+    pub const fn depth(&self) -> usize {
+        self.depth
+    }
+
+    /// Records markup inside a text element that exceeds the nesting limit.
+    pub const fn record_excess_depth(&mut self) {
+        self.excess_depth = true;
+    }
+
+    /// Records an xhtml text construct that lacks its `<div>` wrapper.
+    pub const fn record_missing_xhtml_div(&mut self) {
+        self.missing_xhtml_div = true;
+    }
+
+    /// Whether an xhtml text construct without a wrapper was recorded.
+    #[cfg(test)]
+    pub const fn missing_xhtml_div(&self) -> bool {
+        self.missing_xhtml_div
+    }
+
+    /// Marks `feed` as bozo if any defect was recorded.
     ///
     /// An earlier, more specific `bozo_exception` is kept.
-    pub fn report_unresolved_entity(&self, feed: &mut ParsedFeed) {
-        if self.unresolved_entity {
-            feed.bozo = true;
-            feed.bozo_exception
-                .get_or_insert_with(|| "Unresolvable entity in text".to_string());
-        }
-    }
-}
-
-impl<'d> Deref for XmlReader<'d> {
-    type Target = Reader<&'d [u8]>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.inner
-    }
-}
-
-impl DerefMut for XmlReader<'_> {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.inner
+    pub fn report_defects(&self, feed: &mut ParsedFeed) {
+        let reason = if let Some(error) = &self.xml_error {
+            error.as_str()
+        } else if self.unresolved_entity {
+            "Unresolvable entity in text"
+        } else if self.missing_xhtml_div {
+            "xhtml text construct without a div wrapper"
+        } else if self.excess_depth {
+            "XML nesting depth exceeds maximum inside a text element"
+        } else {
+            return;
+        };
+        feed.bozo = true;
+        feed.bozo_exception
+            .get_or_insert_with(|| reason.to_string());
     }
 }
 

@@ -20,8 +20,9 @@ use quick_xml::events::{BytesStart, Event};
 
 use super::common::{
     EVENT_BUFFER_CAPACITY, LimitedCollectionExt, check_depth, extract_namespaces, extract_xml_base,
-    extract_xml_lang, init_feed, is_dc_tag, is_geo_tag, is_georss_tag, is_syn_tag, is_thr_tag,
-    open_tag, parse_georss_where, read_child_event, read_text, read_text_str, skip_element,
+    extract_xml_lang, init_feed, is_dc_tag, is_geo_coordinate, is_geo_tag, is_georss_tag,
+    is_syn_tag, is_thr_tag, keeps_earlier_value, open_tag, parse_georss_where, read_child_event,
+    read_dc_text, read_prose, read_prose_str, read_text, read_text_str, skip_element,
 };
 use super::context::{EntryCtx, XmlCtx, XmlReader};
 use super::rss::{handle_channel_podcast, handle_item_podcast, parse_item_ns_text};
@@ -149,7 +150,7 @@ pub fn parse_rss10_with_options(
         ctx.xml.buf.clear();
     }
 
-    reader.report_unresolved_entity(&mut feed);
+    reader.report_defects(&mut feed);
 
     Ok(feed)
 }
@@ -277,9 +278,12 @@ fn parse_rdf_item(
     });
 
     // Extract item-level xml:lang (falls back to rdf_lang) and xml:base
-    let item_lang_owned =
-        extract_xml_lang(element, ctx.xml.limits.max_attribute_length).filter(|s| !s.is_empty());
-    let effective_item_lang = item_lang_owned.as_deref().or(ctx.lang.as_deref());
+    let item_lang_owned = extract_xml_lang(element, ctx.xml.limits.max_attribute_length);
+    // An explicit empty xml:lang clears the inherited language.
+    let effective_item_lang = item_lang_owned
+        .as_deref()
+        .or(ctx.lang.as_deref())
+        .filter(|s| !s.is_empty());
     let item_base_owned = extract_xml_base(element, ctx.xml.limits.max_attribute_length);
     let item_base_ctx = item_base_owned
         .as_deref()
@@ -344,7 +348,7 @@ fn parse_channel(
 
                 match name.as_ref() {
                     "title" if !is_empty => {
-                        let text = read_text_str(reader, &mut buf, limits)?;
+                        let text = read_prose_str(reader, &mut buf, limits)?;
                         feed.feed.title = Some(text.clone());
                         // RSS 1.0 has no per-element type attribute; treated as
                         // potentially unsafe HTML by default (fail-closed, #438).
@@ -361,7 +365,7 @@ fn parse_channel(
                             .set_alternate_link(link_text, limits.max_links_per_feed);
                     }
                     "description" if !is_empty => {
-                        let text = read_text_str(reader, &mut buf, limits)?;
+                        let text = read_prose_str(reader, &mut buf, limits)?;
                         feed.feed.subtitle = Some(text.clone());
                         feed.feed.subtitle_detail = Some(TextConstruct {
                             value: text,
@@ -436,7 +440,7 @@ fn parse_rss10_channel_namespace(
 ) -> Result<()> {
     if let Some(dc_element) = is_dc_tag(full_name, &feed.namespaces) {
         let dc_elem = dc_element.to_string();
-        let text = read_text_str(ctx.reader, ctx.buf, ctx.limits)?;
+        let (text, _) = read_dc_text(ctx.reader, ctx.buf, ctx.limits, &dc_elem)?;
         dublin_core::handle_feed_element(&dc_elem, &text, &mut feed.feed, ctx.limits);
     } else if let Some(syn_element) = is_syn_tag(full_name) {
         let syn_elem = syn_element.to_string();
@@ -463,9 +467,11 @@ fn parse_rss10_channel_namespace(
             georss::handle_feed_element(georss_elem.as_bytes(), &text, &mut feed.feed, ctx.limits);
         }
     } else if let Some(geo_element) = is_geo_tag(full_name) {
-        let geo_elem = geo_element.to_string();
-        let text = read_text_str(ctx.reader, ctx.buf, ctx.limits)?;
-        georss::handle_feed_geo_element(geo_elem.as_bytes(), &text, &mut feed.feed);
+        if is_geo_coordinate(geo_element) {
+            let geo_elem = geo_element.to_string();
+            let text = read_text_str(ctx.reader, ctx.buf, ctx.limits)?;
+            georss::handle_feed_geo_element(geo_elem.as_bytes(), &text, &mut feed.feed);
+        }
     } else {
         skip_element(ctx.reader, ctx.buf, ctx.limits, depth)?;
     }
@@ -557,8 +563,11 @@ fn parse_rss10_item_standard(ctx: &mut EntryCtx, name: &[u8], entry: &mut Entry)
     // keep tag list in sync with the dispatcher arm in parse_item
     match name {
         b"title" => {
-            let (text, had_bozo) = read_text(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?;
+            let (text, had_bozo) = read_prose(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?;
             ctx.bozo |= had_bozo;
+            if keeps_earlier_value(&text, entry.title.as_deref()) {
+                return Ok(());
+            }
             entry.title = Some(text.clone());
             // See feed-level <title> above: no type attribute, so treated
             // as potentially unsafe HTML by default (fail-closed, #438).
@@ -571,11 +580,16 @@ fn parse_rss10_item_standard(ctx: &mut EntryCtx, name: &[u8], entry: &mut Entry)
         }
         b"link" => {
             let link_text = read_text_str(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?;
-            entry.set_alternate_link(link_text, ctx.xml.limits.max_links_per_entry);
+            if !link_text.is_empty() {
+                entry.set_alternate_link(link_text, ctx.xml.limits.max_links_per_entry);
+            }
         }
         b"description" => {
-            let (desc, had_bozo) = read_text(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?;
+            let (desc, had_bozo) = read_prose(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?;
             ctx.bozo |= had_bozo;
+            if keeps_earlier_value(&desc, entry.summary.as_deref()) {
+                return Ok(());
+            }
             entry.summary = Some(desc.clone());
             entry.summary_detail = Some(TextConstruct {
                 value: desc,
@@ -659,10 +673,12 @@ fn parse_rss10_item_ns_geo_thr(
         }
         Ok(true)
     } else if let Some(geo_element) = is_geo_tag(full_name) {
-        let geo_elem = geo_element.to_string();
-        let (text, had_bozo) = read_text(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?;
-        ctx.bozo |= had_bozo;
-        georss::handle_entry_geo_element(geo_elem.as_bytes(), &text, entry);
+        if is_geo_coordinate(geo_element) {
+            let geo_elem = geo_element.to_string();
+            let (text, had_bozo) = read_text(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?;
+            ctx.bozo |= had_bozo;
+            georss::handle_entry_geo_element(geo_elem.as_bytes(), &text, entry);
+        }
         Ok(true)
     } else if let Some(thr_element) = is_thr_tag(full_name) {
         // Atom Threading Extensions (RFC 4685)
@@ -716,7 +732,7 @@ fn parse_image(
                 if !is_empty {
                     match e.local_name().as_ref() {
                         "url" => url = read_text_str(reader, buf, limits)?,
-                        "title" => title = Some(read_text_str(reader, buf, limits)?),
+                        "title" => title = Some(read_prose_str(reader, buf, limits)?),
                         "link" => link = Some(read_text_str(reader, buf, limits)?),
                         _ => skip_element(reader, buf, limits, *depth)?,
                     }

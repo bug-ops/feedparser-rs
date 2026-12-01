@@ -24,43 +24,16 @@ use crate::{
 use quick_xml::events::{BytesStart, Event};
 
 use super::common::{
-    EVENT_BUFFER_CAPACITY, LimitedCollectionExt, MALFORMED_ATTRIBUTES_ERROR, build_media_content,
-    build_media_thumbnail, check_depth, collect_attributes, extract_namespaces, extract_xml_lang,
-    find_attribute, init_feed, is_content_tag, is_dc_tag, is_geo_tag, is_georss_tag, is_itunes_tag,
-    is_media_tag, is_podcast_tag, is_slash_tag, is_syn_tag, is_thr_tag, is_wfw_tag,
-    itunes_entry_meta, itunes_feed_meta, open_tag, parse_georss_where, podcast_feed_meta,
-    read_child_event, read_text, read_text_str, skip_element, skip_to_end_qualified,
-    text_construct_from_content,
+    EVENT_BUFFER_CAPACITY, LimitedCollectionExt, MALFORMED_ATTRIBUTES_ERROR, admit_or_skip_entry,
+    build_media_content, build_media_thumbnail, check_depth, collect_attributes,
+    extract_namespaces, extract_xml_lang, find_attribute, init_feed, is_content_tag, is_dc_tag,
+    is_geo_coordinate, is_geo_tag, is_georss_tag, is_itunes_tag, is_media_tag, is_podcast_tag,
+    is_slash_tag, is_syn_tag, is_thr_tag, is_wfw_tag, itunes_entry_meta, itunes_feed_meta,
+    keeps_earlier_value, open_tag, parse_georss_where, podcast_feed_meta, read_child_event,
+    read_dc_text, read_prose, read_prose_str, read_text, read_text_str, skip_element,
+    skip_to_end_qualified, text_construct_from_content,
 };
 use super::context::{EntryCtx, XmlCtx, XmlReader};
-
-/// Where the language of `<channel>` content comes from.
-///
-/// The two sources stay apart because an empty `xml:lang` on an item clears the
-/// `<rss>` root default but not a language `<channel>` declared itself.
-#[derive(Clone, Copy)]
-struct ChannelLang<'a> {
-    /// `xml:lang` on `<channel>`, possibly empty.
-    declared: Option<&'a str>,
-    /// Non-empty `xml:lang` on the `<rss>` root.
-    root: Option<&'a str>,
-}
-
-impl<'a> ChannelLang<'a> {
-    /// The language of channel-level elements.
-    fn effective(self) -> Option<&'a str> {
-        self.declared.or(self.root).filter(|s| !s.is_empty())
-    }
-
-    /// The language of an item whose own `xml:lang` is `item`.
-    fn for_item(self, item: Option<&'a str>) -> Option<&'a str> {
-        match item {
-            Some("") => self.declared.filter(|s| !s.is_empty()),
-            Some(lang) => Some(lang),
-            None => self.effective(),
-        }
-    }
-}
 
 /// Channel-tier parse context: XML plumbing plus the xml:base/xml:lang state
 /// accumulated while parsing `<channel>` children.
@@ -73,7 +46,7 @@ struct ChannelCtx<'r, 'd, 'p> {
     /// xml:base resolution context; mutated when `<link>` sets the channel base URL.
     base: &'p mut BaseUrlContext,
     /// xml:lang inherited by elements that don't declare their own.
-    lang: ChannelLang<'p>,
+    lang: Option<&'p str>,
 }
 
 /// Parse RSS 2.0 feed from raw bytes
@@ -161,10 +134,11 @@ pub fn parse_rss20_with_options(
                     &limits,
                     &mut depth,
                     &mut base_ctx,
-                    ChannelLang {
-                        declared: declared_lang.as_deref(),
-                        root: root_lang.as_deref(),
-                    },
+                    // An explicit empty xml:lang clears the inherited language.
+                    declared_lang
+                        .as_deref()
+                        .or(root_lang.as_deref())
+                        .filter(|s| !s.is_empty()),
                 ) {
                     feed.bozo = true;
                     feed.bozo_exception = Some(e.to_string());
@@ -189,7 +163,7 @@ pub fn parse_rss20_with_options(
         buf.clear();
     }
 
-    reader.report_unresolved_entity(&mut feed);
+    reader.report_defects(&mut feed);
     // Applied last so that <language> and <dc:language> take precedence over the root.
     if feed.feed.language.is_none() {
         feed.feed.language = root_lang.map(Into::into);
@@ -301,7 +275,7 @@ fn parse_channel(
     limits: &ParserLimits,
     depth: &mut usize,
     base_ctx: &mut BaseUrlContext,
-    lang: ChannelLang<'_>,
+    lang: Option<&str>,
 ) -> Result<()> {
     let mut buf = Vec::with_capacity(EVENT_BUFFER_CAPACITY);
     let mut ctx = ChannelCtx {
@@ -516,17 +490,17 @@ fn parse_channel_item(
     let admitted = if is_empty {
         Ok(feed.admits_entry(ctx.xml.limits))
     } else {
-        feed.check_entry_limit(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, depth)
+        admit_or_skip_entry(feed, ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, depth)
     };
     match admitted {
         Ok(true) => {}
         Ok(false) => return,
         Err(e) => {
-            // `skip_element` inside `check_entry_limit` failed (nesting overflow or
+            // `skip_element` inside `admit_or_skip_entry` failed (nesting overflow or
             // ill-formed XML while skipping an over-limit item) — record bozo and
             // resync to </item> instead of letting the error abort the whole channel
             // (same invariant as #463's field-level fix, reached via a different
-            // path). `check_entry_limit` already set `feed.bozo` before attempting
+            // path). `admit_or_skip_entry` already set `feed.bozo` before attempting
             // the skip, so first-error-wins naturally keeps "Entry limit exceeded".
             if !feed.bozo {
                 feed.bozo_exception = Some(e.to_string());
@@ -538,7 +512,7 @@ fn parse_channel_item(
         }
     }
 
-    let effective_lang = ctx.lang.for_item(item_lang);
+    let effective_lang = item_lang.or(ctx.lang).filter(|s| !s.is_empty());
     let depth_before = *depth;
 
     match parse_item(
@@ -718,10 +692,13 @@ fn parse_channel_standard(
 fn parse_channel_text(ctx: &mut ChannelCtx, tag: &[u8], feed: &mut ParsedFeed) -> Result<bool> {
     match tag {
         b"title" => {
-            let (text, bozo) = read_text(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?;
+            let (text, bozo) = read_prose(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?;
             if bozo {
                 feed.bozo = true;
                 feed.bozo_exception = Some("Unresolvable entity in channel title".into());
+            }
+            if keeps_earlier_value(&text, feed.feed.title.as_deref()) {
+                return Ok(true);
             }
             // RSS has no per-element type attribute; real-world feeds routinely embed
             // HTML in <title>, so it is treated as potentially unsafe (fail-closed),
@@ -729,12 +706,15 @@ fn parse_channel_text(ctx: &mut ChannelCtx, tag: &[u8], feed: &mut ParsedFeed) -
             feed.feed.set_title(TextConstruct {
                 value: text,
                 content_type: TextType::Html,
-                language: ctx.lang.effective().map(std::convert::Into::into),
+                language: ctx.lang.map(std::convert::Into::into),
                 base: ctx.base.base().map(String::from),
             });
         }
         b"link" => {
             let link_text = read_text_str(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?;
+            if link_text.is_empty() {
+                return Ok(true);
+            }
             feed.feed
                 .set_alternate_link(link_text.clone(), ctx.xml.limits.max_links_per_feed);
 
@@ -743,16 +723,19 @@ fn parse_channel_text(ctx: &mut ChannelCtx, tag: &[u8], feed: &mut ParsedFeed) -
             }
         }
         b"description" => {
-            let (text, bozo) = read_text(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?;
+            let (text, bozo) = read_prose(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?;
             if bozo {
                 feed.bozo = true;
                 feed.bozo_exception =
                     Some("Unresolvable entity in channel description".to_string());
             }
+            if keeps_earlier_value(&text, feed.feed.subtitle.as_deref()) {
+                return Ok(true);
+            }
             feed.feed.set_subtitle(TextConstruct {
                 value: text,
                 content_type: TextType::Html,
-                language: ctx.lang.effective().map(std::convert::Into::into),
+                language: ctx.lang.map(std::convert::Into::into),
                 base: ctx.base.base().map(String::from),
             });
         }
@@ -763,7 +746,7 @@ fn parse_channel_text(ctx: &mut ChannelCtx, tag: &[u8], feed: &mut ParsedFeed) -
             }
         }
         b"copyright" => {
-            let text = read_text_str(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?;
+            let text = read_prose_str(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?;
             if !text.is_empty() {
                 feed.feed.rights = Some(text);
             }
@@ -963,13 +946,13 @@ fn parse_channel_itunes_text(
         Ok(true)
     } else if is_itunes_tag(tag, b"subtitle", &feed.namespaces) {
         if !is_empty {
-            let text = read_text_str(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?;
+            let text = read_prose_str(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?;
             itunes_feed_meta(&mut feed.feed).subtitle = Some(text);
         }
         Ok(true)
     } else if is_itunes_tag(tag, b"summary", &feed.namespaces) {
         if !is_empty {
-            let text = read_text_str(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?;
+            let text = read_prose_str(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?;
             itunes_feed_meta(&mut feed.feed).summary = Some(text);
         }
         Ok(true)
@@ -1425,7 +1408,7 @@ fn parse_channel_namespace(
     if let Some(dc_element) = is_dc_tag(tag, &feed.namespaces) {
         if !is_empty {
             let dc_elem = dc_element.to_string();
-            let text = read_text_str(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?;
+            let (text, _) = read_dc_text(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, &dc_elem)?;
             // An empty dc:language must not block the <rss xml:lang> default.
             if dc_elem != "language" || !text.is_empty() {
                 dublin_core::handle_feed_element(&dc_elem, &text, &mut feed.feed, ctx.xml.limits);
@@ -1468,7 +1451,7 @@ fn parse_channel_namespace(
         }
         Ok(true)
     } else if let Some(geo_element) = is_geo_tag(tag) {
-        if !is_empty {
+        if !is_empty && is_geo_coordinate(geo_element) {
             let text = read_text_str(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?;
             georss::handle_feed_geo_element(geo_element.as_bytes(), &text, &mut feed.feed);
         }
@@ -1739,12 +1722,12 @@ fn read_item_text(xml: &mut XmlCtx, is_empty: bool) -> Result<(String, bool)> {
     read_text(xml.reader, xml.buf, xml.limits)
 }
 
-/// Whether an empty element must leave the value an earlier element set.
-///
-/// Deliberately unlike Python feedparser for `link`, `pubDate` and `dc:creator`,
-/// where it lets the empty element win and so loses data.
-fn keeps_earlier_value(text: &str, current: Option<&str>) -> bool {
-    text.is_empty() && current.is_some_and(|value| !value.is_empty())
+/// [`read_item_text`] for a prose element, keeping the text of child elements.
+fn read_item_prose(xml: &mut XmlCtx, is_empty: bool) -> Result<(String, bool)> {
+    if is_empty {
+        return Ok((String::new(), false));
+    }
+    read_prose(xml.reader, xml.buf, xml.limits)
 }
 
 /// Parse standard RSS 2.0 item elements
@@ -1778,7 +1761,7 @@ fn parse_item_text(
 ) -> Result<bool> {
     match tag {
         b"title" => {
-            let (text, had_bozo) = read_item_text(&mut ctx.xml, is_empty)?;
+            let (text, had_bozo) = read_item_prose(&mut ctx.xml, is_empty)?;
             ctx.bozo |= had_bozo;
             if keeps_earlier_value(&text, entry.title.as_deref()) {
                 return Ok(true);
@@ -1793,7 +1776,7 @@ fn parse_item_text(
             });
         }
         b"description" => {
-            let (text, had_bozo) = read_item_text(&mut ctx.xml, is_empty)?;
+            let (text, had_bozo) = read_item_prose(&mut ctx.xml, is_empty)?;
             ctx.bozo |= had_bozo;
             if keeps_earlier_value(&text, entry.summary.as_deref()) {
                 return Ok(true);
@@ -1830,7 +1813,8 @@ fn parse_item_links(
     match tag {
         b"link" => {
             let link_text = read_item_text(&mut ctx.xml, is_empty)?.0;
-            if keeps_earlier_value(&link_text, entry.link.as_deref()) {
+            // An empty link adds nothing and must not block the permalink guid fallback.
+            if link_text.is_empty() {
                 return Ok(true);
             }
             let resolved_link = ctx.base.resolve_safe(&link_text);
@@ -1858,10 +1842,10 @@ fn parse_item_links(
             // Defer guidislink computation: need to know if explicit <link> was present.
             // guidislink = isPermaLink AND no explicit <link> element in the item.
             // Order is not guaranteed, so we track in guid_is_permalink and compute after loop.
-            guid_ctx.guid_is_permalink = Some(is_permalink);
+            guid_ctx.guid_is_permalink = Some(is_permalink && !text.is_empty());
             // Use guid as entry.link fallback when it is a permalink and no <link> present yet.
             // If <link> appears after <guid>, the fallback will be overwritten — that is correct.
-            if is_permalink && entry.link.is_none() {
+            if is_permalink && !text.is_empty() && entry.link.is_none() {
                 let resolved = ctx.base.resolve_safe(&text);
                 entry.link = Some(resolved.clone());
                 entry.links.try_push_limited(
@@ -1948,31 +1932,39 @@ fn parse_item_itunes(
     is_empty: bool,
 ) -> Result<bool> {
     if is_itunes_tag(tag, b"title", ctx.namespaces) {
-        let (text, had_bozo) = read_item_text(&mut ctx.xml, is_empty)?;
+        let (text, had_bozo) = read_item_prose(&mut ctx.xml, is_empty)?;
         ctx.bozo |= had_bozo;
-        itunes_entry_meta(entry).title = Some(text);
+        if !text.is_empty() {
+            itunes_entry_meta(entry).title = Some(text);
+        }
         Ok(true)
     } else if is_itunes_tag(tag, b"author", ctx.namespaces) {
         let (text, had_bozo) = read_item_text(&mut ctx.xml, is_empty)?;
         ctx.bozo |= had_bozo;
-        // Promote to entry.author if not already set
-        if entry.author.is_none() {
-            entry.set_author(Person::from_name(&text));
-            entry
-                .authors
-                .try_push_limited(Person::from_name(&text), ctx.xml.limits.max_authors);
+        if !text.is_empty() {
+            // Promote to entry.author unless an earlier element named a person
+            if entry.author.as_deref().is_none_or(str::is_empty) {
+                entry.set_author(Person::from_name(&text));
+                entry
+                    .authors
+                    .try_push_limited(Person::from_name(&text), ctx.xml.limits.max_authors);
+            }
+            itunes_entry_meta(entry).author = Some(text);
         }
-        itunes_entry_meta(entry).author = Some(text);
         Ok(true)
     } else if is_itunes_tag(tag, b"subtitle", ctx.namespaces) {
-        let (text, had_bozo) = read_item_text(&mut ctx.xml, is_empty)?;
+        let (text, had_bozo) = read_item_prose(&mut ctx.xml, is_empty)?;
         ctx.bozo |= had_bozo;
-        itunes_entry_meta(entry).subtitle = Some(text);
+        if !text.is_empty() {
+            itunes_entry_meta(entry).subtitle = Some(text);
+        }
         Ok(true)
     } else if is_itunes_tag(tag, b"summary", ctx.namespaces) {
-        let (text, had_bozo) = read_item_text(&mut ctx.xml, is_empty)?;
+        let (text, had_bozo) = read_item_prose(&mut ctx.xml, is_empty)?;
         ctx.bozo |= had_bozo;
-        itunes_entry_meta(entry).summary = Some(text);
+        if !text.is_empty() {
+            itunes_entry_meta(entry).summary = Some(text);
+        }
         Ok(true)
     } else if is_itunes_tag(tag, b"duration", ctx.namespaces) {
         let text = read_item_text(&mut ctx.xml, is_empty)?.0;
@@ -2010,7 +2002,9 @@ fn parse_item_itunes(
         Ok(true)
     } else if is_itunes_tag(tag, b"episodeType", ctx.namespaces) {
         let text = read_item_text(&mut ctx.xml, is_empty)?.0;
-        itunes_entry_meta(entry).episode_type = Some(text);
+        if !text.is_empty() {
+            itunes_entry_meta(entry).episode_type = Some(text);
+        }
         Ok(true)
     } else {
         Ok(false)
@@ -2816,9 +2810,8 @@ fn record_empty_dc_element(element: &str, entry: &mut Entry, limits: &ParserLimi
             entry.rights.get_or_insert_default();
             entry.dc_rights.get_or_insert_default();
         }
-        "contributor" => {}
-        // The remaining handlers only fill a missing value.
-        _ => dublin_core::handle_entry_element(element, "", entry, limits),
+        // Anything else would store an empty value that blocks a later one.
+        _ => {}
     }
 }
 
@@ -2833,7 +2826,11 @@ pub(super) fn parse_item_ns_text(
 ) -> Result<bool> {
     if let Some(dc_element) = is_dc_tag(tag, ctx.namespaces) {
         let dc_elem = dc_element.to_string();
-        let (text, had_bozo) = read_item_text(&mut ctx.xml, is_empty)?;
+        let (text, had_bozo) = if is_empty {
+            (String::new(), false)
+        } else {
+            read_dc_text(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, &dc_elem)?
+        };
         ctx.bozo |= had_bozo;
         if text.is_empty() {
             record_empty_dc_element(&dc_elem, entry, ctx.xml.limits);
@@ -2844,16 +2841,18 @@ pub(super) fn parse_item_ns_text(
         Ok(true)
     } else if let Some(content_element) = is_content_tag(tag) {
         let content_elem = content_element.to_string();
-        let (text, had_bozo) = read_item_text(&mut ctx.xml, is_empty)?;
+        let (text, had_bozo) = read_item_prose(&mut ctx.xml, is_empty)?;
         ctx.bozo |= had_bozo;
-        content::handle_entry_element(
-            &content_elem,
-            &text,
-            entry,
-            ctx.lang,
-            ctx.base.base(),
-            ctx.xml.limits,
-        );
+        if !text.is_empty() {
+            content::handle_entry_element(
+                &content_elem,
+                &text,
+                entry,
+                ctx.lang,
+                ctx.base.base(),
+                ctx.xml.limits,
+            );
+        }
         Ok(true)
     } else {
         Ok(false)
@@ -2894,9 +2893,11 @@ fn parse_item_namespace(
         }
         Ok(true)
     } else if let Some(geo_element) = is_geo_tag(tag) {
-        let (text, had_bozo) = read_item_text(&mut ctx.xml, is_empty)?;
-        ctx.bozo |= had_bozo;
-        georss::handle_entry_geo_element(geo_element.as_bytes(), &text, entry);
+        if is_geo_coordinate(geo_element) {
+            let (text, had_bozo) = read_item_text(&mut ctx.xml, is_empty)?;
+            ctx.bozo |= had_bozo;
+            georss::handle_entry_geo_element(geo_element.as_bytes(), &text, entry);
+        }
         Ok(true)
     } else if let Some(slash_element) = is_slash_tag(tag) {
         let slash_elem = slash_element.to_string();
@@ -2908,13 +2909,18 @@ fn parse_item_namespace(
         let wfw_elem = wfw_element.to_string();
         let (text, had_bozo) = read_item_text(&mut ctx.xml, is_empty)?;
         ctx.bozo |= had_bozo;
-        slash::handle_wfw_entry_element(&wfw_elem, &text, entry);
+        if !text.is_empty() {
+            slash::handle_wfw_entry_element(&wfw_elem, &text, entry);
+        }
         Ok(true)
     } else if let Some(media_element) = is_media_tag(tag, ctx.namespaces) {
         parse_item_media(ctx, media_element, attrs, entry, depth, is_empty)?;
         Ok(true)
     } else if tag.starts_with(b"creativeCommons:license") || tag == b"license" {
-        entry.license = Some(read_item_text(&mut ctx.xml, is_empty)?.0);
+        let text = read_item_text(&mut ctx.xml, is_empty)?.0;
+        if !text.is_empty() {
+            entry.license = Some(text);
+        }
         Ok(true)
     } else if let Some(thr_element) = is_thr_tag(tag) {
         // Atom Threading Extensions (RFC 4685)
@@ -3084,7 +3090,7 @@ fn parse_item_media_text(
             let text = if is_empty {
                 String::new()
             } else {
-                read_text_str(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?
+                read_prose_str(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?
             };
             let is_plain = type_attr.as_deref().is_none_or(|t| t == "plain");
             if is_plain && !text.is_empty() {
@@ -3099,7 +3105,7 @@ fn parse_item_media_text(
             let text = if is_empty {
                 String::new()
             } else {
-                read_text_str(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?
+                read_prose_str(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?
             };
             let is_plain = type_attr.as_deref().is_none_or(|t| t == "plain");
             if is_plain && !text.is_empty() {
@@ -3243,8 +3249,8 @@ fn parse_text_input(
             Ok(Event::Start(e)) => {
                 let tag = e.local_name().as_ref().as_bytes().to_vec();
                 match tag.as_slice() {
-                    b"title" => ti.title = Some(read_text_str(reader, buf, limits)?),
-                    b"description" => ti.description = Some(read_text_str(reader, buf, limits)?),
+                    b"title" => ti.title = Some(read_prose_str(reader, buf, limits)?),
+                    b"description" => ti.description = Some(read_prose_str(reader, buf, limits)?),
                     b"name" => ti.name = Some(read_text_str(reader, buf, limits)?),
                     b"link" => ti.link = Some(read_text_str(reader, buf, limits)?),
                     _ => {}
@@ -3352,7 +3358,7 @@ fn parse_image(
 
                 match e.local_name().as_ref() {
                     "url" => url = read_text_str(reader, buf, limits)?,
-                    "title" => title = Some(read_text_str(reader, buf, limits)?),
+                    "title" => title = Some(read_prose_str(reader, buf, limits)?),
                     "link" => link = Some(read_text_str(reader, buf, limits)?),
                     "width" => {
                         if let Ok(w) = read_text_str(reader, buf, limits)?.parse() {
@@ -3364,7 +3370,7 @@ fn parse_image(
                             height = Some(h);
                         }
                     }
-                    "description" => description = Some(read_text_str(reader, buf, limits)?),
+                    "description" => description = Some(read_prose_str(reader, buf, limits)?),
                     _ => skip_element(reader, buf, limits, *depth)?,
                 }
                 *depth = depth.saturating_sub(1);
@@ -3396,7 +3402,7 @@ fn parse_source(xml: &mut XmlCtx, attrs: &[(Vec<u8>, String)], is_empty: bool) -
     let link = find_attribute(attrs, b"url").map(ToOwned::to_owned);
     let id = None;
 
-    let (raw_title, _) = read_item_text(xml, is_empty)?;
+    let (raw_title, _) = read_item_prose(xml, is_empty)?;
     let title_str = raw_title.trim();
     let title = if title_str.is_empty() {
         None

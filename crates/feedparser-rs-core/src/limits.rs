@@ -110,9 +110,17 @@ pub struct ParserLimits {
 
     /// Maximum text field length in bytes
     ///
-    /// Prevents excessive memory from huge title/description fields. Also bounds
-    /// the per-value serialized size of a captured JSON Feed extension object
-    /// (see `max_json_extensions`); an oversized extension value is dropped
+    /// Prevents excessive memory from huge title/description fields.
+    ///
+    /// For JSON Feed it applies to every copied string except `version`: titles,
+    /// descriptions, summaries, content, tags and author names are truncated,
+    /// while identifiers, URLs, dates, types, language tags and extensions with
+    /// an over-long key are dropped, without setting `bozo`.
+    ///
+    /// It also bounds the per-value serialized size of a captured JSON Feed
+    /// extension object (see `max_json_extensions`) and its node count (every scalar, array and
+    /// object), to the larger of 1024 and `max_text_length / size_of::<Value>()`,
+    /// `Value` being `serde_json::Value`; a value over either bound is dropped
     /// entirely rather than truncated.
     ///
     /// Default: 10 MB

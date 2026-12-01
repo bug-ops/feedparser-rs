@@ -2,6 +2,7 @@
 //!
 //! Specification: <https://www.jsonfeed.org/version/1.1/>
 
+mod extensions;
 mod project;
 
 use crate::{
@@ -12,11 +13,10 @@ use crate::{
         Content, Enclosure, Entry, FeedMeta, FeedVersion, LimitedCollectionExt, Link, ParseFrom,
         ParsedFeed, Person, Tag, TextConstruct,
     },
-    util::{date::parse_date, text::truncate_to_length},
+    util::date::parse_date,
 };
 use serde_json::Value;
 use std::collections::HashMap;
-use std::io;
 
 /// Parse JSON Feed with default limits
 #[cfg_attr(
@@ -64,6 +64,7 @@ pub fn parse_json_feed_with_limits(data: &[u8], limits: ParserLimits) -> Result<
     };
 
     parse_feed_metadata(&json, &mut feed.feed, &limits);
+    feed.feed.json_extensions = projected.extensions.into_map();
 
     feed.entries = projected.entries;
     inherit_feed_defaults(&mut feed.entries, &json, &feed.feed.authors);
@@ -144,95 +145,23 @@ fn is_json_extension_key(key: &str) -> bool {
     chars.next() == Some('_') && chars.next().is_some_and(char::is_alphabetic)
 }
 
-/// Returns `true` if serializing `value` would exceed `max_len` bytes, without
-/// allocating a full serialization buffer just to measure it. Writes into a
-/// counting sink and aborts as soon as the limit is crossed, so an oversized
-/// adversarial value costs at most `max_len` bytes of work rather than a full
-/// `to_string()` allocation.
-fn exceeds_serialized_size(value: &Value, max_len: usize) -> bool {
-    struct CountingSink {
-        count: usize,
-        max: usize,
-    }
-
-    impl io::Write for CountingSink {
-        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-            self.count += buf.len();
-            if self.count > self.max {
-                return Err(io::Error::other("size limit exceeded"));
-            }
-            Ok(buf.len())
-        }
-
-        fn flush(&mut self) -> io::Result<()> {
-            Ok(())
-        }
-    }
-
-    let mut sink = CountingSink {
-        count: 0,
-        max: max_len,
-    };
-    serde_json::to_writer(&mut sink, value).is_err()
-}
-
-/// Captures JSON Feed extension objects (underscore-prefixed keys) from a
-/// single JSON object scope: either the feed root or an item root.
-///
-/// Bounded by [`ParserLimits::max_json_extensions`] (key count) and
-/// [`ParserLimits::max_text_length`] (per-value serialized size). Never sets
-/// bozo — extension capture is optional, spec-sanctioned data, not malformed
-/// input (FR-007).
-///
-/// Nesting inside a captured value is not re-checked here: `serde_json`
-/// 1.x enforces a 128-level recursion limit
-/// (`disable_recursion_limit: false`, `remaining_depth: 128`) while
-/// [`project::project`] reads the document, so any `Value` reachable here
-/// already satisfies that bound.
-///
-// TODO(critic): JSON Feed permits custom objects at any depth; only feed-root
-// and item-root scopes are captured here, not nested scopes like `authors[]`,
-// `attachments[]`, or `hubs[]` (MVP limitation, see FR-001/FR-002).
-// TODO(critic): each captured subtree is cloned; `Map::remove` on a `&mut`
-// root would avoid the copy (no core JSON Feed field name starts with `_`,
-// so this is provably safe) — deferred as premature for MVP.
-fn extract_json_extensions(json: &Value, limits: &ParserLimits) -> HashMap<String, Value> {
-    let Some(obj) = json.as_object() else {
-        return HashMap::new();
-    };
-
-    let mut extensions = HashMap::new();
-    for (key, value) in obj {
-        if extensions.len() >= limits.max_json_extensions {
-            break;
-        }
-        if !is_json_extension_key(key) || exceeds_serialized_size(value, limits.max_text_length) {
-            continue;
-        }
-        extensions.insert(key.clone(), value.clone());
-    }
-    extensions
-}
-
 /// The URL of a usable hub. The projection filters by it too, so capped hubs stay in step.
-fn hub_url<'a>(hub: &'a Value, limits: &ParserLimits) -> Option<&'a str> {
+fn hub_url(hub: &Value) -> Option<&str> {
     hub.get("url")
         .and_then(Value::as_str)
-        .filter(|url| !url.is_empty() && url.len() <= limits.max_text_length)
+        .filter(|url| !url.is_empty())
 }
 
+/// Maps the feed members; the projection has already applied `max_text_length`.
 fn parse_feed_metadata(json: &Value, feed: &mut FeedMeta, limits: &ParserLimits) {
     if let Some(title) = json.get("title").and_then(|v| v.as_str()) {
-        let truncated = truncate_to_length(title, limits.max_text_length);
         // JSON Feed spec mandates plain text here, but consumers historically render
         // title raw regardless of spec; treated as potentially unsafe HTML by default
         // so it goes through sanitization rather than being trusted (fail-closed, #438).
-        feed.set_title(TextConstruct::html(&truncated));
+        feed.set_title(TextConstruct::html(title));
     }
 
-    if let Some(url) = json.get("home_page_url").and_then(|v| v.as_str())
-        && url.len() <= limits.max_text_length
-    {
+    if let Some(url) = json.get("home_page_url").and_then(|v| v.as_str()) {
         feed.link = Some(url.to_string());
     }
 
@@ -244,21 +173,16 @@ fn parse_feed_metadata(json: &Value, feed: &mut FeedMeta, limits: &ParserLimits)
     }
 
     if let Some(description) = json.get("description").and_then(|v| v.as_str()) {
-        let truncated = truncate_to_length(description, limits.max_text_length);
         // See feed title above: treated as potentially unsafe HTML by default (#438).
-        feed.subtitle_detail = Some(TextConstruct::html(&truncated));
-        feed.subtitle = Some(truncated);
+        feed.subtitle_detail = Some(TextConstruct::html(description));
+        feed.subtitle = Some(description.to_string());
     }
 
-    if let Some(icon) = json.get("icon").and_then(|v| v.as_str())
-        && icon.len() <= limits.max_text_length
-    {
+    if let Some(icon) = json.get("icon").and_then(|v| v.as_str()) {
         feed.icon = Some(icon.to_string());
     }
 
-    if let Some(favicon) = json.get("favicon").and_then(|v| v.as_str())
-        && favicon.len() <= limits.max_text_length
-    {
+    if let Some(favicon) = json.get("favicon").and_then(|v| v.as_str()) {
         feed.logo = Some(favicon.to_string());
     }
 
@@ -292,14 +216,13 @@ fn parse_feed_metadata(json: &Value, feed: &mut FeedMeta, limits: &ParserLimits)
 
     if let Some(next_url) = json.get("next_url").and_then(|v| v.as_str())
         && !next_url.is_empty()
-        && next_url.len() <= limits.max_text_length
     {
         feed.next_url = Some(next_url.to_string());
     }
 
     if let Some(hubs) = json.get("hubs").and_then(|v| v.as_array()) {
         for hub in hubs {
-            if let Some(url) = hub_url(hub, limits) {
+            if let Some(url) = hub_url(hub) {
                 let hub_type = hub
                     .get("type")
                     .and_then(|v| v.as_str())
@@ -311,12 +234,17 @@ fn parse_feed_metadata(json: &Value, feed: &mut FeedMeta, limits: &ParserLimits)
             }
         }
     }
-
-    feed.json_extensions = extract_json_extensions(json, limits);
 }
 
-fn parse_item(json: &Value, limits: &ParserLimits) -> Entry {
-    let mut entry = Entry::default();
+fn parse_item(
+    json: &Value,
+    json_extensions: HashMap<String, Value>,
+    limits: &ParserLimits,
+) -> Entry {
+    let mut entry = Entry {
+        json_extensions,
+        ..Entry::default()
+    };
 
     // Order is mandatory: group 1's and group 3's links share a `max_links_per_entry` cap,
     // so swapping them would change which links survive truncation on a capped feed.
@@ -331,7 +259,6 @@ fn parse_item(json: &Value, limits: &ParserLimits) -> Entry {
         limits,
     );
     parse_item_tags(json, &mut entry, limits);
-    parse_item_extensions(json, &mut entry, limits);
 
     if let Some(lang) = language_tag(json) {
         set_entry_language(&mut entry, lang);
@@ -364,11 +291,10 @@ fn parse_item_identity(json: &Value, entry: &mut Entry, limits: &ParserLimits) {
 /// Parse item text fields: title, `content_html`, `content_text`, summary.
 fn parse_item_text(json: &Value, entry: &mut Entry, limits: &ParserLimits) {
     if let Some(title) = json.get("title").and_then(|v| v.as_str()) {
-        let truncated = truncate_to_length(title, limits.max_text_length);
         // See feed title in parse_feed_metadata: treated as potentially unsafe
         // HTML by default regardless of the JSON Feed "plain text" spec (#438).
         entry.set_title(TextConstruct {
-            value: truncated,
+            value: title.to_string(),
             content_type: crate::types::TextType::Html,
             language: None,
             base: None,
@@ -376,10 +302,9 @@ fn parse_item_text(json: &Value, entry: &mut Entry, limits: &ParserLimits) {
     }
 
     if let Some(content_html) = json.get("content_html").and_then(|v| v.as_str()) {
-        let text = truncate_to_length(content_html, limits.max_text_length);
         let _ = entry.content.try_push_limited(
             Content {
-                value: text,
+                value: content_html.to_string(),
                 content_type: Some("text/html".into()),
                 language: None,
                 base: None,
@@ -390,10 +315,9 @@ fn parse_item_text(json: &Value, entry: &mut Entry, limits: &ParserLimits) {
     }
 
     if let Some(content_text) = json.get("content_text").and_then(|v| v.as_str()) {
-        let text = truncate_to_length(content_text, limits.max_text_length);
         let _ = entry.content.try_push_limited(
             Content {
-                value: text,
+                value: content_text.to_string(),
                 content_type: Some("text/plain".into()),
                 language: None,
                 base: None,
@@ -404,10 +328,9 @@ fn parse_item_text(json: &Value, entry: &mut Entry, limits: &ParserLimits) {
     }
 
     if let Some(summary) = json.get("summary").and_then(|v| v.as_str()) {
-        let truncated = truncate_to_length(summary, limits.max_text_length);
         // See entry title above: treated as potentially unsafe HTML by default (#438).
         entry.set_summary(TextConstruct {
-            value: truncated,
+            value: summary.to_string(),
             content_type: crate::types::TextType::Html,
             language: None,
             base: None,
@@ -467,11 +390,6 @@ fn parse_item_tags(json: &Value, entry: &mut Entry, limits: &ParserLimits) {
     }
 }
 
-/// Parse item-level JSON Feed extension objects (underscore-prefixed keys).
-fn parse_item_extensions(json: &Value, entry: &mut Entry, limits: &ParserLimits) {
-    entry.json_extensions = extract_json_extensions(json, limits);
-}
-
 /// Unified author parsing for both feed and entry levels
 ///
 /// Extracts authors from JSON Feed format (supports both "authors" array and legacy "author" object)
@@ -502,6 +420,7 @@ fn parse_authors(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::util::text::truncate_to_length;
 
     #[test]
     fn test_parse_minimal_json_feed() {
@@ -1459,7 +1378,7 @@ mod tests {
 
     #[test]
     fn test_json_extension_deeply_nested_value_near_recursion_bound() {
-        // Pins the assumption documented on `extract_json_extensions`: serde_json's
+        // Pins the assumption documented in `json/extensions.rs`: serde_json's
         // 128-level recursion limit during initial deserialization already bounds
         // any captured subtree, so no additional nesting check is needed here.
         let depth = 120;
@@ -1482,7 +1401,7 @@ mod tests {
         // Pins the other side of the same assumption: past serde_json's 128-level
         // recursion limit, initial deserialization itself fails (caught by the
         // existing JSON-parse-error bozo path), so no panic or stack overflow ever
-        // reaches `extract_json_extensions` in the first place.
+        // reaches extension capture in the first place.
         let depth = 200;
         let nested = "[".repeat(depth) + &"]".repeat(depth);
         let json = format!(
@@ -1585,5 +1504,73 @@ mod tests {
         let feed = parse_json_feed_with_limits(json, limits).unwrap();
         assert_eq!(feed.feed.author.as_deref(), Some("late"));
         assert_eq!(feed.feed.authors.len(), 1);
+    }
+
+    #[test]
+    fn test_every_copied_string_is_bounded() {
+        let long = "0123456789";
+        let json = format!(
+            r#"{{"version":"https://jsonfeed.org/version/1.1","feed_url":"{long}",
+                "authors":[{{"name":"{long}","url":"{long}","avatar":"{long}"}}],
+                "_{long}":1,
+                "items":[{{"id":"{long}","url":"{long}","external_url":"{long}",
+                    "image":"{long}","banner_image":"{long}",
+                    "date_published":"{long}","date_modified":"{long}","tags":["{long}"],
+                    "attachments":[{{"url":"{long}"}},{{"url":"ok","mime_type":"{long}","title":"{long}"}}]}}]}}"#
+        );
+        let limits = ParserLimits {
+            max_text_length: 5,
+            ..ParserLimits::default()
+        };
+        let feed = parse_json_feed_with_limits(json.as_bytes(), limits).unwrap();
+
+        assert!(!feed.bozo);
+        assert_eq!(feed.version, FeedVersion::JsonFeed11);
+        assert!(feed.feed.links.is_empty());
+        assert!(feed.feed.json_extensions.is_empty());
+        assert_eq!(feed.feed.author.as_deref(), Some("01234"));
+        assert_eq!(feed.feed.authors[0].uri, None);
+        assert_eq!(feed.feed.authors[0].avatar, None);
+
+        let entry = &feed.entries[0];
+        assert_eq!(entry.id, None);
+        assert_eq!(entry.link, None);
+        assert_eq!(entry.external_url, None);
+        assert!(entry.links.is_empty());
+        assert_eq!(entry.published_str, None);
+        assert_eq!(entry.updated_str, None);
+        assert_eq!(entry.tags[0].term, "01234");
+        assert_eq!(entry.enclosures.len(), 1);
+        assert_eq!(entry.enclosures[0].enclosure_type, None);
+        assert_eq!(entry.enclosures[0].title.as_deref(), Some("01234"));
+    }
+
+    #[test]
+    fn test_strings_of_exactly_max_text_length_are_kept() {
+        let json = br#"{"version":"https://jsonfeed.org/version/1.1",
+            "items":[{"id":"01234","url":"abcde","title":"fghij"}]}"#;
+        let limits = ParserLimits {
+            max_text_length: 5,
+            ..ParserLimits::default()
+        };
+        let feed = parse_json_feed_with_limits(json, limits).unwrap();
+
+        let entry = &feed.entries[0];
+        assert_eq!(entry.id.as_deref(), Some("01234"));
+        assert_eq!(entry.link.as_deref(), Some("abcde"));
+        assert_eq!(entry.title.as_deref(), Some("fghij"));
+    }
+
+    #[test]
+    fn test_overlong_version_is_truncated_in_bozo_exception() {
+        let json = format!(r#"{{"version":"{}","items":[]}}"#, "v".repeat(100));
+        let feed = parse_json_feed(json.as_bytes()).unwrap();
+
+        assert!(feed.bozo);
+        assert_eq!(feed.version, FeedVersion::Unknown);
+        assert_eq!(
+            feed.bozo_exception,
+            Some(format!("Unknown JSON Feed version: {}", "v".repeat(64)))
+        );
     }
 }

@@ -152,6 +152,15 @@ Entries with their own authors are unaffected. `skipdays` is limited to the seve
 
 **Priority**: must
 
+### FR-011
+
+WHEN a limit applies inside a single value THE SYSTEM SHALL enforce it without failing the parse:
+JSON Feed strings by `max_text_length` ([[json-feed/spec]] FR-012); JSON Feed extension values by
+serialized size and node count ([[json-feed/spec]] FR-007); markup inside an XML text element by
+`max_nesting_depth`, with `bozo` ([[core-parsing/spec]] FR-021).
+
+**Priority**: must
+
 ## 4. Non-Functional Requirements
 
 ### NFR-SEC-001
@@ -189,7 +198,8 @@ requests matching its path filter and for 900 seconds weekly. It is not a requir
 
 `test_sanitize_wiring.rs`, `test_parser_limits.rs`, `test_url_security.rs`,
 `test_adversarial_input.rs`, `test_acceptance_collection_limits.rs`,
-`test_itunes_category_limit.rs`, `test_element_lang_cap.rs` and
+`test_itunes_category_limit.rs`, `test_element_lang_cap.rs`, `test_json_extension_memory.rs`,
+`test_nested_text_and_empty_values.rs` and
 `test_acceptance_inheritance_bounds.rs` pass; the fuzz targets run without crashes.
 
 ## 8. Agent Boundaries
@@ -207,8 +217,8 @@ requests matching its path filter and for 900 seconds weekly. It is not a requir
 ## 9. Known Discrepancies and Open Items
 
 - GeoRSS and GML line and polygon points have no count limit (#596).
-- The JSON Feed parser does not apply `max_text_length` to every copied string (#607) and reads
-  extension values in full before capping them (#606).
+- Kept JSON Feed extension values have no per-document budget (#617).
+- `max_text_length` truncation counts characters, not bytes (#618).
 - 6to4 `2002::/16` embedded IPv4 is not unwrapped (documented in `util/ssrf.rs`).
 - `.github/copilot-instructions.md` lists other limit values and a shorter tag list (#559).
 - Former draft 002: shipped by #438 as option A (wired). `resolve_relative_uris` was wired too.

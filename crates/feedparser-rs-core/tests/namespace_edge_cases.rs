@@ -291,9 +291,9 @@ fn test_empty_content_encoded() {
     let feed = parse(xml).unwrap();
     let entry = &feed.entries[0];
 
-    // Empty content:encoded should create empty content
-    assert_eq!(entry.content.len(), 1);
-    assert!(entry.content[0].value.is_empty());
+    // Empty content:encoded adds no content block (#604)
+    assert!(entry.content.is_empty());
+    assert_eq!(entry.summary, None);
 }
 
 /// Tests that invalid date formats in dc:date are handled gracefully

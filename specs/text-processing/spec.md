@@ -86,8 +86,8 @@ way. `feed.link` keeps the full channel link.
 ### FR-006
 
 WHEN a text value exceeds `max_text_length` in XML content THE SYSTEM SHALL abandon the element
-with an error recorded as `bozo`; JSON strings are truncated or skipped, except those listed in
-#607.
+with an error recorded as `bozo`; JSON strings are truncated or dropped without `bozo` as
+[[json-feed/spec]] FR-012 describes.
 
 **Priority**: must
 
@@ -138,7 +138,7 @@ workspace-wide.
 | HTTP `charset` differs from the XML declaration | The header wins unless contradicted or undecodable (FR-002) |
 | UTF-8 bytes declared as a multi-byte legacy encoding (`gbk`, `shift_jis`, ...) | May decode without errors into mojibake with `bozo=false` |
 | Wrong single-byte label over bytes of another single-byte encoding | Not detectable: mojibake with `bozo=false` |
-| `truncate_to_length` on multi-byte text | The check counts bytes, the cut counts characters |
+| `truncate_to_length` on multi-byte text | The check counts bytes, the cut counts characters, so the result can exceed the byte limit (#618) |
 
 ## 7. Success Criteria
 

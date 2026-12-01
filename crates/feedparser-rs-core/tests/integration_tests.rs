@@ -718,7 +718,12 @@ fn test_atom_xhtml_content_preserves_markup() {
 
     // Entry 0: content type="xhtml" with <p>Hello <b>world</b></p>
     let entry = &feed.entries[0];
-    assert!(!feed.bozo, "valid xhtml feed must not set bozo");
+    // The last entry of the fixture has no div wrapper (#602).
+    assert!(feed.bozo);
+    assert_eq!(
+        feed.bozo_exception.as_deref(),
+        Some("xhtml text construct without a div wrapper")
+    );
     assert!(!entry.content.is_empty(), "xhtml content must be populated");
     let value = &entry.content[0].value;
     assert!(

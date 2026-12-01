@@ -4,18 +4,27 @@
 //! validated exactly as a full [`Value`] deserialization would validate it (recursion
 //! limit, surrogates, number range), but only the parts that are read are stored.
 //! `serde::de::IgnoredAny` is not used because it skips those checks.
+//!
+//! This is also where `max_text_length` applies to every copied string: free text is
+//! truncated, while identifiers, URLs, dates and types are dropped.
 
+use super::extensions::Extensions;
 use super::{hub_url, is_json_extension_key, parse_item};
-use crate::{ParserLimits, types::Entry};
+use crate::{ParserLimits, types::Entry, util::text::truncate_to_length};
 use serde::de::{DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Value};
 use std::fmt;
+
+/// Longer than every known version URL, so a truncated one never matches by accident.
+const MAX_VERSION_LEN: usize = 64;
 
 /// Data retained from a JSON Feed document.
 #[derive(Default)]
 pub(super) struct Projected {
     /// Feed-level members the parser reads; `items` is never stored here.
     pub(super) fields: Map<String, Value>,
+    /// Feed-level extension members.
+    pub(super) extensions: Extensions,
     /// Entries of the last `items` member, without feed-level defaults applied.
     pub(super) entries: Vec<Entry>,
     /// Whether the last `items` member held more than `max_entries` elements.
@@ -32,7 +41,7 @@ pub(super) fn project(data: &[u8], limits: &ParserLimits) -> serde_json::Result<
 
 /// A JSON scalar that has not been copied yet.
 #[derive(Clone, Copy)]
-enum Scalar<'a> {
+pub(super) enum Scalar<'a> {
     Null,
     Bool(bool),
     Signed(i64),
@@ -55,7 +64,7 @@ impl From<Scalar<'_>> for Value {
 }
 
 /// What to build from one JSON value. Every method defaults to validating and discarding.
-trait Projection<'de>: Sized {
+pub(super) trait Projection<'de>: Sized {
     type Output: Default;
 
     fn scalar(self, _: Scalar<'_>) -> Self::Output {
@@ -74,7 +83,7 @@ trait Projection<'de>: Sized {
 }
 
 /// Drives a [`Projection`] as a serde seed and visitor.
-struct Walk<P>(P);
+pub(super) struct Walk<P>(pub(super) P);
 
 impl<'de, P: Projection<'de>> DeserializeSeed<'de> for Walk<P> {
     type Value = P::Output;
@@ -125,14 +134,14 @@ impl<'de, P: Projection<'de>> Visitor<'de> for Walk<P> {
 }
 
 /// Validates a value and retains nothing.
-struct Skip;
+pub(super) struct Skip;
 
 impl Projection<'_> for Skip {
     type Output = ();
 }
 
 /// Maps an object key through a closure, so unused keys are never allocated.
-struct Key<F>(F);
+pub(super) struct Key<F>(pub(super) F);
 
 impl<'de, T, F: FnOnce(&str) -> T> DeserializeSeed<'de> for Key<F> {
     type Value = T;
@@ -176,7 +185,12 @@ enum ArrayKind {
 /// Expected type of a read member; a value of any other type is stored as `null`.
 #[derive(Clone, Copy)]
 enum Shape {
-    Scalar,
+    /// Free text, truncated past the length limit.
+    Text,
+    /// Identifier, URL, date, type or non-string scalar; dropped past the length limit.
+    Token,
+    /// The feed `version`, exempt from the limit so a tight one cannot reject the feed.
+    Version,
     Object(ObjectKind),
     Array(ArrayKind),
 }
@@ -184,7 +198,7 @@ enum Shape {
 /// How a read member is stored.
 #[derive(Clone, Copy)]
 enum Member {
-    /// `_`-prefixed extension, kept whole.
+    /// `_`-prefixed extension, captured by [`Extensions`].
     Extension,
     Typed(Shape),
 }
@@ -196,23 +210,24 @@ impl ObjectKind {
             (Self::Feed | Self::Item, key) if is_json_extension_key(key) => {
                 return Some(Member::Extension);
             }
+            (Self::Feed, "version") => Shape::Version,
+            (Self::Feed, "title" | "description")
+            | (Self::Item, "title" | "content_html" | "content_text" | "summary")
+            | (Self::Author, "name")
+            | (Self::Attachment, "title") => Shape::Text,
             (
                 Self::Feed,
-                "version" | "title" | "home_page_url" | "feed_url" | "description" | "icon"
-                | "favicon" | "language" | "expired" | "next_url",
+                "home_page_url" | "feed_url" | "icon" | "favicon" | "language" | "expired"
+                | "next_url",
             )
             | (
                 Self::Item,
-                "id" | "url" | "external_url" | "title" | "content_html" | "content_text"
-                | "summary" | "image" | "banner_image" | "date_published" | "date_modified"
-                | "language",
+                "id" | "url" | "external_url" | "image" | "banner_image" | "date_published"
+                | "date_modified" | "language",
             )
-            | (Self::Author, "name" | "url" | "avatar")
-            | (
-                Self::Attachment,
-                "url" | "mime_type" | "title" | "size_in_bytes" | "duration_in_seconds",
-            )
-            | (Self::Hub, "url" | "type") => Shape::Scalar,
+            | (Self::Author, "url" | "avatar")
+            | (Self::Attachment, "url" | "mime_type" | "size_in_bytes" | "duration_in_seconds")
+            | (Self::Hub, "url" | "type") => Shape::Token,
             (Self::Feed | Self::Item, "authors") => Shape::Array(ArrayKind::Authors),
             (Self::Feed | Self::Item, "author") => Shape::Object(Self::Author),
             (Self::Feed, "hubs") => Shape::Array(ArrayKind::Hubs),
@@ -227,7 +242,7 @@ impl ObjectKind {
 impl ArrayKind {
     const fn element(self) -> Shape {
         match self {
-            Self::Tags => Shape::Scalar,
+            Self::Tags => Shape::Text,
             Self::Attachments => Shape::Object(ObjectKind::Attachment),
             Self::Hubs => Shape::Object(ObjectKind::Hub),
             Self::Authors => Shape::Object(ObjectKind::Author),
@@ -244,25 +259,38 @@ impl ArrayKind {
     }
 
     /// Whether the parser would use `element`; rejected elements do not count towards the cap.
-    fn accepts(self, element: &Value, limits: &ParserLimits) -> bool {
+    fn accepts(self, element: &Value) -> bool {
         match self {
             Self::Tags => element.is_string(),
             Self::Attachments => element.get("url").is_some_and(Value::is_string),
-            Self::Hubs => hub_url(element, limits).is_some(),
+            Self::Hubs => hub_url(element).is_some(),
             Self::Authors => element.is_object(),
         }
     }
 }
 
-fn read_member<'de, A: MapAccess<'de>>(
-    map: &mut A,
-    member: Member,
+/// Reads an object of `kind`: its typed members and, for feeds and items, its extensions.
+fn read_object<'de, A: MapAccess<'de>>(
+    mut map: A,
+    kind: ObjectKind,
     limits: &ParserLimits,
-) -> Result<Value, A::Error> {
-    match member {
-        Member::Extension => map.next_value(),
-        Member::Typed(shape) => map.next_value_seed(Walk(Field { shape, limits })),
+) -> Result<(Map<String, Value>, Extensions), A::Error> {
+    let mut object = Map::new();
+    let mut extensions = Extensions::default();
+    while let Some(read) = map.next_key_seed(Key(|key: &str| {
+        kind.member(key).map(|member| (key.to_owned(), member))
+    }))? {
+        match read {
+            // `insert` keeps the last occurrence of a duplicate key.
+            Some((key, Member::Typed(shape))) => {
+                let value = map.next_value_seed(Walk(Field { shape, limits }))?;
+                object.insert(key, value);
+            }
+            Some((key, Member::Extension)) => extensions.read(&mut map, key, limits)?,
+            None => map.next_value_seed(Walk(Skip))?,
+        }
     }
+    Ok((object, extensions))
 }
 
 /// Builds the pruned [`Value`] of one member or array element.
@@ -276,9 +304,13 @@ impl<'de> Projection<'de> for Field<'_> {
     type Output = Value;
 
     fn scalar(self, scalar: Scalar<'_>) -> Value {
-        match self.shape {
-            Shape::Scalar => scalar.into(),
-            Shape::Object(_) | Shape::Array(_) => Value::Null,
+        let max_len = self.limits.max_text_length;
+        match (self.shape, scalar) {
+            (Shape::Object(_) | Shape::Array(_), _) => Value::Null,
+            (Shape::Text, Scalar::Str(v)) => truncate_to_length(v, max_len).into(),
+            (Shape::Token, Scalar::Str(v)) if v.len() > max_len => Value::Null,
+            (Shape::Version, Scalar::Str(v)) => truncate_to_length(v, MAX_VERSION_LEN).into(),
+            _ => scalar.into(),
         }
     }
 
@@ -294,7 +326,7 @@ impl<'de> Projection<'de> for Field<'_> {
         let mut kept = Vec::new();
         let mut has_named_author = false;
         while let Some(value) = seq.next_element_seed(Walk(element))? {
-            if !kind.accepts(&value, self.limits) {
+            if !kind.accepts(&value) {
                 continue;
             }
             // The first named author becomes `author` even when it is past the cap.
@@ -308,24 +340,24 @@ impl<'de> Projection<'de> for Field<'_> {
         Ok(Value::Array(kept))
     }
 
-    fn map<A: MapAccess<'de>>(self, mut map: A) -> Result<Value, A::Error> {
+    fn map<A: MapAccess<'de>>(self, map: A) -> Result<Value, A::Error> {
         let Shape::Object(kind) = self.shape else {
             return Skip.map(map).map(|()| Value::Null);
         };
-        let mut object = Map::new();
-        while let Some(read) = map.next_key_seed(Key(|key: &str| {
-            kind.member(key).map(|member| (key.to_owned(), member))
-        }))? {
-            match read {
-                // `insert` keeps the last occurrence of a duplicate key.
-                Some((key, member)) => {
-                    let value = read_member(&mut map, member, self.limits)?;
-                    object.insert(key, value);
-                }
-                None => map.next_value_seed(Walk(Skip))?,
-            }
-        }
-        Ok(Value::Object(object))
+        read_object(map, kind, self.limits).map(|(object, _)| Value::Object(object))
+    }
+}
+
+/// One element of `items`; anything but an object reads as `null`.
+#[derive(Clone, Copy)]
+struct Item<'l>(&'l ParserLimits);
+
+impl<'de> Projection<'de> for Item<'_> {
+    type Output = (Value, Extensions);
+
+    fn map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Output, A::Error> {
+        read_object(map, ObjectKind::Item, self.0)
+            .map(|(object, extensions)| (Value::Object(object), extensions))
     }
 }
 
@@ -339,15 +371,13 @@ impl<'de> Projection<'de> for Items<'_> {
     type Output = ();
 
     fn seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<(), A::Error> {
-        let item = Field {
-            shape: Shape::Object(ObjectKind::Item),
-            limits: self.limits,
-        };
+        let item = Item(self.limits);
         while self.projected.entries.len() < self.limits.max_entries {
-            let Some(value) = seq.next_element_seed(Walk(item))? else {
+            let Some((value, extensions)) = seq.next_element_seed(Walk(item))? else {
                 return Ok(());
             };
-            self.projected.entries.push(parse_item(&value, self.limits));
+            let entry = parse_item(&value, extensions.into_map(), self.limits);
+            self.projected.entries.push(entry);
         }
         while seq.next_element_seed(Walk(Skip))?.is_some() {
             self.projected.entries_over_limit = true;
@@ -391,9 +421,15 @@ impl<'de> Projection<'de> for Root<'_> {
                         projected: &mut projected,
                     }))?;
                 }
-                RootKey::Member(key, member) => {
-                    let value = read_member(&mut map, member, self.limits)?;
+                RootKey::Member(key, Member::Typed(shape)) => {
+                    let value = map.next_value_seed(Walk(Field {
+                        shape,
+                        limits: self.limits,
+                    }))?;
                     projected.fields.insert(key, value);
+                }
+                RootKey::Member(key, Member::Extension) => {
+                    projected.extensions.read(&mut map, key, self.limits)?;
                 }
                 RootKey::Unused => map.next_value_seed(Walk(Skip))?,
             }

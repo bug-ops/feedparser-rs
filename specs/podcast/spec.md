@@ -138,6 +138,15 @@ WHEN a Podcast element in Atom or RSS 1.0 has malformed attributes THE SYSTEM SH
 
 **Priority**: should
 
+### FR-012
+
+WHEN iTunes elements in an RSS 2.0 item are empty THE SYSTEM SHALL follow [[core-parsing/spec]]
+FR-019 for `title`, `author`, `subtitle`, `summary` and `episodeType`. WHEN iTunes `title`,
+`subtitle` or `summary` contain child elements THE SYSTEM SHALL keep all their text
+([[core-parsing/spec]] FR-021).
+
+**Priority**: must
+
 ## 4. Non-Functional Requirements
 
 ### NFR-REL-001
@@ -163,7 +172,7 @@ time_splits }`, `PodcastValueTimeSplit`, `PodcastChat { server, protocol, accoun
 ## 7. Success Criteria
 
 `test_podcast_namespace.rs`, `test_acceptance_podcast_ns.rs`, `test_podcast_stream_position.rs`,
-`test_itunes_category_limit.rs`, parser unit tests and the binding tests pass.
+`test_itunes_category_limit.rs`, `test_nested_text_and_empty_values.rs`, parser unit tests and the binding tests pass.
 
 ## 8. Agent Boundaries
 
@@ -180,8 +189,9 @@ time_splits }`, `PodcastValueTimeSplit`, `PodcastChat { server, protocol, accoun
 ## 9. Known Discrepancies and Open Items
 
 - `parse_itunes_category` exceeds the 100-line function limit (#592).
-- Empty `itunes:title`, `author`, `subtitle`, `summary` and `episodeType` item elements overwrite
-  earlier values, and `<itunes:author/>` can add an empty person (#604).
+- Empty `itunes:explicit` in RSS items and empty iTunes elements in Atom entries still overwrite
+  earlier values (#619).
+- `podcast:funding` messages and `podcast:soundbite` titles end at the first child element (#622).
 - The draft required a childless split to be kept; the self-closing form is dropped.
 - The draft's open questions are resolved: `f64` fields; limits `max_podcast_chat` and
   `max_podcast_value_time_splits`; both recipients and `remoteItem` parsed. Item-level

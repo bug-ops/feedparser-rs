@@ -118,7 +118,8 @@ pub struct FeedMeta {
     /// key starts with `_` followed by a letter (e.g. `_cast`). Only the
     /// feed-root scope is captured here — nested custom objects under array
     /// scopes such as `authors[]`, `attachments[]`, or `hubs[]` are not (MVP
-    /// limitation; see `parser::json::extract_json_extensions`). Values are
+    /// limitation). A value over the size or node bound of
+    /// [`crate::ParserLimits::max_text_length`] is dropped. Kept values are
     /// captured verbatim and never interpreted. Only the JSON Feed parser
     /// populates this field; RSS and Atom feeds always leave it empty.
     ///

@@ -23,10 +23,13 @@ related:
 - [x] T005: URI-based prefix resolution for Dublin Core, Media RSS and iTunes (FR-003)
 - [x] T006: Apply collection limits in namespace handlers (FR-005) (#554)
 - [x] T008: `bozo` for unresolved entities in RSS media elements (#588)
+- [x] T009: Read coordinates inside W3C Geo wrappers (FR-006) (#600)
+- [x] T010: Empty namespace elements in RSS items add nothing ([[core-parsing/spec]] FR-019) (#604)
 
 ## Open
 
 - [ ] T007: Count limit for GeoRSS and GML points (#596)
+- [ ] T011: Empty namespace elements in Atom and feed metadata (#619)
 
 ## See Also
 

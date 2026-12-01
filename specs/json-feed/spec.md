@@ -92,8 +92,21 @@ capture its raw value in `json_extensions` of that scope. `_`, `_1foo` and `__x`
 
 ### FR-007
 
-WHEN a scope exceeds `max_json_extensions`, or a value's serialized size exceeds
-`max_text_length`, THE SYSTEM SHALL drop the excess key or value without setting `bozo`.
+WHEN capturing extensions THE SYSTEM SHALL apply these bounds while the document streams, without
+setting `bozo`:
+
+- A scope keeps at most `max_json_extensions` values; past the cap the alphabetically first keys
+  survive.
+- A value is dropped when its compact serialization exceeds `max_text_length` bytes.
+- A value is dropped when it has more than `max(1024, max_text_length / size_of::<Value>())` nodes
+  (every scalar, array and object; object keys are not counted), `Value` being `serde_json::Value`.
+  With default limits this is 327680 nodes on 64-bit targets.
+- A key longer than `max_text_length` bytes drops the extension.
+- A value is not built past either bound; the rest of it is still validated (FR-011).
+- For duplicate keys the last occurrence wins, so a later over-bound value removes the key. A key
+  that the count cap rejected or evicted earlier is not restored in that case, so a scope may then
+  hold fewer than `max_json_extensions` values. Every occurrence of a duplicate nested key counts
+  against the size and node bounds.
 
 **Priority**: must
 
@@ -133,6 +146,22 @@ apply to entries (FR-004) even when `items` precedes them.
 
 **Priority**: must
 
+### FR-012
+
+WHEN a JSON string is copied into the result THE SYSTEM SHALL apply `max_text_length` once, while
+reading, without setting `bozo`:
+
+- Free text is truncated: titles, description, summary, `content_html`, `content_text`, tags,
+  author names and attachment titles.
+- Identifiers, URLs (hubs and `feed_url` included), dates, MIME and hub types and language tags
+  longer than the limit are dropped, as if absent.
+- `version` is exempt, so a tight limit cannot reject a valid feed; it is cut to 64 characters
+  (visible in the unknown-version `bozo_exception`).
+
+Truncation counts characters rather than bytes ([[text-processing/spec]] FR-006).
+
+**Priority**: must
+
 ## 4. Non-Functional Requirements
 
 ### NFR-REL-001
@@ -145,8 +174,9 @@ Extension values are opaque and are not HTML-sanitized.
 
 ### NFR-PERF-001
 
-Unread and mistyped members are not materialized, so they add no memory proportional to their
-size. Extension values are the exception (#606).
+Unread and mistyped members and dropped extension values are not materialized, so they add no
+memory proportional to their size. Values that are kept are bounded one by one (FR-007), with no
+per-document budget (#617).
 
 ## 5. Data Model
 
@@ -162,7 +192,9 @@ size. Extension values are the exception (#606).
 | Extension value is a scalar, array or null | Captured as is |
 | Same key at feed and item level | Kept separately |
 | Nesting inside a value | Bounded by `serde_json`'s recursion limit during deserialization |
-| Custom objects inside `authors`, `attachments`, `hubs` | Not captured (known limitation, `TODO(critic)` in `parser/json.rs`) |
+| Dense value within the size bound but over the node bound | Dropped, no `bozo` (FR-007) |
+| `id` or `url` over `max_text_length` | Field absent, item kept (FR-012) |
+| Custom objects inside `authors`, `attachments`, `hubs` | Not captured (known limitation, #623) |
 | Unparseable date | Parsed value absent, raw string kept, no `bozo` |
 | Truncated or malformed JSON after a valid `version` | Reported as JSON Feed by detection; parsing gives `bozo`, "JSON parse error: ...", no entries |
 | Input over `max_feed_size_bytes` | `Err(InvalidFormat)` ([[core-parsing/spec]] FR-014) |
@@ -172,7 +204,7 @@ size. Extension values are the exception (#606).
 | ID | Metric | Target |
 |----|--------|--------|
 | SC-001 | JSON Feed fixtures in `tests/fixtures/json/` | parse as expected |
-| SC-002 | `test_acceptance_detection_decoding.rs`, `test_acceptance_collection_limits.rs`, `test_acceptance_inheritance_bounds.rs` | pass |
+| SC-002 | `test_acceptance_detection_decoding.rs`, `test_acceptance_collection_limits.rs`, `test_acceptance_inheritance_bounds.rs`, `test_json_extension_memory.rs` | pass |
 
 ## 8. Agent Boundaries
 
@@ -187,14 +219,15 @@ size. Extension values are the exception (#606).
 
 ## 9. Known Discrepancies and Open Items
 
-- Item `id`, `url`, `external_url`, `image`, `banner_image`, date strings and tags, and the feed
-  `feed_url`, are copied without applying `max_text_length` (#607).
-- Extension values are materialized in full before the size and count caps of FR-007 apply (#606).
+- Kept extension values have no per-document budget, and the node bound underestimates
+  object-shaped values (#617).
+- `max_text_length` truncation counts characters, not bytes (#618).
+- Extensions inside `authors`, `attachments` and `hubs` are not captured (#623).
 - Decoding follows [[text-processing/spec]] FR-001 and FR-002: a header charset is ignored for
   JSON bodies, and JSON content is never read as an XML declaration.
 - Resolved from the former draft 003: value type is `serde_json::Value`; near-miss keys are
   ignored; a dedicated `max_json_extensions` limit exists; no extra nesting check; oversized
-  values are excluded, not truncated. The draft excluded bindings; both bindings expose
+  values are excluded, not truncated (a node bound was added by #606). The draft excluded bindings; both bindings expose
   `json_extensions` today.
 
 ## See Also
