@@ -116,6 +116,23 @@ pub fn parse_with_options(data: &[u8], options: &crate::ParseOptions) -> Result<
     parse_with_content_type(data, None, options)
 }
 
+/// Parse an already decoded string, ignoring any declared encoding.
+///
+/// Use it when the caller holds text rather than bytes, so no charset detection
+/// can misread it.
+///
+/// # Errors
+///
+/// Same as [`parse_with_options`].
+#[expect(
+    clippy::todo,
+    unused_variables,
+    reason = "signature stub until #564 is implemented"
+)]
+pub fn parse_str_with_options(text: &str, options: &crate::ParseOptions) -> Result<ParsedFeed> {
+    todo!()
+}
+
 /// [`parse_with_options`] with the HTTP `Content-Type` header taking part in decoding.
 pub fn parse_with_content_type(
     data: &[u8],

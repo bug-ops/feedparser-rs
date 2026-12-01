@@ -193,7 +193,9 @@ pub mod util;
 pub use error::{FeedError, Result};
 pub use limits::{LimitError, ParserLimits};
 pub use options::ParseOptions;
-pub use parser::{detect_format, parse, parse_with_limits, parse_with_options};
+pub use parser::{
+    detect_format, parse, parse_str_with_options, parse_with_limits, parse_with_options,
+};
 pub use types::{
     Cloud, Content, Email, Enclosure, Entry, FeedMeta, FeedVersion, Generator, Image, InReplyTo,
     ItunesCategory, ItunesEntryMeta, ItunesFeedMeta, ItunesOwner, LimitedCollectionExt, Link,
