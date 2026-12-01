@@ -10,16 +10,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Specification set for all crates in the root `specs/` folder, now the only location for specifications ([#560](https://github.com/bug-ops/feedparser-rs/pull/560))
+- `cargo-fuzz` targets for parsing, limits, format and date detection, encoding and sanitization, with a CI workflow (#529)
+- `parse_date` benchmarks (#535)
 
 ### Security
 
 - Migrated from unmaintained `chrono` (`0.4.45`, [RUSTSEC-2026-0543](https://rustsec.org/advisories/RUSTSEC-2026-0543)) to `jiff` `1.0.3` (`default-features = false`) across `feedparser-rs`, `feedparser-rs-node`, and `feedparser-rs-py`, removing the temporary `RUSTSEC-2026-0543` ignore entry from `deny.toml` (#532).
 - Updated locked `glob` to 13.0.7 in the Node bindings dev tree (GHSA-3g3m-2fjr-6pw4) (#550)
-
-### Added
-
-- `cargo-fuzz` targets for parsing, limits, format and date detection, encoding and sanitization, with a CI workflow (#529)
-- `parse_date` benchmarks (#535)
 
 ### Changed
 

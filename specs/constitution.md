@@ -23,7 +23,7 @@ following the behaviour of Python `feedparser` (field names, version strings, `b
 
 ## I. Architecture
 
-Cargo workspace, resolver 2.
+Cargo workspace, resolver 3. `fuzz/` is a standalone crate excluded from it.
 
 | Crate | Directory | Role |
 |-------|-----------|------|
@@ -35,7 +35,7 @@ All parsing logic lives in the core crate; bindings only convert options and res
 
 ## II. Technology Stack
 
-- Rust edition 2024, MSRV 1.91.0, workspace version 0.7.2.
+- Rust edition 2024, MSRV 1.100.0, workspace version 0.7.2.
 - XML: `quick-xml`; JSON: `serde_json`; encodings: `encoding_rs`; dates: `jiff`;
   sanitization: `ammonia`; HTTP: `reqwest` (blocking, `rustls`).
 - Dependency versions are declared only in the root `[workspace.dependencies]`.
@@ -53,26 +53,36 @@ All parsing logic lives in the core crate; bindings only convert options and res
 
 ## IV. Code Style and Lints
 
-- `clippy::all`, `pedantic`, `nursery` as warnings; `unwrap_used`, `expect_used`, `panic` denied.
-- `unsafe_code` warned; avoid it.
+- `clippy::all`, `pedantic`, `nursery` as warnings; `unwrap_used`, `expect_used`, `panic`,
+  `string_slice`, `unreachable` denied. `clippy.toml` allows unwrap, expect and panic in tests.
+- `unsafe_code` denied; an unavoidable use needs a scoped `#[expect(unsafe_code, reason = "..")]`.
+- Suppressions are `#[expect(lint, reason = "..")]`; `#[allow(.., reason = "..")]` only where an
+  `expect` cannot be fulfilled. `allow_attributes_without_reason` is on.
+- `.cargo/config.toml` denies warnings in every Cargo build; the release and fuzz workflows set
+  `CARGO_BUILD_WARNINGS=warn`.
 - `#![forbid(clippy::too_many_arguments)]` in the core crate.
 - Parser functions target under 50 lines, hard limit 100.
 - Public items carry doc comments.
-- `feedparser-rs-py` is excluded from workspace clippy and nextest runs and does not inherit
-  workspace lints (#543).
+- All three crates inherit the workspace lints and are covered by workspace clippy (needs a
+  Python interpreter). `feedparser-rs-py` stays excluded from workspace test, doc and coverage
+  commands.
 
 ## V. Testing
 
 ```bash
 cargo +nightly fmt --all -- --check
-cargo clippy --all-targets --all-features --workspace --exclude feedparser-rs-py -- -D warnings
+cargo clippy --all-targets --all-features --workspace -- -D warnings
 cargo nextest run --all-features --workspace --exclude feedparser-rs-py
 RUSTFLAGS="-D warnings" RUSTDOCFLAGS="--deny rustdoc::broken_intra_doc_links" cargo doc --no-deps --workspace --exclude feedparser-rs-py
 ```
 
 CI (`.github/workflows/ci.yml`) additionally runs `cargo deny`, doctests, Python tests,
 Node.js tests, generated-binding drift check, coverage and an MSRV check. Rust tests run on
-Linux, macOS and Windows.
+Linux, macOS and Windows. Fuzzing runs in a separate, non-required workflow ([[safety/spec]]).
+
+Open tooling gaps: actions pinned to mutable tags (#561), Copilot setup steps skip the Python
+crate in clippy (#567), pull requests save extra Rust caches (#573), `cargo make bench` names a
+missing package (#575).
 
 ## VI. Security
 

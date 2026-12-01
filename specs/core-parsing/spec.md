@@ -54,9 +54,10 @@ THEN the result is Ok, bozo is true, bozo_exception is set and the title is pres
 
 ### FR-001
 
-WHEN `parse`, `parse_with_limits` or `parse_with_options` is called THE SYSTEM SHALL detect the
-encoding, convert to UTF-8, detect the format, run the matching parser, record the lowercase
-encoding label and, if `sanitize_html` is set, sanitize the result.
+WHEN `parse`, `parse_with_limits` or `parse_with_options` is called THE SYSTEM SHALL decode to
+UTF-8 ([[text-processing/spec]] FR-001, FR-002), detect the format, run the matching parser,
+record the lowercase name of the encoding used, set `bozo` on a decoding problem and, if
+`sanitize_html` is set, sanitize the result.
 
 **Priority**: must
 
@@ -183,7 +184,8 @@ absent and the raw `*_str` string is kept.
 
 ### NFR-REL-001
 
-No feed input may cause a panic. Known violation outside the parsers: #540.
+No feed input may cause a panic. `clippy::string_slice` and `clippy::unreachable` are denied
+workspace-wide.
 
 ### NFR-MNT-001
 
@@ -212,6 +214,7 @@ Dates are `jiff::Timestamp` (UTC).
 |----------|-----------|
 | Empty input or HTML page | FR-003 |
 | `<rss>` without `<channel>` before end of file | `bozo`, "Feed is truncated or has unclosed XML elements" |
+| Bytes invalid in, or contradicting, the declared encoding | Data extracted where possible, `bozo` set ([[text-processing/spec]] FR-002) |
 | Nesting beyond `max_nesting_depth` | The affected element is abandoned and `bozo` set |
 | Attribute errors in an RSS element | Remaining attributes used, `bozo` set |
 | Namespace declarations over `max_namespaces` | Extra ones dropped, `bozo` set |
@@ -242,7 +245,10 @@ Dates are `jiff::Timestamp` (UTC).
 - Real RSS 0.90 documents use an `RDF` root and are therefore reported as `rss10`.
 - `parse_json_feed` (crate-internal path) returns `Err` for a missing `version`; unreachable
   through `parse`, which classifies such input as unknown.
-- #551 unlisted RSS versions; #558 `compat::is_valid_version`; #544 `unreachable!()` use.
+- #551 unlisted RSS versions; #558 `compat::is_valid_version`.
+- The element form is passed to parser helpers as `is_empty: bool` (#562).
+- Every parse reserves capacity for `max_entries` entries (#574).
+- Input is decoded before the `max_feed_size_bytes` check (#577).
 
 ## See Also
 

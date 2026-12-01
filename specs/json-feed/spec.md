@@ -151,6 +151,8 @@ Extension values are opaque and are not HTML-sanitized.
 - Authors, tags, links, content and enclosures are bounded by `max_entries`, not by their own
   limits (#554). `id`, `url`, `external_url` and date strings are not truncated.
 - Valid feeds over 1 MiB can be missed at detection (#552).
+- Decoding follows [[text-processing/spec]] FR-001 and FR-002: a header charset is ignored for
+  JSON bodies, but an `encoding=` text within the first 512 bytes is still honoured (#563).
 - Resolved from the former draft 003: value type is `serde_json::Value`; near-miss keys are
   ignored; a dedicated `max_json_extensions` limit exists; no extra nesting check; oversized
   values are excluded, not truncated. The draft excluded bindings; both bindings expose

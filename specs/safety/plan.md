@@ -19,6 +19,8 @@ related:
 - `util/sanitize.rs`: `ammonia` builder and `sanitize_feed`, run once after parsing.
 - `util/ssrf.rs`: URL, IP and domain rules, shared by `util/base_url.rs`, `http/validation.rs`
   and `http/resolver.rs`.
+- `fuzz/`: standalone crate depending on the core crate without default features; date seeds in
+  `fuzz/seeds/`, shared fixtures as extra corpus.
 
 | Decision | Choice | Rationale |
 |----------|--------|-----------|
@@ -32,11 +34,13 @@ related:
 | `util::sanitize::sanitize_feed(feed, limits)` | none | FR-001 fields sanitized in place | Calling twice is not specified |
 | `decode_entities`, `strip_tags` | none | Entities decoded; all tags removed | none |
 | `util::is_safe_url(url)` | none | `true` only if SSRF validation passes; no DNS lookup | none |
+| `fuzz_parse_with_content_type(data, content_type)` (hidden, only with `cfg(fuzzing)`) | none | `parse_with_content_type` with default options | none |
 | `ParserLimits::check_*` | none | `Err(LimitError)` past the limit (`check_collection_size` errs when already at it) | none |
 
 ## 3. Testing Strategy
 
-The integration files listed in [[safety/spec]] plus unit tests in the three modules.
+The integration files listed in [[safety/spec]], unit tests in the three modules and the fuzz
+targets.
 
 ## 4. Risks
 

@@ -25,7 +25,7 @@ related:
 |------|---------------|----------------|---------------------|
 | `parse_url(url, etag, modified, agent)` | none | Default options; `Err` on invalid URL, network error or status >= 400 | none |
 | `parse_url_with_limits(.., limits)` | none | Default options with limits | none |
-| `parse_url_with_options(.., options)` | none | FR-001 to FR-003 | none |
+| `parse_url_with_options(.., options)` | none | FR-001 to FR-003; the response `content_type` takes part in decoding | none |
 | `FeedHttpClient::new()` | none | Client or `Err` | none |
 | `FeedHttpClient::get(url, etag, modified, extra)` | none | `FeedHttpResponse` for any status; empty body on 304 | none |
 | `http::validate_url(url)` | none | Parsed `Url` or `Err` | none |

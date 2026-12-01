@@ -18,12 +18,12 @@ related:
 
 - [x] T001: Client, conditional GET, response metadata (FR-001 to FR-003, FR-006)
 - [x] T002: Redirect and DNS rebinding protection (FR-004, FR-005) (#436)
+- [x] T004: Fix header value slicing panic (FR-006) (#540)
+- [x] T005: Use the header charset for decoding (FR-002) (#541)
 
 ## Open
 
 - [ ] T003: Bound the response body (#553)
-- [ ] T004: Fix header value slicing panic (#540)
-- [ ] T005: Use the header charset for decoding (#541)
 
 ## See Also
 

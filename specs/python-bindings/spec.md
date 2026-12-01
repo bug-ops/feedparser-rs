@@ -61,7 +61,8 @@ core defaults.
 
 WHEN results are accessed THE SYSTEM SHALL support attributes, `[]`, `get`, and the deprecated
 aliases of `types/compat.rs` (for example `channel`, `items`, `guid`, `description`, `modified`,
-`date`).
+`date`). Entry and feed field names are parsed into the closed `EntryKey` / `FeedKey` enums
+(`types/keys.rs`), which also give the `keys()` order and the alias targets.
 
 **Priority**: must
 
@@ -91,6 +92,16 @@ WHEN `json_extensions` is read THE SYSTEM SHALL return native Python values.
 
 The package ships `py.typed`.
 
+### NFR-MNT-001
+
+The crate inherits the workspace lints and is linted by workspace clippy in CI; its suppressions
+are `#[expect(.., reason = "..")]`.
+
+### NFR-POR-001
+
+Package classifiers list Python 3.10 to 3.14. The maturin configuration does not enable the
+deprecated PyO3 `extension-module` feature (maturin sets the environment variable itself).
+
 ## 5. Data Model
 
 Wrapper classes mirroring the core types (`src/types/`).
@@ -100,6 +111,7 @@ Wrapper classes mirroring the core types (`src/types/`).
 | Scenario | Behaviour |
 |----------|-----------|
 | String that looks like a URL | Fetched, never parsed as content |
+| `str` content whose XML declaration names another encoding | Its UTF-8 bytes are decoded again: possible mojibake, or correct text with `bozo=true` (#564) |
 | Unknown key | `KeyError`; unknown attribute `AttributeError`; `get` returns the default |
 | JSON integer outside signed 64-bit range | Converted to `float` |
 
@@ -123,8 +135,12 @@ Wrapper classes mirroring the core types (`src/types/`).
 - `parse_url` accepts no `limits`; use `parse_url_with_limits`.
 - No stub file lists signatures. [NEEDS CLARIFICATION: the exact attribute set of each wrapper is
   not enumerated here; the source is authoritative.]
-- The Python test suite was not run while writing this spec.
-- #543, #545, #548, #549.
+- `str` input is re-decoded using the XML declaration (#564).
+- The crate does not build without the `http` feature (#565).
+- `geo_location_to_py_dict` is duplicated (#566).
+- The library name collides with the core crate in workspace documentation (#570).
+- Release wheels built without `extension-module` were checked on macOS only; the release
+  workflow builds the manylinux and Windows wheels without testing them.
 
 ## See Also
 
