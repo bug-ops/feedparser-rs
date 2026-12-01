@@ -48,8 +48,15 @@ def test_other_thread_progresses_during_an_in_memory_parse():
         elapsed = time.perf_counter() - started
         gained = ticker.ticks - before
     assert len(d.entries) == 2500
-    expected = elapsed / 0.001
-    assert gained > expected * 0.3, f"ticker gained {gained} of ~{expected:.0f} over {elapsed:.2f}s"
+    with Ticker() as control_ticker:
+        control_before = control_ticker.ticks
+        time.sleep(elapsed)
+        control = control_ticker.ticks - control_before
+    required = max(3, 0.3 * control)
+    assert gained >= required, (
+        f"ticker gained {gained} ticks during parse, control {control} ticks "
+        f"in an idle sleep, required >= {required:.1f}, elapsed {elapsed:.2f}s"
+    )
 
 
 def test_url_path_still_raises_without_hanging_for_a_blocked_address():
