@@ -48,7 +48,7 @@ All parsing logic lives in the core crate; bindings only convert options and res
 - `Err` is reserved for conditions outside tolerant parsing (size limit, HTTP failure).
   Current exceptions are listed in [[core-parsing/spec]].
 - Every collection and text field fed by input is bounded by `ParserLimits`.
-  Known gaps: #596, #606, #607.
+  Known gaps: #596, #617, #618.
 - Dates are parsed only by `util/date.rs::parse_date`.
 
 ## IV. Code Style and Lints
@@ -88,9 +88,14 @@ The coding agent setup is `.github/workflows/copilot-setup-steps.yml` with a job
 pushes to `main` and pull requests that change that file. `release.yml` restores no dependency or
 build caches. Dependabot waits 7 days before version updates in every ecosystem.
 
+`release.yml` grants `contents: read` at the top level. Only the jobs that publish with trusted
+publishing get `id-token: write` (crates.io, PyPI, npm) and only the GitHub release job gets
+`contents: write`. The npm publish job installs an exact npm version (11.21.3; trusted publishing
+needs 11.5.1 or later), which Dependabot does not track.
+
 Open tooling gaps: Copilot setup steps skip the Python crate in clippy (#567) and can save a
-cargo-make cache on pull requests (#613); the release workflow grants write and OIDC permissions to
-every job (#610) and installs an unpinned npm version (#611).
+cargo-make cache on pull requests (#613); release workflow checkouts persist the job token (#625)
+and the npm publish job installs dependencies while holding the OIDC grant (#626).
 
 ## VI. Security
 

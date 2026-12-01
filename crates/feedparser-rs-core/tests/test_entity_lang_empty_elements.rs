@@ -299,24 +299,20 @@ fn self_closing_rdf_item_beyond_max_depth_skips_nothing() -> Result<()> {
 }
 
 #[test]
-fn empty_item_xml_lang_clears_the_rss_root_default() -> Result<()> {
-    for (root, channel, expected) in [
-        (r#" xml:lang="fr""#, "", None),
-        (r#" xml:lang="fr""#, r#" xml:lang="de""#, Some("de")),
-        (r#" xml:lang="fr""#, r#" xml:lang="""#, None),
-        ("", r#" xml:lang="de""#, Some("de")),
-        ("", "", None),
+fn empty_item_xml_lang_clears_the_inherited_language() -> Result<()> {
+    for (root, channel) in [
+        (r#" xml:lang="fr""#, ""),
+        (r#" xml:lang="fr""#, r#" xml:lang="de""#),
+        (r#" xml:lang="fr""#, r#" xml:lang="""#),
+        ("", r#" xml:lang="de""#),
+        ("", ""),
     ] {
         let xml = format!(
             r#"<rss version="2.0"{root}><channel{channel}><item xml:lang=""><title>a</title></item></channel></rss>"#
         );
         let feed = parse(xml.as_bytes())?;
         let detail = feed.entries[0].title_detail.as_ref();
-        assert_eq!(
-            detail.and_then(|d| d.language.as_deref()),
-            expected,
-            "{xml}"
-        );
+        assert_eq!(detail.and_then(|d| d.language.as_deref()), None, "{xml}");
     }
     Ok(())
 }

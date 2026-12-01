@@ -81,6 +81,14 @@ parameter.
 
 **Priority**: must
 
+### FR-006
+
+WHEN a W3C Geo element other than `lat`, `long` or `lon` appears (for example `geo:Point` or
+`geo:SpatialThing`) THE SYSTEM SHALL NOT consume it, so that its coordinate children are read,
+whatever their order, in RSS 2.0, Atom and RSS 1.0 at feed and entry level.
+
+**Priority**: must
+
 ## 4. Non-Functional Requirements
 
 ### NFR-REL-001
@@ -100,8 +108,9 @@ Unknown elements are skipped without setting `bozo`, within the nesting limit.
 | Dublin Core value where a native value exists | Native `title`, summary, language, id are kept |
 | Unresolvable entity inside a geometry | `bozo` |
 | Self-closing text element in an RSS 2.0 item | Same as the empty open/close form ([[core-parsing/spec]] FR-017) |
-| Unresolvable entity in a namespace element that is read, Media RSS included | `bozo` ([[core-parsing/spec]] FR-006) |
-| Empty Dublin Core element in an item | No overwrite and no empty person or tag ([[core-parsing/spec]] FR-019) |
+| Unresolvable entity in any namespace element, read or skipped | `bozo` ([[core-parsing/spec]] FR-006) |
+| Child elements in Dublin Core `title`, `description`, `rights`, `content:encoded`, Media RSS title or description | All text kept ([[core-parsing/spec]] FR-021); other namespace values end at the first child end tag |
+| Empty Dublin Core, `content:encoded`, licence or `wfw:commentRss` element in an RSS item | No overwrite and no empty person, tag or content ([[core-parsing/spec]] FR-019) |
 | Empty `dc:language` in an RSS 2.0 channel | Ignored ([[core-parsing/spec]] FR-020); RSS 1.0 keeps `""` (#612) |
 | Very long line or polygon | No point count limit (#596) |
 
@@ -110,7 +119,8 @@ Unknown elements are skipped without setting `bozo`, within the nesting limit.
 `namespace_integration.rs`, `namespace_edge_cases.rs`, `test_georss_cc_namespaces.rs`,
 `test_media_namespace.rs`, `test_slash_wfw_namespaces.rs`, `test_thr_namespace.rs` and
 `test_threading_namespace.rs`, `test_acceptance_collection_limits.rs` and
-`test_namespace_text_bozo.rs` and `test_entity_lang_empty_elements.rs` pass.
+`test_namespace_text_bozo.rs`, `test_entity_lang_empty_elements.rs` and
+`test_nested_text_and_empty_values.rs` pass.
 
 ## 8. Agent Boundaries
 
@@ -126,8 +136,7 @@ Unknown elements are skipped without setting `bozo`, within the nesting limit.
 ## 9. Known Discrepancies and Open Items
 
 - GeoRSS and GML line and polygon points have no count limit (#596).
-- Empty `content:encoded`, `creativeCommons:license` and `wfw:commentRss` item elements still
-  overwrite or add empty data (#604).
+- Empty namespace elements in Atom entries and in feed metadata still overwrite or block (#619).
 - `parser/namespace_detection.rs` holds prefix types marked unused; matching helpers actually
   live in `parser/common.rs`, although contributor instructions name the former.
 

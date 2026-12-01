@@ -30,6 +30,7 @@ related:
 ## Open
 
 - [ ] T011: Sniff UTF-32 without a byte order mark (#590)
+- [ ] T012: Byte-accurate `truncate_to_length` (#618)
 
 ## See Also
 

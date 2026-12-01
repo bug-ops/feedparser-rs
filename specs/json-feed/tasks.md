@@ -24,10 +24,13 @@ related:
 - [x] T006: Bound language length and inherited authors (FR-002, FR-004)
 - [x] T007: Parse without a full document tree (FR-011, NFR-PERF-001) (#594)
 
+- [x] T008: Bound extension values while reading them (FR-007, NFR-PERF-001) (#606)
+- [x] T009: Apply `max_text_length` to every copied string (FR-012) (#607)
+
 ## Open
 
-- [ ] T008: Bound extension values while reading them (#606)
-- [ ] T009: Apply `max_text_length` to every copied string (#607)
+- [ ] T010: Per-document budget for kept extension values (#617)
+- [ ] T011: Capture extensions inside authors, attachments and hubs (#623)
 
 ## See Also
 

@@ -17,13 +17,18 @@ related:
 
 `parser/detect.rs` reads the version with a streaming `serde` visitor. `parser/json/project.rs`
 streams the document into a pruned `serde_json::Value` of the read feed members and builds each
-entry with `parse_item` (identity, text, media and dates, authors, tags, extensions, language) as
+entry with `parse_item` (identity, text, media and dates, authors, tags, language) as
 `items` is read. `parser/json.rs` then runs `parse_feed_metadata` and applies the feed language and
 authors to entries. Link order is significant because identity and media links share one cap.
 
+The projection also applies `max_text_length` to every copied string, and
+`parser/json/extensions.rs` captures extension values under size, node and count budgets.
+
 | Decision | Choice | Rationale |
 |----------|--------|-----------|
-| Size check for extension values | Counting writer that aborts at the limit | No allocation proportional to hostile input |
+| Bounds on extension values | Streaming capture with a serialized-size and node budget; values are moved, not cloned | Dropped values are never materialized |
+| Node bound | `max(1024, max_text_length / size_of::<Value>())` | A parsed node costs far more than its serialized bytes |
+| String limit | Applied once, in the projection | No redundant checks downstream |
 | Detection | Streaming probe of the top-level `version`, no end-of-input check | No document tree; routing is not validation |
 | Value type | `serde_json::Value` | Opaque capture without a wrapper |
 | Document reading | Validating projection through `deserialize_any`, not `IgnoredAny` | Skipped values get the same checks as a full read |
@@ -31,17 +36,18 @@ authors to entries. Link order is significant because identity and media links s
 
 ## 2. Testing Strategy
 
-Unit tests in `parser/json.rs` and `parser/json/project.rs`, `integration_tests.rs`, fixtures under `tests/fixtures/json/`,
+Unit tests in `parser/json.rs` and `parser/json/project.rs` and `parser/json/extensions.rs`, `test_json_extension_memory.rs`
+(heap bound with `dhat`), `integration_tests.rs`, fixtures under `tests/fixtures/json/`,
 `crates/feedparser-rs-py/tests/test_json_extensions.py`, Node `phase3-fields.spec.mjs`.
 
 ## 3. Contracts
 
 | Item | Preconditions | Postconditions | Undefined behaviour |
 |------|---------------|----------------|---------------------|
-| JSON path of `parse_with_options` | Format detected as JSON Feed | `Ok`; `bozo` on invalid JSON or entry overflow; `Err(InvalidFormat)` over the size limit | Which extension keys survive the count cap depends on map iteration order |
+| JSON path of `parse_with_options` | Format detected as JSON Feed | `Ok`; `bozo` on invalid JSON or entry overflow; `Err(InvalidFormat)` over the size limit | None; the count cap keeps the alphabetically first keys (spec FR-007) |
 
 ## 4. Risks
 
 | Risk | Impact | Mitigation |
 |------|--------|------------|
-| Extension values materialized before caps apply | Memory use up to a multiple of input size | `max_feed_size_bytes`; #606 |
+| Many within-bound extension values | Retained memory grows with input size | `max_feed_size_bytes`; #617 |

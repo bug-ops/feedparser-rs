@@ -24,10 +24,13 @@ related:
 - [x] T006: URI-based namespace matching, Atom and RSS 1.0 support (FR-004, FR-005, FR-010, FR-011) (#557)
 - [x] T007: `integrity` from the `value` attribute without consuming siblings (FR-005, FR-010)
 - [x] T008: Limit iTunes categories and keywords (FR-001)
+- [x] T010: Empty and nested-markup iTunes item elements (FR-012) (#600, #604)
 
 ## Open
 
 - [ ] T009: Split `parse_itunes_category` (#592)
+- [ ] T011: Empty iTunes elements outside the covered RSS item fields (#619)
+- [ ] T012: Keep funding and soundbite text after child elements (#622)
 
 ## See Also
 
