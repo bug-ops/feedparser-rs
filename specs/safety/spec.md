@@ -1,0 +1,192 @@
+---
+aliases:
+  - Sanitization Limits and URL Safety
+  - ParseOptions sanitize_html
+tags:
+  - sdd
+  - spec
+  - security
+  - sanitization
+created: 2026-12-01
+status: permanent
+related:
+  - "[[constitution]]"
+  - "[[core-parsing/spec]]"
+---
+
+# Feature: HTML Sanitization, Parser Limits and URL Safety
+
+## 1. Overview
+
+Protect consumers from hostile feed content: script injection, resource exhaustion and unsafe
+URLs.
+
+### Out of Scope
+
+Custom sanitizer allow-lists; protection of consumers that disable sanitization.
+
+## 2. User Stories
+
+### US-001: Safe by default
+
+AS A feed reader developer I WANT HTML sanitized by default SO THAT rendering summaries does not
+execute feed scripts.
+
+```
+GIVEN content with a script tag and an onerror attribute
+WHEN parsed with default options
+THEN neither appears in the output
+```
+
+### US-002: Opt out and tune
+
+AS A developer with trusted feeds I WANT to disable sanitization or change limits.
+
+## 3. Functional Requirements
+
+### FR-001
+
+WHEN `sanitize_html` is true (default, `strict()`) THE SYSTEM SHALL sanitize, for every format:
+feed `title`, `subtitle`, `summary`, `rights`, `dc_rights`, image and textinput title and
+description, iTunes subtitle and summary; entry `title`, `subtitle`, `summary`, `rights`,
+`dc_rights`, `media_title`, `media_description`, `content`, source title and rights, iTunes
+title, subtitle and summary.
+
+**Priority**: must
+
+### FR-002
+
+WHEN a text construct is typed plain text, or content is `text/plain`, THE SYSTEM SHALL leave it
+unchanged.
+
+**Priority**: must
+
+### FR-003
+
+WHEN `sanitize_html` is false THE SYSTEM SHALL keep values verbatim.
+
+**Priority**: must
+
+### FR-004
+
+WHEN sanitizing THE SYSTEM SHALL keep only the allow-listed tags (`SAFE_TAGS`) and attributes
+`alt, cite, class, href, id, src, title`, allow URL schemes `http`, `https`, `mailto`, and add
+`rel="nofollow noopener noreferrer"` to links.
+
+**Priority**: must
+
+### FR-005
+
+WHEN markup nests deeper than `max_html_nesting_depth` or has more than 10000 tags in a field
+THE SYSTEM SHALL escape the whole field as plain text instead of parsing it.
+
+**Priority**: must
+
+### FR-006
+
+WHEN parsing THE SYSTEM SHALL apply the `ParserLimits` profile selected (table below).
+Collections over a limit are truncated; entry and size overflow behave as in
+[[core-parsing/spec]].
+
+| Field | default | strict | permissive |
+|-------|---------|--------|------------|
+| max_entries | 10000 | 1000 | 100000 |
+| max_links_per_feed / _entry | 100 / 50 | 20 / 10 | 500 / 200 |
+| max_authors / max_contributors | 20 / 20 | 5 / 5 | 100 / 100 |
+| max_tags | 100 | 20 | 500 |
+| max_content_blocks / max_enclosures | 10 / 20 | 3 / 5 | 50 / 100 |
+| max_namespaces | 100 | 20 | 500 |
+| max_nesting_depth / max_html_nesting_depth | 100 / 100 | 50 / 50 | 200 / 200 |
+| max_text_length | 10 MiB | 1 MiB | 50 MiB |
+| max_feed_size_bytes | 100 MiB | 10 MiB | 500 MiB |
+| max_attribute_length | 64 KiB | 8 KiB | 256 KiB |
+| max_podcast_soundbites / transcripts / funding | 10 / 20 / 20 | 5 / 5 / 5 | 50 / 100 / 50 |
+| max_podcast_persons / podroll | 50 / 50 | 10 / 10 | 200 / 200 |
+| max_value_recipients / max_podcast_value_time_splits | 20 / 20 | 5 / 5 | 50 / 50 |
+| max_podcast_alternate_enclosures / _sources | 20 / 10 | 5 / 3 | 100 / 50 |
+| max_podcast_social_interact / txt / follow / chat | 20 each | 5 each | 100 each |
+| max_json_extensions | 100 | 20 | 500 |
+
+**Priority**: must
+
+### FR-007
+
+WHEN `ParseOptions::strict()` is used THE SYSTEM SHALL also disable relative URL resolution;
+`permissive()` disables sanitization.
+
+**Priority**: must
+
+### FR-008
+
+WHEN a URL is validated for fetching or safe resolution THE SYSTEM SHALL accept only `http` and
+`https` and reject localhost names, internal suffixes (`.local`, `.localhost`, `.internal`,
+`.intranet`, `.corp`, `.home`, `.lan`), cloud metadata hosts, and non-public IPv4 and IPv6
+ranges (private, loopback, link-local, multicast, documentation, reserved, carrier-grade NAT,
+IPv4-mapped, IPv4-compatible and NAT64 embeddings and other IANA special-purpose blocks).
+
+**Priority**: must
+
+### FR-009
+
+WHEN `resolve_safe` handles a feed link THE SYSTEM SHALL return the original text for `file:`,
+`data:`, `javascript:`, `ftp:` and `gopher:` results and an empty string for an absolute
+`http(s)` URL pointing to a blocked host.
+
+**Priority**: should
+
+## 4. Non-Functional Requirements
+
+### NFR-SEC-001
+
+DTD entities are never expanded.
+
+### NFR-SEC-002
+
+`cargo deny check` passes in CI.
+
+## 5. Data Model
+
+`ParseOptions { resolve_relative_uris, sanitize_html, limits }`, `ParserLimits` (`Copy`),
+`LimitError`.
+
+## 6. Edge Cases
+
+| Scenario | Behaviour |
+|----------|-----------|
+| JSON Feed titles and summaries | Typed HTML, therefore sanitized |
+| Oversized text | Limit applied during parsing, sanitization afterwards |
+| Person names, tags, podcast fields, media credit, `json_extensions` | Not sanitized: consumers must escape |
+| `javascript:` link in a feed | FR-009 returns it unchanged; it is not removed |
+| URL fields not passed through `resolve_safe` (for example JSON Feed URLs) | Not validated |
+
+## 7. Success Criteria
+
+`test_sanitize_wiring.rs`, `test_parser_limits.rs`, `test_url_security.rs`,
+`test_adversarial_input.rs` pass.
+
+## 8. Agent Boundaries
+
+### Always
+- Add new HTML-bearing fields to `sanitize_feed`.
+- Apply a limit to every new input-fed collection.
+
+### Ask First
+- Changing the sanitizer allow-list or limit defaults.
+
+### Never
+- Weaken SSRF checks or default sanitization.
+
+## 9. Known Discrepancies and Open Items
+
+- FR-006 is not met for several collections (#554).
+- 6to4 `2002::/16` embedded IPv4 is not unwrapped (documented in `util/ssrf.rs`).
+- `.github/copilot-instructions.md` lists other limit values and a shorter tag list (#559).
+- Former draft 002: shipped by #438 as option A (wired). `resolve_relative_uris` was wired too.
+  Deviations from the draft: sanitization is one post-parse pass; JSON plain-text fields are
+  treated as HTML; a nesting guard was added.
+- No fuzzing (#529).
+
+## See Also
+
+- [[MOC-specs]]
+- [[http-fetching/spec]]

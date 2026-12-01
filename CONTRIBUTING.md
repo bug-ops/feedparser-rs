@@ -91,6 +91,14 @@ docs: update installation instructions
 test: add tests for Atom parsing edge cases
 ```
 
+## Specifications
+
+Specifications live only in the root [`specs/`](specs/) folder. Start at the index, [`specs/MOC-specs.md`](specs/MOC-specs.md).
+
+Every change that adds or alters functionality updates the affected specification in the same pull request. Specification files are created and edited only by the `sdd` agent (`sdd-orchestrator`), so do not edit them by hand.
+
+If you do not have this agent, describe the functional changes and any deviations from the current specification in your pull request description. A maintainer runs the `sdd` agent to update the specification before the merge.
+
 ## Code Style
 
 ### Rust

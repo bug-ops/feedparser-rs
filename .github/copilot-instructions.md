@@ -8,6 +8,13 @@ High-performance RSS/Atom/JSON Feed parser in Rust with Python (PyO3) and Node.j
 
 **MSRV:** Rust 1.91.0 | **Edition:** 2024 | **License:** MIT/Apache-2.0
 
+## Specifications (MANDATORY)
+
+- Specifications live only in the root `specs/` folder; start at `specs/MOC-specs.md`. Never create them under `.local/` or elsewhere.
+- Specification files are created and edited only by the `sdd` agent (`sdd-orchestrator`). Other agents and contributors' assistants do not edit them; they hand the list of changes and deviations to the `sdd` agent.
+- Every change that creates or alters functionality updates the affected specification in the same pull request (`specs/<capability>/changes/<change-slug>.md`, merged into `spec.md` before merge; a new capability gets its own folder with `spec.md`, `plan.md`, `tasks.md`).
+- Tick a task in `tasks.md` only when it is implemented and verified.
+
 ## Architecture Overview
 
 ### Workspace Structure

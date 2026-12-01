@@ -41,6 +41,7 @@ Fixes # <!-- issue number, if applicable -->
 - [ ] I have performed a self-review of my code
 - [ ] I have commented my code where necessary
 - [ ] I have updated the documentation accordingly
+- [ ] If functionality was added or changed, `specs/` is updated (by the `sdd` agent)
 - [ ] My changes generate no new warnings
 - [ ] I have added tests that prove my fix/feature works
 - [ ] New and existing tests pass locally
