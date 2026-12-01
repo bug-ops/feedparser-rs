@@ -118,10 +118,11 @@ pub struct ParserLimits {
     /// an over-long key are dropped, without setting `bozo`.
     ///
     /// It also bounds the per-value serialized size of a captured JSON Feed
-    /// extension object (see `max_json_extensions`) and its node count (every scalar, array and
-    /// object), to the larger of 1024 and `max_text_length / size_of::<Value>()`,
-    /// `Value` being `serde_json::Value`; a value over either bound is dropped
-    /// entirely rather than truncated.
+    /// extension object (see `max_json_extensions`) and its node count, to the larger of
+    /// 1024 and `max_text_length / size_of::<Value>()`, `Value` being
+    /// `serde_json::Value`. Every scalar, array and object is one node, and each object
+    /// member adds weight for its key and slot (more for the first one, which
+    /// allocates). A value over either bound is dropped entirely rather than truncated.
     ///
     /// Default: 10 MB
     pub max_text_length: usize,
@@ -234,6 +235,34 @@ pub struct ParserLimits {
     ///
     /// Default: 100
     pub max_json_extensions: usize,
+
+    /// Maximum estimated memory, in bytes, retained by all captured JSON Feed
+    /// extensions of one document
+    ///
+    /// `max_json_extensions` and `max_text_length` bound each scope and value, but
+    /// not their number across items. The estimate counts keys, strings and weighted
+    /// nodes. Values are admitted in document order: a value that does not fit in
+    /// what is left is dropped, without setting `bozo`. A single value can need about
+    /// twice `max_text_length`, so raise both together.
+    ///
+    /// Default: 32 MB
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use feedparser_rs::{ParserLimits, parse_with_limits};
+    ///
+    /// let limits = ParserLimits {
+    ///     max_json_extension_memory_bytes: 0,
+    ///     ..ParserLimits::default()
+    /// };
+    /// let data = br#"{"version":"https://jsonfeed.org/version/1.1","_x":1}"#;
+    /// let feed = parse_with_limits(data, limits)?;
+    /// assert!(feed.feed.json_extensions.is_empty());
+    /// assert!(!feed.bozo);
+    /// # Ok::<(), feedparser_rs::FeedError>(())
+    /// ```
+    pub max_json_extension_memory_bytes: usize,
 }
 
 impl Default for ParserLimits {
@@ -271,6 +300,7 @@ impl Default for ParserLimits {
             max_podcast_chat: 20,
             max_podcast_value_time_splits: 20,
             max_json_extensions: 100,
+            max_json_extension_memory_bytes: 32 * 1024 * 1024, // 32 MB
         }
     }
 }
@@ -320,6 +350,7 @@ impl ParserLimits {
             max_podcast_chat: 5,
             max_podcast_value_time_splits: 5,
             max_json_extensions: 20,
+            max_json_extension_memory_bytes: 4 * 1024 * 1024, // 4 MB
         }
     }
 
@@ -367,6 +398,7 @@ impl ParserLimits {
             max_podcast_chat: 100,
             max_podcast_value_time_splits: 50,
             max_json_extensions: 500,
+            max_json_extension_memory_bytes: 256 * 1024 * 1024, // 256 MB
         }
     }
 
@@ -666,6 +698,20 @@ mod tests {
             limits.check_collection_size(20, limits.max_podcast_value_time_splits, "time_splits");
         assert!(result.is_err());
         assert_matches!(result, Err(LimitError::CollectionTooLarge { .. }));
+    }
+
+    #[test]
+    fn test_max_json_extension_memory_tiers() {
+        let tiers = [
+            ParserLimits::strict(),
+            ParserLimits::default(),
+            ParserLimits::permissive(),
+        ];
+        assert!(tiers.is_sorted_by_key(|limits| limits.max_json_extension_memory_bytes));
+        // One value of the largest allowed size must fit.
+        for limits in tiers {
+            assert!(limits.max_json_extension_memory_bytes >= 2 * limits.max_text_length);
+        }
     }
 
     #[test]

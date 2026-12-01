@@ -8,7 +8,7 @@
 //! This is also where `max_text_length` applies to every copied string: free text is
 //! truncated, while identifiers, URLs, dates and types are dropped.
 
-use super::extensions::Extensions;
+use super::extensions::{Extensions, Memory, MemoryBudget};
 use super::{hub_url, is_json_extension_key, parse_item};
 use crate::{ParserLimits, types::Entry, util::text::truncate_to_length};
 use serde::de::{DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visitor};
@@ -29,12 +29,26 @@ pub(super) struct Projected {
     pub(super) entries: Vec<Entry>,
     /// Whether the last `items` member held more than `max_entries` elements.
     pub(super) entries_over_limit: bool,
+    /// Share of the extension budget held by `entries`.
+    entries_memory: Memory,
+}
+
+/// What reading any part of a document needs.
+#[derive(Clone, Copy)]
+struct Context<'a> {
+    limits: &'a ParserLimits,
+    extension_memory: &'a MemoryBudget,
 }
 
 /// Reads `data`, keeping only what the parser uses. A non-object root yields no members.
 pub(super) fn project(data: &[u8], limits: &ParserLimits) -> serde_json::Result<Projected> {
     let mut de = serde_json::Deserializer::from_slice(data);
-    let projected = Walk(Root { limits }).deserialize(&mut de)?;
+    let extension_memory = MemoryBudget::new(limits);
+    let context = Context {
+        limits,
+        extension_memory: &extension_memory,
+    };
+    let projected = Walk(Root(context)).deserialize(&mut de)?;
     de.end()?;
     Ok(projected)
 }
@@ -273,7 +287,7 @@ impl ArrayKind {
 fn read_object<'de, A: MapAccess<'de>>(
     mut map: A,
     kind: ObjectKind,
-    limits: &ParserLimits,
+    context: Context<'_>,
 ) -> Result<(Map<String, Value>, Extensions), A::Error> {
     let mut object = Map::new();
     let mut extensions = Extensions::default();
@@ -283,10 +297,12 @@ fn read_object<'de, A: MapAccess<'de>>(
         match read {
             // `insert` keeps the last occurrence of a duplicate key.
             Some((key, Member::Typed(shape))) => {
-                let value = map.next_value_seed(Walk(Field { shape, limits }))?;
+                let value = map.next_value_seed(Walk(Field { shape, context }))?;
                 object.insert(key, value);
             }
-            Some((key, Member::Extension)) => extensions.read(&mut map, key, limits)?,
+            Some((key, Member::Extension)) => {
+                extensions.read(&mut map, key, context.limits, context.extension_memory)?;
+            }
             None => map.next_value_seed(Walk(Skip))?,
         }
     }
@@ -297,14 +313,14 @@ fn read_object<'de, A: MapAccess<'de>>(
 #[derive(Clone, Copy)]
 struct Field<'l> {
     shape: Shape,
-    limits: &'l ParserLimits,
+    context: Context<'l>,
 }
 
 impl<'de> Projection<'de> for Field<'_> {
     type Output = Value;
 
     fn scalar(self, scalar: Scalar<'_>) -> Value {
-        let max_len = self.limits.max_text_length;
+        let max_len = self.context.limits.max_text_length;
         match (self.shape, scalar) {
             (Shape::Object(_) | Shape::Array(_), _) => Value::Null,
             (Shape::Text, Scalar::Str(v)) => truncate_to_length(v, max_len).into(),
@@ -322,7 +338,7 @@ impl<'de> Projection<'de> for Field<'_> {
             shape: kind.element(),
             ..self
         };
-        let cap = kind.cap(self.limits);
+        let cap = kind.cap(self.context.limits);
         let mut kept = Vec::new();
         let mut has_named_author = false;
         while let Some(value) = seq.next_element_seed(Walk(element))? {
@@ -344,13 +360,13 @@ impl<'de> Projection<'de> for Field<'_> {
         let Shape::Object(kind) = self.shape else {
             return Skip.map(map).map(|()| Value::Null);
         };
-        read_object(map, kind, self.limits).map(|(object, _)| Value::Object(object))
+        read_object(map, kind, self.context).map(|(object, _)| Value::Object(object))
     }
 }
 
 /// One element of `items`; anything but an object reads as `null`.
 #[derive(Clone, Copy)]
-struct Item<'l>(&'l ParserLimits);
+struct Item<'l>(Context<'l>);
 
 impl<'de> Projection<'de> for Item<'_> {
     type Output = (Value, Extensions);
@@ -363,7 +379,7 @@ impl<'de> Projection<'de> for Item<'_> {
 
 /// Converts `items` elements into entries one at a time.
 struct Items<'a> {
-    limits: &'a ParserLimits,
+    context: Context<'a>,
     projected: &'a mut Projected,
 }
 
@@ -371,12 +387,14 @@ impl<'de> Projection<'de> for Items<'_> {
     type Output = ();
 
     fn seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<(), A::Error> {
-        let item = Item(self.limits);
-        while self.projected.entries.len() < self.limits.max_entries {
+        let item = Item(self.context);
+        let limits = self.context.limits;
+        while self.projected.entries.len() < limits.max_entries {
             let Some((value, extensions)) = seq.next_element_seed(Walk(item))? else {
                 return Ok(());
             };
-            let entry = parse_item(&value, extensions.into_map(), self.limits);
+            self.projected.entries_memory += extensions.memory();
+            let entry = parse_item(&value, extensions.into_map(), limits);
             self.projected.entries.push(entry);
         }
         while seq.next_element_seed(Walk(Skip))?.is_some() {
@@ -392,14 +410,13 @@ enum RootKey {
     Unused,
 }
 
-struct Root<'l> {
-    limits: &'l ParserLimits,
-}
+struct Root<'l>(Context<'l>);
 
 impl<'de> Projection<'de> for Root<'_> {
     type Output = Projected;
 
     fn map<A: MapAccess<'de>>(self, mut map: A) -> Result<Projected, A::Error> {
+        let context = self.0;
         let mut projected = Projected::default();
         while let Some(key) = map.next_key_seed(Key(|key: &str| {
             if key == "items" {
@@ -416,20 +433,22 @@ impl<'de> Projection<'de> for Root<'_> {
                     // A later `items` replaces an earlier one.
                     projected.entries.clear();
                     projected.entries_over_limit = false;
+                    let replaced = std::mem::take(&mut projected.entries_memory);
+                    context.extension_memory.release(replaced);
                     map.next_value_seed(Walk(Items {
-                        limits: self.limits,
+                        context,
                         projected: &mut projected,
                     }))?;
                 }
                 RootKey::Member(key, Member::Typed(shape)) => {
-                    let value = map.next_value_seed(Walk(Field {
-                        shape,
-                        limits: self.limits,
-                    }))?;
+                    let value = map.next_value_seed(Walk(Field { shape, context }))?;
                     projected.fields.insert(key, value);
                 }
                 RootKey::Member(key, Member::Extension) => {
-                    projected.extensions.read(&mut map, key, self.limits)?;
+                    let memory = context.extension_memory;
+                    projected
+                        .extensions
+                        .read(&mut map, key, context.limits, memory)?;
                 }
                 RootKey::Unused => map.next_value_seed(Walk(Skip))?,
             }

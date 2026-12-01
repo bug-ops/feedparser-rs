@@ -189,8 +189,7 @@ time_splits }`, `PodcastValueTimeSplit`, `PodcastChat { server, protocol, accoun
 ## 9. Known Discrepancies and Open Items
 
 - `parse_itunes_category` exceeds the 100-line function limit (#592).
-- Empty `itunes:explicit` in RSS items and empty iTunes elements in Atom entries still overwrite
-  earlier values (#619).
+- Empty feed-level iTunes text elements still overwrite earlier values (#639).
 - `podcast:funding` messages and `podcast:soundbite` titles end at the first child element (#622).
 - The draft required a childless split to be kept; the self-closing form is dropped.
 - The draft's open questions are resolved: `f64` fields; limits `max_podcast_chat` and

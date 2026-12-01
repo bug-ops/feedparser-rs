@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **Breaking**: new `ParserLimits::max_json_extension_memory_bytes` bounds JSON Feed extension memory per document, and object members weigh more against the per-value node cap (#617, #644)
+- **Breaking**: `max_text_length` and `max_attribute_length` truncation, including `util::text::truncate_to_length`, counts bytes instead of characters (#618, #644)
+- CI checkouts no longer persist the job token, and the npm publish job installs no dependencies (#625, #626, #644)
 - Release workflow jobs get write and OIDC permissions only where needed, and npm is pinned (#610, #611, #627)
 - **Breaking**: JSON Feed extension values over a node cap derived from `max_text_length` are dropped, and extension caps apply while reading (#606, #627)
 - JSON Feed item ids, URLs, dates, tags and `feed_url` respect `max_text_length` (#607, #627)
@@ -57,6 +60,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Several more empty elements in Atom, Dublin Core, the RSS 1.0 channel and RSS 2.0 (channel `ttl`, `docs` and license, item `itunes:explicit`) no longer overwrite earlier values, add empty data or block later values (#619, #644)
+- Empty item `itunes:duration`, `episode` and `season` no longer create an empty `entry.itunes` (#619, #644)
+- Content around an Atom xhtml `<div>` wrapper is kept with `bozo` set instead of being dropped or parsed as entry fields (#620, #644)
 - Text after a child element is no longer dropped from RSS and Atom prose fields such as titles, descriptions and content (#600, #627)
 - Unresolved entities in skipped elements and xhtml constructs without a `<div>` wrapper set `bozo`; content under another wrapper is kept (#601, #602, #627)
 - Several empty RSS and Atom elements (titles, ids, summaries, links, RSS item namespace elements) no longer overwrite values, add empty data or block fallbacks (#603, #604, #627)

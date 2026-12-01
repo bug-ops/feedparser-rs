@@ -136,7 +136,7 @@ Unknown elements are skipped without setting `bozo`, within the nesting limit.
 ## 9. Known Discrepancies and Open Items
 
 - GeoRSS and GML line and polygon points have no count limit (#596).
-- Empty namespace elements in Atom entries and in feed metadata still overwrite or block (#619).
+- Empty Media RSS `title` and `description`, feed-level iTunes text and Atom `source` children still overwrite or block (#639).
 - `parser/namespace_detection.rs` holds prefix types marked unused; matching helpers actually
   live in `parser/common.rs`, although contributor instructions name the former.
 

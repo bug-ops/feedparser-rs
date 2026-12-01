@@ -119,9 +119,11 @@ pub struct FeedMeta {
     /// feed-root scope is captured here — nested custom objects under array
     /// scopes such as `authors[]`, `attachments[]`, or `hubs[]` are not (MVP
     /// limitation). A value over the size or node bound of
-    /// [`crate::ParserLimits::max_text_length`] is dropped. Kept values are
-    /// captured verbatim and never interpreted. Only the JSON Feed parser
-    /// populates this field; RSS and Atom feeds always leave it empty.
+    /// [`crate::ParserLimits::max_text_length`], or one that does not fit in what is
+    /// left of [`crate::ParserLimits::max_json_extension_memory_bytes`] for the
+    /// document, is dropped. Kept values are captured verbatim and never interpreted.
+    /// Only the JSON Feed parser populates this field; RSS and Atom feeds always
+    /// leave it empty.
     ///
     /// # Examples
     ///

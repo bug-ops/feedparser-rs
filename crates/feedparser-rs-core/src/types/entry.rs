@@ -137,7 +137,8 @@ pub struct Entry {
     ///
     /// Same capture mechanism as [`super::feed::FeedMeta::json_extensions`],
     /// scoped to this entry independently — a key present at both feed and
-    /// item level is captured separately in each map, with no merging.
+    /// item level is captured separately in each map, with no merging. All scopes
+    /// share one [`crate::ParserLimits::max_json_extension_memory_bytes`] budget.
     ///
     /// # Examples
     ///

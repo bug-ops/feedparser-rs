@@ -27,12 +27,12 @@ related:
 - [x] T009: Cover the fuzz crate with Dependabot and `cargo deny` (NFR-SEC-002) (#578)
 - [x] T011: Bound JSON Feed strings and extension values while reading (FR-011) (#606, #607)
 - [x] T012: Bound markup depth inside XML text elements (FR-011) (#600)
+- [x] T013: Per-document budget for JSON Feed extension values (FR-006, FR-011) (#617)
+- [x] T014: Byte-accurate `max_text_length` and `max_attribute_length` truncation (FR-006) (#618)
 
 ## Open
 
 - [ ] T010: Count limit for GeoRSS and GML points (#596)
-- [ ] T013: Per-document budget for JSON Feed extension values (#617)
-- [ ] T014: Byte-accurate `max_text_length` truncation (#618)
 
 ## See Also
 

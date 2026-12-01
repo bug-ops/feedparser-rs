@@ -98,15 +98,26 @@ setting `bozo`:
 - A scope keeps at most `max_json_extensions` values; past the cap the alphabetically first keys
   survive.
 - A value is dropped when its compact serialization exceeds `max_text_length` bytes.
-- A value is dropped when it has more than `max(1024, max_text_length / size_of::<Value>())` nodes
-  (every scalar, array and object; object keys are not counted), `Value` being `serde_json::Value`.
-  With default limits this is 327680 nodes on 64-bit targets.
+- A value is dropped when its weighted node count exceeds `max(1024, max_text_length /
+  size_of::<Value>())`, `Value` being `serde_json::Value`. Every scalar, array and object counts one
+  node; an object member adds weight for its key and map slot: 20 further nodes for the first member
+  of an object and 4 for each later one. With default limits the cap is 327680 nodes on 64-bit
+  targets.
 - A key longer than `max_text_length` bytes drops the extension.
 - A value is not built past either bound; the rest of it is still validated (FR-011).
 - For duplicate keys the last occurrence wins, so a later over-bound value removes the key. A key
   that the count cap rejected or evicted earlier is not restored in that case, so a scope may then
   hold fewer than `max_json_extensions` values. Every occurrence of a duplicate nested key counts
   against the size and node bounds.
+- All captured extensions of one document share the budget `max_json_extension_memory_bytes`
+  (32 MiB default, 4 MiB strict, 256 MiB permissive), an estimate of the memory they hold: keys,
+  strings, weighted nodes and one map slot per extension. Values are admitted in document order,
+  root extensions after `items` last; a value that does not fit in what is left is dropped and a
+  smaller later one may still fit. A value that is discarded again gives its share back: a
+  replaced duplicate key, an extension evicted by the count cap and extensions of an `items` array
+  that a later duplicate `items` replaces. The surviving keys of a full scope stay the
+  alphabetically first ones whatever the budget. A single value can need about twice
+  `max_text_length`, so raise both limits together.
 
 **Priority**: must
 
@@ -155,10 +166,11 @@ reading, without setting `bozo`:
   author names and attachment titles.
 - Identifiers, URLs (hubs and `feed_url` included), dates, MIME and hub types and language tags
   longer than the limit are dropped, as if absent.
-- `version` is exempt, so a tight limit cannot reject a valid feed; it is cut to 64 characters
+- `version` is exempt, so a tight limit cannot reject a valid feed; it is cut to 64 bytes at a character boundary
   (visible in the unknown-version `bozo_exception`).
 
-Truncation counts characters rather than bytes ([[text-processing/spec]] FR-006).
+Truncation counts bytes and cuts at a character boundary, so a truncated string never exceeds the
+limit ([[text-processing/spec]] FR-006).
 
 **Priority**: must
 
@@ -175,8 +187,8 @@ Extension values are opaque and are not HTML-sanitized.
 ### NFR-PERF-001
 
 Unread and mistyped members and dropped extension values are not materialized, so they add no
-memory proportional to their size. Values that are kept are bounded one by one (FR-007), with no
-per-document budget (#617).
+memory proportional to their size. Values that are kept are bounded one by one and together by
+the per-document memory budget (FR-007).
 
 ## 5. Data Model
 
@@ -193,6 +205,7 @@ per-document budget (#617).
 | Same key at feed and item level | Kept separately |
 | Nesting inside a value | Bounded by `serde_json`'s recursion limit during deserialization |
 | Dense value within the size bound but over the node bound | Dropped, no `bozo` (FR-007) |
+| Kept extensions exhaust `max_json_extension_memory_bytes` | Later values that do not fit are dropped, no `bozo` (FR-007) |
 | `id` or `url` over `max_text_length` | Field absent, item kept (FR-012) |
 | Custom objects inside `authors`, `attachments`, `hubs` | Not captured (known limitation, #623) |
 | Unparseable date | Parsed value absent, raw string kept, no `bozo` |
@@ -219,9 +232,7 @@ per-document budget (#617).
 
 ## 9. Known Discrepancies and Open Items
 
-- Kept extension values have no per-document budget, and the node bound underestimates
-  object-shaped values (#617).
-- `max_text_length` truncation counts characters, not bytes (#618).
+- The memory estimate is about 1.4 times too low for very short strings (#617).
 - Extensions inside `authors`, `attachments` and `hubs` are not captured (#623).
 - Decoding follows [[text-processing/spec]] FR-001 and FR-002: a header charset is ignored for
   JSON bodies, and JSON content is never read as an XML declaration.

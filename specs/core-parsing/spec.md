@@ -241,6 +241,14 @@ non-empty value set earlier, add empty data or block a later value or fallback, 
 | RSS 1.0 item | `link` | Adds nothing |
 | Atom entry | `title`, `id`, `summary` | The earlier value is kept |
 | Atom entry | `link` with an empty `href` | Dropped when there is no base URL to stand for it |
+| Atom feed | `title`, `subtitle`, `rights`, `generator`, `updated`, `published` | The earlier value is kept; a lone element still yields its empty value |
+| Atom feed | `id`, `icon`, `logo` | The earlier value is kept; a lone element sets nothing |
+| RSS 1.0 channel | `title`, `description` | The earlier value is kept; a lone element yields an empty string |
+| RSS 1.0 channel | `link` | Adds nothing |
+| RSS 2.0 channel | `ttl`, `docs`, `creativeCommons:license`, `license` | Adds nothing |
+| RSS 2.0 item | `itunes:explicit` | Adds nothing |
+| RSS 2.0 item, Atom entry | `itunes:duration`, `explicit`, `episode`, `season`, `episodeType` | Creates no `entry.itunes` when it is the only iTunes value |
+| Atom feed and entry | `content:encoded`, Dublin Core elements | Adds nothing |
 
 Dublin Core elements in RSS 2.0 items, and in the open and close form in RSS 1.0 items: `creator`
 neither replaces an author or earlier creator nor adds a person (a lone one gives `dc_creator=""`);
@@ -248,10 +256,14 @@ neither replaces an author or earlier creator nor adds a person (a lone one give
 `rights=""` and `dc_rights=""`); every other empty element, `contributor`, `title` and
 `description` included, is ignored.
 
+Dublin Core elements outside RSS 2.0 items (feed and entry level, all dialects) ignore empty text;
+their fallbacks fill an empty value and clear its `*_detail`. The public
+`dublin_core::handle_feed_element` and `handle_entry_element` do the same.
+
 This deliberately differs from Python feedparser, which for most of these fields lets the empty
-element win and loses data. Empty elements elsewhere (Atom feed fields and other Atom entry fields,
-RSS 1.0 channels, RSS channel `ttl`, `docs`, licence and Dublin Core, `itunes:explicit`) are not
-covered (#619).
+element win and loses data. Not covered: feed-level iTunes text, Media RSS `title` and
+`description`, the summary-from-content fallback, RSS `managingEditor` and `webMaster`, and the
+children of Atom `source` (#639).
 
 Outside RSS 2.0 items a self-closing form of the elements above, `link` with its `href` apart, is
 ignored, so only the open and close form yields a lone empty string.
@@ -295,13 +307,16 @@ later items are kept. W3C Geo wrappers are not consumed ([[namespaces/spec]] FR-
 
 ### FR-022
 
-WHEN an Atom text construct or content has `type="xhtml"` THE SYSTEM SHALL strip a wrapper whose
-local name is `div` (`<div/>` gives an empty value) and keep its inner markup. WHEN the first child
-element is not a `div` THE SYSTEM SHALL keep the construct from that element on, markup included,
-and set `bozo` ("xhtml text construct without a div wrapper"). WHEN there is no element at all THE
-SYSTEM SHALL yield an empty value and set the same `bozo`. An XML error before the wrapper is
-reported as "XML parsing error: ...". Text before a non-`div` first element is dropped, and content
-around a `div` wrapper is not handled (#620). Constructs that the parser skips are not checked.
+WHEN an Atom text construct or content has `type="xhtml"` THE SYSTEM SHALL strip a wrapper that is
+the only element and whose local name is `div` (`<div/>` gives an empty value), keep its inner
+markup, and ignore whitespace, comments, whitespace character references and whitespace-only CDATA
+around it without `bozo`. WHEN anything else surrounds the wrapper, or the first or only element is
+not a `div`, or there is more than one element, THE SYSTEM SHALL keep the whole construct, wrapper
+markup included, and set `bozo` ("xhtml text construct without a div wrapper"), so no part of it is
+read as an entry field. WHEN there is no element at all THE SYSTEM SHALL yield an empty value and
+set the same `bozo`. An XML error inside the construct sets `bozo` ("XML parsing error: ...") and
+keeps the content read so far, also when the document ends inside the wrapper. Constructs that the
+parser skips are not checked (#620).
 
 **Priority**: must
 
@@ -352,7 +367,8 @@ Dates are `jiff::Timestamp` (UTC).
 | Empty element after one with a value | The value is kept in the cases of FR-019 |
 | Text after a child element inside a prose field | Kept (FR-021) |
 | Child elements inside an id, URL, date or name field | Value ends at the first child end tag (FR-021) |
-| xhtml construct without a `div` wrapper | `bozo` (FR-022) |
+| xhtml construct without a `div` wrapper, or with content around it | Content kept, `bozo` (FR-022) |
+| Whitespace, comments or whitespace CDATA around the `div` wrapper | Stripped, no `bozo` (FR-022) |
 | `bozo` raised several times | Not uniformly first-wins; some later messages replace earlier ones |
 
 ## 7. Success Criteria
@@ -361,7 +377,7 @@ Dates are `jiff::Timestamp` (UTC).
 |----|--------|--------|
 | SC-001 | Workspace tests and doctests | pass |
 | SC-002 | Well-formed fixtures in `tests/fixtures/` | `bozo=false` |
-| SC-003 | `test_acceptance_detection_decoding.rs`, `test_self_closing_elements.rs`, `test_channel_image_and_keywords.rs`, `test_acceptance_inheritance_bounds.rs`, `test_entity_lang_empty_elements.rs`, `test_nested_text_and_empty_values.rs` | pass |
+| SC-003 | `test_acceptance_detection_decoding.rs`, `test_self_closing_elements.rs`, `test_channel_image_and_keywords.rs`, `test_acceptance_inheritance_bounds.rs`, `test_entity_lang_empty_elements.rs`, `test_nested_text_and_empty_values.rs`, `test_empty_elements_and_xhtml_wrapper.rs` | pass |
 
 ## 8. Agent Boundaries
 
@@ -380,9 +396,9 @@ Dates are `jiff::Timestamp` (UTC).
   only the two URLs of [[json-feed/spec]] FR-009 match (#559).
 - `<rss version="0.90">` and a versionless `<rss>` report `rss090` and `rss20`; Python
   feedparser reports `rss` for both (#589).
-- Empty elements outside the FR-019 list still overwrite values or block fallbacks (#619).
-- Text before an xhtml `div` wrapper and content after it are dropped, or read as entry fields,
-  without `bozo` (#620).
+- Empty elements outside the FR-019 list still overwrite values or block fallbacks (#639).
+- CDATA inside an xhtml construct is removed by the sanitizer, and a self-closed non-void element
+  is read as an opening tag (#640).
 - Child markup is dropped from prose fields, so the text of adjacent block elements is glued
   together (#621).
 - The public `ParsedFeed::check_entry_limit` has no internal caller and duplicates the internal

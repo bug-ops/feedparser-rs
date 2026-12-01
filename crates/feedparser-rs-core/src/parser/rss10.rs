@@ -347,32 +347,13 @@ fn parse_channel(
                 let name = e.local_name();
 
                 match name.as_ref() {
-                    "title" if !is_empty => {
-                        let text = read_prose_str(reader, &mut buf, limits)?;
-                        feed.feed.title = Some(text.clone());
-                        // RSS 1.0 has no per-element type attribute; treated as
-                        // potentially unsafe HTML by default (fail-closed, #438).
-                        feed.feed.title_detail = Some(TextConstruct {
-                            value: text,
-                            content_type: TextType::Html,
-                            language: None,
-                            base: None,
-                        });
-                    }
-                    "link" if !is_empty => {
-                        let link_text = read_text_str(reader, &mut buf, limits)?;
-                        feed.feed
-                            .set_alternate_link(link_text, limits.max_links_per_feed);
-                    }
-                    "description" if !is_empty => {
-                        let text = read_prose_str(reader, &mut buf, limits)?;
-                        feed.feed.subtitle = Some(text.clone());
-                        feed.feed.subtitle_detail = Some(TextConstruct {
-                            value: text,
-                            content_type: TextType::Html,
-                            language: None,
-                            base: None,
-                        });
+                    tag if !is_empty && let Some(element) = ChannelText::from_name(tag) => {
+                        let mut xml = XmlCtx {
+                            reader: &mut *reader,
+                            buf: &mut buf,
+                            limits,
+                        };
+                        parse_channel_standard(&mut xml, element, feed)?;
                     }
                     "items" => {
                         // RSS 1.0 has an <items> element containing rdf:Seq with rdf:li references
@@ -409,6 +390,65 @@ fn parse_channel(
         buf.clear();
     }
 
+    Ok(())
+}
+
+/// A standard text element of an RSS 1.0 channel.
+#[derive(Clone, Copy)]
+enum ChannelText {
+    Title,
+    Link,
+    Description,
+}
+
+impl ChannelText {
+    fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "title" => Some(Self::Title),
+            "link" => Some(Self::Link),
+            "description" => Some(Self::Description),
+            _ => None,
+        }
+    }
+}
+
+/// Parse a standard RSS 1.0 channel element.
+///
+/// An empty element leaves an earlier value in place.
+fn parse_channel_standard(
+    ctx: &mut XmlCtx,
+    element: ChannelText,
+    feed: &mut ParsedFeed,
+) -> Result<()> {
+    // RSS 1.0 has no per-element type attribute; text is treated as potentially
+    // unsafe HTML by default (fail-closed, #438).
+    let html = |value| TextConstruct {
+        value,
+        content_type: TextType::Html,
+        language: None,
+        base: None,
+    };
+    match element {
+        ChannelText::Title => {
+            let text = read_prose_str(ctx.reader, ctx.buf, ctx.limits)?;
+            if !keeps_earlier_value(&text, feed.feed.title.as_deref()) {
+                feed.feed.set_title(html(text));
+            }
+        }
+        ChannelText::Link => {
+            let text = read_text_str(ctx.reader, ctx.buf, ctx.limits)?;
+            if !text.is_empty() {
+                feed.feed
+                    .set_alternate_link(text, ctx.limits.max_links_per_feed);
+            }
+        }
+        ChannelText::Description => {
+            let text = read_prose_str(ctx.reader, ctx.buf, ctx.limits)?;
+            if !keeps_earlier_value(&text, feed.feed.subtitle.as_deref()) {
+                feed.feed.set_subtitle(html(text));
+            }
+        }
+    }
     Ok(())
 }
 

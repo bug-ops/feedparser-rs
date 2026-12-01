@@ -22,6 +22,11 @@ use crate::{ParserLimits, util::date::parse_date};
 /// Dublin Core namespace URI
 pub const DC_NAMESPACE: &str = "http://purl.org/dc/elements/1.1/";
 
+/// Whether a fallback element may still supply the field: unset or only set empty.
+fn is_vacant(value: Option<&str>) -> bool {
+    value.is_none_or(str::is_empty)
+}
+
 /// Handle Dublin Core element at feed level
 ///
 /// # Arguments
@@ -30,7 +35,12 @@ pub const DC_NAMESPACE: &str = "http://purl.org/dc/elements/1.1/";
 /// * `text` - Text content of the element
 /// * `feed` - Feed metadata to update
 /// * `limits` - Collection caps; items beyond them are dropped silently
+///
+/// An empty `text` changes nothing.
 pub fn handle_feed_element(element: &str, text: &str, feed: &mut FeedMeta, limits: &ParserLimits) {
+    if text.is_empty() {
+        return;
+    }
     match element {
         "creator" => {
             // dc:creator → author (always overrides)
@@ -56,28 +66,31 @@ pub fn handle_feed_element(element: &str, text: &str, feed: &mut FeedMeta, limit
             // dc:subject → tags
             feed.tags.try_push_limited(Tag::new(text), limits.max_tags);
         }
-        "description" if feed.subtitle.is_none() => {
+        "description" if is_vacant(feed.subtitle.as_deref()) => {
             feed.subtitle = Some(text.to_string());
+            feed.subtitle_detail = None;
         }
         "publisher" => {
-            if feed.publisher.is_none() {
+            if is_vacant(feed.publisher.as_deref()) {
                 feed.publisher = Some(text.into());
             }
             feed.dc_publisher = Some(text.into());
         }
         "rights" => {
-            if feed.rights.is_none() {
+            if is_vacant(feed.rights.as_deref()) {
                 feed.rights = Some(text.to_string());
+                feed.rights_detail = None;
             }
             feed.dc_rights = Some(text.to_string());
         }
-        "title" if feed.title.is_none() => {
+        "title" if is_vacant(feed.title.as_deref()) => {
             feed.title = Some(text.to_string());
+            feed.title_detail = None;
         }
-        "language" if feed.language.is_none() => {
+        "language" if is_vacant(feed.language.as_deref()) => {
             feed.language = Some(text.into());
         }
-        "identifier" if feed.id.is_none() => {
+        "identifier" if is_vacant(feed.id.as_deref()) => {
             feed.id = Some(text.to_string());
         }
         "contributor" => {
@@ -99,7 +112,12 @@ pub fn handle_feed_element(element: &str, text: &str, feed: &mut FeedMeta, limit
 /// * `text` - Text content of the element
 /// * `entry` - Entry to update
 /// * `limits` - Collection caps; items beyond them are dropped silently
+///
+/// An empty `text` changes nothing.
 pub fn handle_entry_element(element: &str, text: &str, entry: &mut Entry, limits: &ParserLimits) {
+    if text.is_empty() {
+        return;
+    }
     match element {
         "creator" => {
             // dc:creator takes precedence over <author>; reconciled at </item>
@@ -126,13 +144,15 @@ pub fn handle_entry_element(element: &str, text: &str, entry: &mut Entry, limits
                 .try_push_limited(text.to_string(), limits.max_tags);
             entry.tags.try_push_limited(Tag::new(text), limits.max_tags);
         }
-        "description" if entry.summary.is_none() => {
+        "description" if is_vacant(entry.summary.as_deref()) => {
             entry.summary = Some(text.to_string());
+            entry.summary_detail = None;
         }
-        "title" if entry.title.is_none() => {
+        "title" if is_vacant(entry.title.as_deref()) => {
             entry.title = Some(text.to_string());
+            entry.title_detail = None;
         }
-        "identifier" if entry.id.is_none() => {
+        "identifier" if is_vacant(entry.id.as_deref()) => {
             entry.id = Some(text.into());
         }
         "contributor" => {
@@ -141,8 +161,9 @@ pub fn handle_entry_element(element: &str, text: &str, entry: &mut Entry, limits
                 .try_push_limited(Person::from_name(text), limits.max_contributors);
         }
         "rights" => {
-            if entry.rights.is_none() {
+            if is_vacant(entry.rights.as_deref()) {
                 entry.rights = Some(text.to_string());
+                entry.rights_detail = None;
             }
             entry.dc_rights = Some(text.to_string());
         }
@@ -265,6 +286,66 @@ mod tests {
 
         assert!(entry.updated.is_some());
         assert!(entry.published.is_some());
+    }
+
+    fn feed_fallbacks(feed: &FeedMeta) -> [Option<&str>; 6] {
+        [
+            feed.title.as_deref(),
+            feed.subtitle.as_deref(),
+            feed.publisher.as_deref(),
+            feed.rights.as_deref(),
+            feed.language.as_deref(),
+            feed.id.as_deref(),
+        ]
+    }
+
+    #[test]
+    fn test_feed_fallbacks_fill_empty_values_but_do_not_overwrite() {
+        let mut feed = FeedMeta {
+            title: Some(String::new()),
+            subtitle: Some(String::new()),
+            publisher: Some("".into()),
+            rights: Some(String::new()),
+            language: Some("".into()),
+            id: Some(String::new()),
+            ..Default::default()
+        };
+        for value in ["first", "second"] {
+            for element in [
+                "title",
+                "description",
+                "publisher",
+                "rights",
+                "language",
+                "identifier",
+            ] {
+                handle_feed_element(element, value, &mut feed, &ParserLimits::default());
+            }
+            assert_eq!(feed_fallbacks(&feed), [Some("first"); 6]);
+        }
+    }
+
+    #[test]
+    fn test_entry_fallbacks_fill_empty_values_but_do_not_overwrite() {
+        let mut entry = Entry {
+            title: Some(String::new()),
+            summary: Some(String::new()),
+            rights: Some(String::new()),
+            id: Some("".into()),
+            ..Default::default()
+        };
+        for value in ["first", "second"] {
+            for element in ["title", "description", "rights", "identifier"] {
+                handle_entry_element(element, value, &mut entry, &ParserLimits::default());
+            }
+            let values = [
+                entry.title.as_deref(),
+                entry.summary.as_deref(),
+                entry.rights.as_deref(),
+                entry.id.as_deref(),
+            ];
+            assert_eq!(values, [Some("first"); 4]);
+        }
     }
 
     #[test]

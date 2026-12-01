@@ -138,7 +138,7 @@ workspace-wide.
 | HTTP `charset` differs from the XML declaration | The header wins unless contradicted or undecodable (FR-002) |
 | UTF-8 bytes declared as a multi-byte legacy encoding (`gbk`, `shift_jis`, ...) | May decode without errors into mojibake with `bozo=false` |
 | Wrong single-byte label over bytes of another single-byte encoding | Not detectable: mojibake with `bozo=false` |
-| `truncate_to_length` on multi-byte text | The check counts bytes, the cut counts characters, so the result can exceed the byte limit (#618) |
+| `truncate_to_length` on multi-byte text | Cuts at the last character boundary within the byte limit, so the result never exceeds it |
 
 ## 7. Success Criteria
 

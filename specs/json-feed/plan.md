@@ -44,10 +44,10 @@ Unit tests in `parser/json.rs` and `parser/json/project.rs` and `parser/json/ext
 
 | Item | Preconditions | Postconditions | Undefined behaviour |
 |------|---------------|----------------|---------------------|
-| JSON path of `parse_with_options` | Format detected as JSON Feed | `Ok`; `bozo` on invalid JSON or entry overflow; `Err(InvalidFormat)` over the size limit | None; the count cap keeps the alphabetically first keys (spec FR-007) |
+| JSON path of `parse_with_options` | Format detected as JSON Feed | `Ok`; `bozo` on invalid JSON or entry overflow; `Err(InvalidFormat)` over the size limit | None; the count cap keeps the alphabetically first keys and the budget admits values in document order (spec FR-007) |
 
 ## 4. Risks
 
 | Risk | Impact | Mitigation |
 |------|--------|------------|
-| Many within-bound extension values | Retained memory grows with input size | `max_feed_size_bytes`; #617 |
+| Many within-bound extension values | Retained memory grows with input size | Per-document `max_json_extension_memory_bytes` (spec FR-007); `max_feed_size_bytes` |

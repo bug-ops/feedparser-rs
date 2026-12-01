@@ -88,7 +88,9 @@ WHEN parsing THE SYSTEM SHALL apply the `ParserLimits` profile selected (table b
 Collections over a limit are truncated without `bozo`; entry and size overflow behave as in
 [[core-parsing/spec]]. Namespace handlers and the JSON Feed parser apply the per-collection limit
 (`dc_subject`, `itunes.categories` and `itunes.keywords` use `max_tags`; Atom `source` links use
-`max_links_per_entry`). GeoRSS and GML line and polygon points have no count limit (#596).
+`max_links_per_entry`). GeoRSS and GML line and polygon points have no count limit (#596). Truncation by `max_text_length`
+and `max_attribute_length` counts bytes and cuts at a character boundary, so a result never
+exceeds the limit (#618).
 
 | Field | default | strict | permissive |
 |-------|---------|--------|------------|
@@ -108,6 +110,7 @@ Collections over a limit are truncated without `bozo`; entry and size overflow b
 | max_podcast_alternate_enclosures / _sources | 20 / 10 | 5 / 3 | 100 / 50 |
 | max_podcast_social_interact / txt / follow / chat | 20 each | 5 each | 100 each |
 | max_json_extensions | 100 | 20 | 500 |
+| max_json_extension_memory_bytes | 32 MiB | 4 MiB | 256 MiB |
 
 **Priority**: must
 
@@ -156,7 +159,7 @@ Entries with their own authors are unaffected. `skipdays` is limited to the seve
 
 WHEN a limit applies inside a single value THE SYSTEM SHALL enforce it without failing the parse:
 JSON Feed strings by `max_text_length` ([[json-feed/spec]] FR-012); JSON Feed extension values by
-serialized size and node count ([[json-feed/spec]] FR-007); markup inside an XML text element by
+serialized size, weighted node count and the per-document memory budget ([[json-feed/spec]] FR-007); markup inside an XML text element by
 `max_nesting_depth`, with `bozo` ([[core-parsing/spec]] FR-021).
 
 **Priority**: must
@@ -217,8 +220,6 @@ requests matching its path filter and for 900 seconds weekly. It is not a requir
 ## 9. Known Discrepancies and Open Items
 
 - GeoRSS and GML line and polygon points have no count limit (#596).
-- Kept JSON Feed extension values have no per-document budget (#617).
-- `max_text_length` truncation counts characters, not bytes (#618).
 - 6to4 `2002::/16` embedded IPv4 is not unwrapped (documented in `util/ssrf.rs`).
 - `.github/copilot-instructions.md` lists other limit values and a shorter tag list (#559).
 - Former draft 002: shipped by #438 as option A (wired). `resolve_relative_uris` was wired too.
