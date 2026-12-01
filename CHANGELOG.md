@@ -10,8 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Specification set for all crates in the root `specs/` folder, now the only location for specifications ([#560](https://github.com/bug-ops/feedparser-rs/pull/560))
-- `cargo-fuzz` targets for parsing, limits, format and date detection, encoding and sanitization, with a CI workflow (#529)
-- `parse_date` benchmarks (#535)
+- `cargo-fuzz` targets for parsing, limits, format and date detection, encoding and sanitization, with a CI workflow (#529, #579)
+- `parse_date` benchmarks (#535, #579)
 
 ### Security
 
@@ -20,22 +20,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **Breaking**: MSRV raised to 1.100.0 (#542)
-- **Breaking**: removed `FeedHttpResponse::encoding` and `FeedHttpResponse::extract_charset_from_content_type`; use `util::encoding::extract_charset_from_content_type`, which now matches the parameter name case-insensitively (#541)
-- **Breaking**: `parse_url` decodes with the HTTP `Content-Type` charset (ignored for JSON bodies and unusable labels), and `feed.encoding` reports the encoding actually used (#541)
-- **Breaking**: input with decoding errors or a detectably wrong label now sets `bozo`; a single-byte label over valid non-ASCII UTF-8, and a BOM-less UTF-16 label over single-byte markup, are decoded as UTF-8; the XML declaration is tried when the HTTP charset fails to decode (#541)
-- **Breaking**: `extract_charset_from_content_type` (and `detect_encoding_with_hint`) now requires a `;`-separated `charset` parameter and no longer cuts unquoted values at whitespace (#541)
-- Python bindings inherit the workspace lints and dispatch dictionary keys through typed enums (#543, #545)
-- Stricter lint policy: local builds deny warnings and `unsafe_code` is denied (#528)
-- Python package metadata lists Python 3.14 and drops the deprecated `extension-module` maturin feature (#548, #549)
-- CI runs Node crate Rust tests, lints the Python crate and caches binding builds (#543, #546, #547)
+- **Breaking**: MSRV raised to 1.100.0 (#542, #579)
+- **Breaking**: removed `FeedHttpResponse::encoding` and `FeedHttpResponse::extract_charset_from_content_type`; use `util::encoding::extract_charset_from_content_type`, which now matches the parameter name case-insensitively (#541, #579)
+- **Breaking**: `parse_url` decodes with the HTTP `Content-Type` charset (ignored for JSON bodies and unusable labels), and `feed.encoding` reports the encoding actually used (#541, #579)
+- **Breaking**: input with decoding errors or a detectably wrong label now sets `bozo`; a single-byte label over valid non-ASCII UTF-8, and a BOM-less UTF-16 label over single-byte markup, are decoded as UTF-8; the XML declaration is tried when the HTTP charset fails to decode (#541, #579)
+- **Breaking**: `extract_charset_from_content_type` (and `detect_encoding_with_hint`) now requires a `;`-separated `charset` parameter and no longer cuts unquoted values at whitespace (#541, #579)
+- Python bindings inherit the workspace lints and dispatch dictionary keys through typed enums (#543, #545, #579)
+- Stricter lint policy: local builds deny warnings and `unsafe_code` is denied (#528, #579)
+- Python package metadata lists Python 3.14 and drops the deprecated `extension-module` maturin feature (#548, #549, #579)
+- CI runs Node crate Rust tests, lints the Python crate and caches binding builds (#543, #546, #547, #579)
 - **Breaking (Python)**: `entry["created"]` / `entry.get("created")` now return the raw feed date string, like `entry.created`, instead of a UTC RFC 3339 string; unparseable dates return the raw string instead of `None` (#550)
 - **Breaking**: Replaced `chrono::DateTime<Utc>` with `jiff::Timestamp` on `FeedMeta`, `Entry`, `Link`, `Source`, and `util::date::parse_date` in `feedparser-rs-core` (#532). Rust callers relying on `chrono` traits (`Datelike`, `Timelike`), methods (`naive_utc()`, `timestamp()`), or `Display` (`UTC` vs `Z` suffix) must update to `jiff::Timestamp` / `jiff::tz::Offset::UTC.to_datetime(ts)`. RFC 3339 timestamps with more than 9 fractional digits now return `None`; Node.js (`f64` milliseconds) and Python (`time.struct_time` and `AutoSi` `+00:00` RFC 3339 strings) binding outputs remain compatible.
 
 ### Fixed
 
-- Panic on non-ASCII `etag`, `modified` and `Content-Type` values (#540)
-- Invalid byte sequences are no longer replaced without setting `bozo` (#555)
+- Panic on non-ASCII `etag`, `modified` and `Content-Type` values (#540, #579)
+- Invalid byte sequences are no longer replaced without setting `bozo` (#555, #579)
 - Moved Node.js dependency overrides to `pnpm-workspace.yaml` so newer pnpm versions keep them in the lockfile (#537)
 
 ## [0.7.2] - 2026-11-01
