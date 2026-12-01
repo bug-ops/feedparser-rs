@@ -83,7 +83,8 @@ jobs:
         run: |
           mkdir -p "fuzz/corpus/$TARGET"
           # SEEDS is a space-separated list of read-only corpus directories
-          cargo +"$FUZZ_TOOLCHAIN" fuzz run "$TARGET" "fuzz/corpus/$TARGET" $SEEDS -- -max_total_time="$MAX_TOTAL_TIME"
+          # The prebuilt cargo-fuzz is a musl binary and would default to musl, which ASan rejects
+          cargo +"$FUZZ_TOOLCHAIN" fuzz run --target x86_64-unknown-linux-gnu "$TARGET" "fuzz/corpus/$TARGET" $SEEDS -- -max_total_time="$MAX_TOTAL_TIME"
 
       - name: Upload crash reproducers
         if: failure()
