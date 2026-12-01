@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - All GitHub Actions are pinned to commit SHAs, and `fuzz/Cargo.lock` is checked by dependabot and `cargo deny` (#561, #578, #597)
 - Migrated from unmaintained `chrono` (`0.4.45`, [RUSTSEC-2026-0543](https://rustsec.org/advisories/RUSTSEC-2026-0543)) to `jiff` `1.0.3` (`default-features = false`) across `feedparser-rs`, `feedparser-rs-node`, and `feedparser-rs-py`, removing the temporary `RUSTSEC-2026-0543` ignore entry from `deny.toml` (#532).
 - Updated locked `glob` to 13.0.7 in the Node bindings dev tree (GHSA-3g3m-2fjr-6pw4) (#550)
+- Updated `cross-spawn` to 7.1.2 and `glob` to 14.0.7 in the Node bindings dev tree (GHSA-ghv9-86vm-4v8m, GHSA-qxr8-q827-836c) (#597)
 
 ### Changed
 
