@@ -18,10 +18,8 @@ static RFC2822_PARSER: DateTimeParser = DateTimeParser::new().relaxed_weekday(tr
 /// Order matters: more specific formats first, then fallbacks
 const DATE_FORMATS: &[&str] = &[
     // ISO 8601 / RFC 3339 variants (Atom)
-    "%Y-%m-%dT%H:%M:%S%.f%:z", // 2024-12-14T10:30:45.123+00:00
-    "%Y-%m-%dT%H:%M:%S%:z",    // 2024-12-14T10:30:45+00:00
-    "%Y-%m-%dT%H:%M:%S%.fZ",   // 2024-12-14T10:30:45.123Z
-    "%Y-%m-%dT%H:%M:%SZ",      // 2024-12-14T10:30:45Z
+    "%Y-%m-%dT%H:%M:%S%.f%:z", // 2024-12-14T10:30:45[.123]+00:00
+    "%Y-%m-%dT%H:%M:%S%.fZ",   // 2024-12-14T10:30:45[.123]Z
     "%Y-%m-%dT%H:%M:%S",       // 2024-12-14T10:30:45 (no timezone)
     "%Y-%m-%d %H:%M:%S",       // 2024-12-14 10:30:45
     "%Y-%m-%d",                // 2024-12-14
@@ -73,7 +71,7 @@ fn parse_asctime(s: &str) -> Option<Timestamp> {
         return None;
     }
     // Strip weekday prefix so wrong weekdays (e.g. "Tue Jan 16 12:30:00 2025") still parse.
-    let rest = &s[4..];
+    let rest = s.get(4..)?;
     let dt = strtime::parse("%b %e %H:%M:%S %Y", rest)
         .ok()?
         .to_datetime()
@@ -144,7 +142,8 @@ pub fn parse_date(input: &str) -> Option<Timestamp> {
     if input.len() == 7
         && input.is_ascii()
         && input.as_bytes()[4] == b'-'
-        && let (Ok(year), Ok(month)) = (input[..4].parse::<i16>(), input[5..7].parse::<i8>())
+        && let (Some(year), Some(month)) = (input.get(..4), input.get(5..7))
+        && let (Ok(year), Ok(month)) = (year.parse::<i16>(), month.parse::<i8>())
         && (1000..=9999).contains(&year)
         && (1..=12).contains(&month)
         && let Ok(date) = Date::new(year, month, 1)

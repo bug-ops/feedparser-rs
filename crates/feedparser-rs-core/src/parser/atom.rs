@@ -25,7 +25,7 @@ use super::common::{
     EVENT_BUFFER_CAPACITY, FromAttributes, LimitedCollectionExt, check_depth, extract_namespaces,
     extract_xml_base, extract_xml_lang, init_feed, is_content_tag, is_dc_tag, is_geo_tag,
     is_georss_tag, is_itunes_tag, is_media_tag, is_slash_tag, is_thr_tag, is_wfw_tag,
-    itunes_entry_meta, itunes_feed_meta, parse_georss_where, read_text, read_text_str,
+    itunes_entry_meta, itunes_feed_meta, open_tag, parse_georss_where, read_text, read_text_str,
     read_xhtml_content_str, skip_element, skip_to_end, skip_to_end_qualified,
     text_construct_from_content,
 };
@@ -75,7 +75,13 @@ struct FeedCtx<'r, 'd, 'p> {
 /// let feed = parse_atom10(xml).unwrap();
 /// assert_eq!(feed.feed.title.as_deref(), Some("Example Feed"));
 /// ```
-#[allow(dead_code)]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "format-specific entry point kept beside the options-based one used by dispatch"
+    )
+)]
 pub fn parse_atom10(data: &[u8]) -> Result<ParsedFeed> {
     parse_atom10_with_limits(data, ParserLimits::default())
 }
@@ -313,11 +319,8 @@ fn parse_feed_element(
 
     loop {
         match ctx.xml.reader.read_event_into(ctx.xml.buf) {
-            Ok(event @ (Event::Start(_) | Event::Empty(_))) => {
-                let is_empty = matches!(event, Event::Empty(_));
-                let (Event::Start(e) | Event::Empty(e)) = &event else {
-                    unreachable!()
-                };
+            Ok(ref event) if let Some((e, form)) = open_tag(event) => {
+                let is_empty = form.is_empty();
 
                 *depth += 1;
                 check_depth(*depth, ctx.xml.limits.max_nesting_depth)?;
@@ -547,7 +550,10 @@ fn parse_feed_link_or_category(
 }
 
 /// Parse feed-level `<author>` and `<contributor>` elements.
-#[allow(clippy::unnecessary_wraps)]
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "same signature as the sibling element handlers"
+)]
 fn parse_feed_person(
     ctx: &mut FeedCtx,
     element: &BytesStart<'_>,
@@ -971,11 +977,8 @@ fn parse_entry(
 
     loop {
         match ctx.xml.reader.read_event_into(ctx.xml.buf) {
-            Ok(event @ (Event::Start(_) | Event::Empty(_))) => {
-                let is_empty = matches!(event, Event::Empty(_));
-                let (Event::Start(e) | Event::Empty(e)) = &event else {
-                    unreachable!()
-                };
+            Ok(ref event) if let Some((e, form)) = open_tag(event) => {
+                let is_empty = form.is_empty();
 
                 *depth += 1;
                 check_depth(*depth, ctx.xml.limits.max_nesting_depth)?;
@@ -1192,7 +1195,10 @@ fn parse_entry_link_or_category(
 }
 
 /// Parse entry-level `<author>` and `<contributor>` elements.
-#[allow(clippy::unnecessary_wraps)]
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "same signature as the sibling element handlers"
+)]
 fn parse_entry_person(
     ctx: &mut EntryCtx,
     element: &BytesStart<'_>,
@@ -2192,11 +2198,8 @@ fn parse_atom_source(
 
     loop {
         match reader.read_event_into(buf) {
-            Ok(event @ (Event::Start(_) | Event::Empty(_))) => {
-                let is_empty = matches!(event, Event::Empty(_));
-                let (Event::Start(e) | Event::Empty(e)) = &event else {
-                    unreachable!()
-                };
+            Ok(ref event) if let Some((e, form)) = open_tag(event) => {
+                let is_empty = form.is_empty();
 
                 *depth += 1;
                 check_depth(*depth, limits.max_nesting_depth)?;
@@ -2299,8 +2302,7 @@ fn parse_atom_itunes_category(
         .attributes()
         .flatten()
         .find(|a| a.key.as_ref() == "text")
-        .map(|a| a.value.into_owned())
-        .unwrap_or_default();
+        .map_or_default(|a| a.value.into_owned());
 
     if text.is_empty() {
         if !is_empty {

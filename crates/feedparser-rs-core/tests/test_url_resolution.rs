@@ -1,5 +1,4 @@
 //! URL resolution integration tests for xml:base support.
-#![allow(missing_docs, clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use feedparser_rs::parse;
 use jiff::tz::Offset;

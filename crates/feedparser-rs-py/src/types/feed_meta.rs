@@ -1,15 +1,18 @@
 use feedparser_rs::FeedMeta as CoreFeedMeta;
 use feedparser_rs::namespace::georss::GeoLocation as CoreGeoLocation;
+use pyo3::IntoPyObjectExt;
 use pyo3::exceptions::{PyAttributeError, PyKeyError};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
+use super::common::dict_get;
 use super::common::{
     PyCloud, PyGenerator, PyImage, PyLink, PyPerson, PyTag, PyTextConstruct, PyTextInput,
     json_extensions_to_py_dict,
 };
-use super::compat::FEED_FIELD_MAP;
+use super::compat::feed_alias;
 use super::datetime::optional_datetime_to_struct_time;
+use super::keys::FeedKey;
 use super::media::{PyMediaContent, PyMediaThumbnail, media_rating_to_py_dict};
 use super::podcast::{PyItunesFeedMeta, PyPodcastMeta};
 use super::syndication::PySyndicationMeta;
@@ -24,22 +27,19 @@ fn geo_location_to_py_dict(py: Python<'_>, geo: &CoreGeoLocation) -> PyResult<Py
         GeoType::Box => "Box",
     };
     dict.set_item("type", type_str)?;
-    match geo.geo_type {
-        GeoType::Point => {
-            if let Some(&(lat, lon)) = geo.coordinates.first() {
-                dict.set_item("coordinates", (lon, lat))?;
-            } else {
-                dict.set_item("coordinates", py.None())?;
-            }
+    if geo.geo_type == GeoType::Point {
+        if let Some(&(lat, lon)) = geo.coordinates.first() {
+            dict.set_item("coordinates", (lon, lat))?;
+        } else {
+            dict.set_item("coordinates", py.None())?;
         }
-        _ => {
-            let coords: Vec<(f64, f64)> = geo
-                .coordinates
-                .iter()
-                .map(|&(lat, lon)| (lon, lat))
-                .collect();
-            dict.set_item("coordinates", coords)?;
-        }
+    } else {
+        let coords: Vec<(f64, f64)> = geo
+            .coordinates
+            .iter()
+            .map(|&(lat, lon)| (lon, lat))
+            .collect();
+        dict.set_item("coordinates", coords)?;
     }
     Ok(dict.into_any().unbind())
 }
@@ -69,6 +69,100 @@ impl PyFeedMeta {
             inner: core,
             json_extensions,
         })
+    }
+
+    /// Value behind a deprecated name: the first target that is not `None`.
+    fn alias_value(&self, py: Python<'_>, name: &str) -> PyResult<Option<Py<PyAny>>> {
+        for &target in feed_alias(name).unwrap_or_default() {
+            let value = self.value(py, target)?;
+            if !value.is_none(py) {
+                return Ok(Some(value));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Python object for `key`; an absent field is the Python `None`.
+    fn value(&self, py: Python<'_>, key: FeedKey) -> PyResult<Py<PyAny>> {
+        use FeedKey as K;
+        let itunes = self.inner.itunes.as_deref();
+        let syndication = self.inner.syndication.as_deref();
+        match key {
+            K::Title => self.title().into_py_any(py),
+            K::TitleDetail => self.title_detail().into_py_any(py),
+            K::Link => self.link().into_py_any(py),
+            K::Links => self.links().into_py_any(py),
+            K::Subtitle => self.subtitle().into_py_any(py),
+            K::SubtitleDetail => self.subtitle_detail().into_py_any(py),
+            K::Summary => self.summary().into_py_any(py),
+            K::SummaryDetail => self.summary_detail().into_py_any(py),
+            K::Updated => self.updated().into_py_any(py),
+            K::UpdatedParsed => self.updated_parsed(py)?.into_py_any(py),
+            K::Published => self.published().into_py_any(py),
+            K::PublishedParsed => self.published_parsed(py)?.into_py_any(py),
+            K::Author => self.author().into_py_any(py),
+            K::AuthorDetail => self.author_detail().into_py_any(py),
+            K::Authors => self.authors().into_py_any(py),
+            K::Contributors => self.contributors().into_py_any(py),
+            K::Publisher => self.publisher().into_py_any(py),
+            K::PublisherDetail => self.publisher_detail().into_py_any(py),
+            K::Language => self.language().into_py_any(py),
+            K::Rights => self.rights().into_py_any(py),
+            K::RightsDetail => self.rights_detail().into_py_any(py),
+            K::Generator => self.generator().into_py_any(py),
+            K::GeneratorDetail => self.generator_detail().into_py_any(py),
+            K::Image => self.image().into_py_any(py),
+            K::Icon => self.icon().into_py_any(py),
+            K::Logo => self.logo().into_py_any(py),
+            K::Tags => self.tags().into_py_any(py),
+            K::Id => self.id().into_py_any(py),
+            K::Ttl => self.ttl().into_py_any(py),
+            K::Docs => self.docs().into_py_any(py),
+            K::Itunes => self.itunes().into_py_any(py),
+            K::Podcast => self.podcast().into_py_any(py),
+            K::License => self.license().into_py_any(py),
+            K::Syndication => self.syndication().into_py_any(py),
+            K::DcCreator => self.dc_creator().into_py_any(py),
+            K::DcPublisher => self.dc_publisher().into_py_any(py),
+            K::DcRights => self.dc_rights().into_py_any(py),
+            K::Where => self.where_field(py)?.into_py_any(py),
+            K::NextUrl => self.next_url().into_py_any(py),
+            K::MediaThumbnail => self.media_thumbnail().into_py_any(py),
+            K::MediaContent => self.media_content().into_py_any(py),
+            K::MediaRating => self.media_rating(py),
+            K::MediaKeywords => self.media_keywords().into_py_any(py),
+            K::Cloud => self.cloud().into_py_any(py),
+            K::TextInput => self.textinput().into_py_any(py),
+            K::SkipHours => self.skiphours(py)?.into_py_any(py),
+            K::SkipDays => self.skipdays(py)?.into_py_any(py),
+            K::JsonExtensions => self.json_extensions(py).into_py_any(py),
+            K::ItunesAuthor => itunes.and_then(|i| i.author.as_deref()).into_py_any(py),
+            K::ItunesExplicit => itunes.and_then(|i| i.explicit).into_py_any(py),
+            K::ItunesImage => itunes.and_then(|i| i.image.as_deref()).into_py_any(py),
+            K::ItunesBlock => itunes.and_then(|i| i.block).into_py_any(py),
+            K::ItunesComplete => itunes.and_then(|i| i.complete.as_deref()).into_py_any(py),
+            K::ItunesType => itunes
+                .and_then(|i| i.podcast_type.as_deref())
+                .into_py_any(py),
+            K::ItunesNewFeedUrl => itunes
+                .and_then(|i| i.new_feed_url.as_deref())
+                .into_py_any(py),
+            K::SyUpdatePeriod => syndication
+                .and_then(|s| {
+                    s.update_period
+                        .as_ref()
+                        .map(feedparser_rs::UpdatePeriod::as_str)
+                })
+                .into_py_any(py),
+            K::SyUpdateFrequency => syndication
+                .and_then(|s| s.update_frequency.as_deref())
+                .into_py_any(py),
+            K::SyUpdateBase => syndication
+                .and_then(|s| s.update_base.as_deref())
+                .into_py_any(py),
+            K::GeoLat => self.geo_lat().into_py_any(py),
+            K::GeoLong => self.geo_long().into_py_any(py),
+        }
     }
 }
 
@@ -134,7 +228,7 @@ impl PyFeedMeta {
 
     #[getter]
     fn updated_parsed(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
-        optional_datetime_to_struct_time(py, &self.inner.updated)
+        optional_datetime_to_struct_time(py, self.inner.updated)
     }
 
     #[getter]
@@ -144,7 +238,7 @@ impl PyFeedMeta {
 
     #[getter]
     fn published_parsed(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
-        optional_datetime_to_struct_time(py, &self.inner.published)
+        optional_datetime_to_struct_time(py, self.inner.published)
     }
 
     #[getter]
@@ -353,11 +447,10 @@ impl PyFeedMeta {
 
     #[getter]
     fn media_rating(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        if let Some(ref r) = self.inner.media_rating {
-            media_rating_to_py_dict(py, r)
-        } else {
-            Ok(py.None())
-        }
+        self.inner
+            .media_rating
+            .as_ref()
+            .map_or_else(|| Ok(py.None()), |r| media_rating_to_py_dict(py, r))
     }
 
     #[getter]
@@ -389,7 +482,10 @@ impl PyFeedMeta {
 
     #[getter]
     fn skipdays(&self, py: Python<'_>) -> PyResult<Py<pyo3::types::PyList>> {
-        let list = pyo3::types::PyList::new(py, self.inner.skipdays.iter().map(|s| s.as_str()))?;
+        let list = pyo3::types::PyList::new(
+            py,
+            self.inner.skipdays.iter().map(std::string::String::as_str),
+        )?;
         Ok(list.unbind())
     }
 
@@ -403,71 +499,16 @@ impl PyFeedMeta {
     /// Provides `dict.get()` compatibility for Python feedparser consumers.
     /// Unlike `__getitem__`, this method never raises `KeyError`.
     #[pyo3(signature = (key, default = None))]
-    fn get(&self, py: Python<'_>, key: &str, default: Option<Py<PyAny>>) -> PyResult<Py<PyAny>> {
-        match self.__getitem__(py, key) {
-            Ok(v) if v.is_none(py) => Ok(default.unwrap_or_else(|| py.None())),
-            Ok(v) => Ok(v),
-            Err(_) => Ok(default.unwrap_or_else(|| py.None())),
-        }
+    fn get(&self, py: Python<'_>, key: &str, default: Option<Py<PyAny>>) -> Py<PyAny> {
+        dict_get(py, self.__getitem__(py, key), default)
     }
 
     /// Returns a list of field names whose values are not None.
     fn keys(&self, py: Python<'_>) -> PyResult<Vec<&'static str>> {
-        const ALL_KEYS: &[&str] = &[
-            "title",
-            "title_detail",
-            "link",
-            "links",
-            "subtitle",
-            "subtitle_detail",
-            "summary",
-            "summary_detail",
-            "updated",
-            "updated_parsed",
-            "published",
-            "published_parsed",
-            "author",
-            "author_detail",
-            "authors",
-            "contributors",
-            "publisher",
-            "publisher_detail",
-            "language",
-            "rights",
-            "rights_detail",
-            "generator",
-            "generator_detail",
-            "image",
-            "icon",
-            "logo",
-            "tags",
-            "id",
-            "ttl",
-            "docs",
-            "itunes",
-            "podcast",
-            "license",
-            "syndication",
-            "dc_creator",
-            "dc_publisher",
-            "dc_rights",
-            "where",
-            "next_url",
-            "media_thumbnail",
-            "media_content",
-            "media_rating",
-            "media_keywords",
-            "cloud",
-            "textinput",
-            "skiphours",
-            "skipdays",
-            "json_extensions",
-        ];
         let mut result = Vec::new();
-        for &key in ALL_KEYS {
-            let value = self.__getitem__(py, key)?;
-            if !value.is_none(py) {
-                result.push(key);
+        for &key in FeedKey::LISTED {
+            if !self.value(py, key)?.is_none(py) {
+                result.push(key.as_str());
             }
         }
         Ok(result)
@@ -509,79 +550,9 @@ impl PyFeedMeta {
     ///
     /// This method is called by Python when normal attribute lookup fails.
     fn __getattr__(&self, py: Python<'_>, name: &str) -> PyResult<Py<PyAny>> {
-        // Check if this is a deprecated field name
-        if let Some(new_names) = FEED_FIELD_MAP.get(name) {
-            // Try each new field name in order
-            for new_name in new_names {
-                let value: Option<Py<PyAny>> = match *new_name {
-                    "subtitle" => self
-                        .inner
-                        .subtitle
-                        .as_deref()
-                        .and_then(|v| v.into_pyobject(py).map(|o| o.unbind().into()).ok()),
-                    "subtitle_detail" => self.inner.subtitle_detail.as_ref().and_then(|tc| {
-                        Py::new(py, PyTextConstruct::from_core(tc.clone()))
-                            .ok()
-                            .map(|p: Py<PyTextConstruct>| p.into_any())
-                    }),
-                    "summary" => self
-                        .inner
-                        .summary
-                        .as_deref()
-                        .and_then(|v| v.into_pyobject(py).map(|o| o.unbind().into()).ok()),
-                    "summary_detail" => self.inner.summary_detail.as_ref().and_then(|tc| {
-                        Py::new(py, PyTextConstruct::from_core(tc.clone()))
-                            .ok()
-                            .map(|p: Py<PyTextConstruct>| p.into_any())
-                    }),
-                    "rights" => self
-                        .inner
-                        .rights
-                        .as_deref()
-                        .and_then(|v| v.into_pyobject(py).map(|o| o.unbind().into()).ok()),
-                    "rights_detail" => self.inner.rights_detail.as_ref().and_then(|tc| {
-                        Py::new(py, PyTextConstruct::from_core(tc.clone()))
-                            .ok()
-                            .map(|p: Py<PyTextConstruct>| p.into_any())
-                    }),
-                    "updated" => self
-                        .inner
-                        .updated_str
-                        .as_deref()
-                        .and_then(|v| v.into_pyobject(py).map(|o| o.unbind().into()).ok()),
-                    "updated_parsed" => optional_datetime_to_struct_time(py, &self.inner.updated)
-                        .ok()
-                        .flatten(),
-                    "published" => self
-                        .inner
-                        .published_str
-                        .as_deref()
-                        .and_then(|v| v.into_pyobject(py).map(|o| o.unbind().into()).ok()),
-                    "published_parsed" => {
-                        optional_datetime_to_struct_time(py, &self.inner.published)
-                            .ok()
-                            .flatten()
-                    }
-                    "link" => self
-                        .inner
-                        .link
-                        .as_deref()
-                        .and_then(|v| v.into_pyobject(py).map(|o| o.unbind().into()).ok()),
-                    _ => None,
-                };
-
-                // If we found a value, return it
-                if let Some(v) = value {
-                    return Ok(v);
-                }
-            }
-        }
-
-        // Field not found - raise AttributeError
-        Err(PyAttributeError::new_err(format!(
-            "'FeedMeta' object has no attribute '{}'",
-            name
-        )))
+        self.alias_value(py, name)?.ok_or_else(|| {
+            PyAttributeError::new_err(format!("'FeedMeta' object has no attribute '{name}'"))
+        })
     }
 
     /// Provides dict-style access to fields for Python feedparser compatibility.
@@ -589,505 +560,12 @@ impl PyFeedMeta {
     /// Supports both modern field names and deprecated aliases.
     /// This method is called by Python when using dict-style access: `feed['title']`.
     ///
-    /// Raises KeyError for unknown keys (unlike __getattr__ which raises AttributeError).
+    /// Raises `KeyError` for unknown keys (unlike __getattr__ which raises `AttributeError`).
     fn __getitem__(&self, py: Python<'_>, key: &str) -> PyResult<Py<PyAny>> {
-        // Check for known fields first
-        match key {
-            "title" => Ok(self
-                .inner
-                .title
-                .as_deref()
-                .into_pyobject(py)?
-                .into_any()
-                .unbind()),
-            "title_detail" => {
-                if let Some(ref tc) = self.inner.title_detail {
-                    Ok(Py::new(py, PyTextConstruct::from_core(tc.clone()))?.into_any())
-                } else {
-                    Ok(py.None())
-                }
-            }
-            "link" => Ok(self
-                .inner
-                .link
-                .as_deref()
-                .into_pyobject(py)?
-                .into_any()
-                .unbind()),
-            "links" => {
-                let links: Vec<_> = self
-                    .inner
-                    .links
-                    .iter()
-                    .map(|l| PyLink::from_core(l.clone()))
-                    .collect();
-                Ok(links.into_pyobject(py)?.into_any().unbind())
-            }
-            "subtitle" => Ok(self
-                .inner
-                .subtitle
-                .as_deref()
-                .into_pyobject(py)?
-                .into_any()
-                .unbind()),
-            "subtitle_detail" => {
-                if let Some(ref tc) = self.inner.subtitle_detail {
-                    Ok(Py::new(py, PyTextConstruct::from_core(tc.clone()))?.into_any())
-                } else {
-                    Ok(py.None())
-                }
-            }
-            "summary" => Ok(self
-                .inner
-                .summary
-                .as_deref()
-                .into_pyobject(py)?
-                .into_any()
-                .unbind()),
-            "summary_detail" => {
-                if let Some(ref tc) = self.inner.summary_detail {
-                    Ok(Py::new(py, PyTextConstruct::from_core(tc.clone()))?.into_any())
-                } else {
-                    Ok(py.None())
-                }
-            }
-            "updated" => Ok(self
-                .inner
-                .updated_str
-                .as_deref()
-                .into_pyobject(py)?
-                .into_any()
-                .unbind()),
-            "updated_parsed" => Ok(optional_datetime_to_struct_time(py, &self.inner.updated)?
-                .into_pyobject(py)?
-                .into_any()
-                .unbind()),
-            "published" => Ok(self
-                .inner
-                .published_str
-                .as_deref()
-                .into_pyobject(py)?
-                .into_any()
-                .unbind()),
-            "published_parsed" => Ok(optional_datetime_to_struct_time(py, &self.inner.published)?
-                .into_pyobject(py)?
-                .into_any()
-                .unbind()),
-            "author" => Ok(self
-                .inner
-                .author
-                .as_deref()
-                .into_pyobject(py)?
-                .into_any()
-                .unbind()),
-            "author_detail" => {
-                if let Some(ref p) = self.inner.author_detail {
-                    Ok(Py::new(py, PyPerson::from_core(p.clone()))?.into_any())
-                } else {
-                    Ok(py.None())
-                }
-            }
-            "authors" => {
-                let authors: Vec<_> = self
-                    .inner
-                    .authors
-                    .iter()
-                    .map(|p| PyPerson::from_core(p.clone()))
-                    .collect();
-                Ok(authors.into_pyobject(py)?.into_any().unbind())
-            }
-            "contributors" => {
-                let contributors: Vec<_> = self
-                    .inner
-                    .contributors
-                    .iter()
-                    .map(|p| PyPerson::from_core(p.clone()))
-                    .collect();
-                Ok(contributors.into_pyobject(py)?.into_any().unbind())
-            }
-            "publisher" => Ok(self
-                .inner
-                .publisher
-                .as_deref()
-                .into_pyobject(py)?
-                .into_any()
-                .unbind()),
-            "publisher_detail" => {
-                if let Some(ref p) = self.inner.publisher_detail {
-                    Ok(Py::new(py, PyPerson::from_core(p.clone()))?.into_any())
-                } else {
-                    Ok(py.None())
-                }
-            }
-            "language" => Ok(self
-                .inner
-                .language
-                .as_deref()
-                .into_pyobject(py)?
-                .into_any()
-                .unbind()),
-            "rights" => Ok(self
-                .inner
-                .rights
-                .as_deref()
-                .into_pyobject(py)?
-                .into_any()
-                .unbind()),
-            "rights_detail" => {
-                if let Some(ref tc) = self.inner.rights_detail {
-                    Ok(Py::new(py, PyTextConstruct::from_core(tc.clone()))?.into_any())
-                } else {
-                    Ok(py.None())
-                }
-            }
-            "generator" => Ok(self
-                .inner
-                .generator
-                .as_deref()
-                .into_pyobject(py)?
-                .into_any()
-                .unbind()),
-            "generator_detail" => {
-                if let Some(ref g) = self.inner.generator_detail {
-                    Ok(Py::new(py, PyGenerator::from_core(g.clone()))?.into_any())
-                } else {
-                    Ok(py.None())
-                }
-            }
-            "image" => {
-                if let Some(ref i) = self.inner.image {
-                    Ok(Py::new(py, PyImage::from_core(i.clone()))?.into_any())
-                } else {
-                    Ok(py.None())
-                }
-            }
-            "icon" => Ok(self
-                .inner
-                .icon
-                .as_deref()
-                .into_pyobject(py)?
-                .into_any()
-                .unbind()),
-            "logo" => Ok(self
-                .inner
-                .logo
-                .as_deref()
-                .into_pyobject(py)?
-                .into_any()
-                .unbind()),
-            "tags" => {
-                let tags: Vec<_> = self
-                    .inner
-                    .tags
-                    .iter()
-                    .map(|t| PyTag::from_core(t.clone()))
-                    .collect();
-                Ok(tags.into_pyobject(py)?.into_any().unbind())
-            }
-            "id" => Ok(self
-                .inner
-                .id
-                .as_deref()
-                .into_pyobject(py)?
-                .into_any()
-                .unbind()),
-            "ttl" => Ok(self
-                .inner
-                .ttl
-                .as_deref()
-                .into_pyobject(py)?
-                .into_any()
-                .unbind()),
-            "docs" => Ok(self
-                .inner
-                .docs
-                .as_deref()
-                .into_pyobject(py)?
-                .into_any()
-                .unbind()),
-            "itunes" => {
-                if let Some(ref i) = self.inner.itunes {
-                    Ok(Py::new(py, PyItunesFeedMeta::from_core(i.as_ref().clone()))?.into_any())
-                } else {
-                    Ok(py.None())
-                }
-            }
-            // Flat itunes_* keys for Python feedparser compatibility
-            "itunes_author" => Ok(self
-                .inner
-                .itunes
-                .as_ref()
-                .and_then(|i| i.author.as_deref())
-                .into_pyobject(py)?
-                .into_any()
-                .unbind()),
-            "itunes_explicit" => Ok(self
-                .inner
-                .itunes
-                .as_ref()
-                .and_then(|i| i.explicit)
-                .into_pyobject(py)?
-                .into_any()
-                .unbind()),
-            "itunes_image" => Ok(self
-                .inner
-                .itunes
-                .as_ref()
-                .and_then(|i| i.image.as_deref())
-                .into_pyobject(py)?
-                .into_any()
-                .unbind()),
-            "itunes_block" => Ok(self
-                .inner
-                .itunes
-                .as_ref()
-                .and_then(|i| i.block)
-                .into_pyobject(py)?
-                .into_any()
-                .unbind()),
-            "itunes_complete" => Ok(self
-                .inner
-                .itunes
-                .as_ref()
-                .and_then(|i| i.complete.as_deref())
-                .into_pyobject(py)?
-                .into_any()
-                .unbind()),
-            "itunes_type" => Ok(self
-                .inner
-                .itunes
-                .as_ref()
-                .and_then(|i| i.podcast_type.as_deref())
-                .into_pyobject(py)?
-                .into_any()
-                .unbind()),
-            "itunes_new-feed-url" => Ok(self
-                .inner
-                .itunes
-                .as_ref()
-                .and_then(|i| i.new_feed_url.as_deref())
-                .into_pyobject(py)?
-                .into_any()
-                .unbind()),
-            "podcast" => {
-                if let Some(ref p) = self.inner.podcast {
-                    Ok(Py::new(py, PyPodcastMeta::from_core(p.as_ref().clone()))?.into_any())
-                } else {
-                    Ok(py.None())
-                }
-            }
-            "license" => Ok(self
-                .inner
-                .license
-                .as_deref()
-                .into_pyobject(py)?
-                .into_any()
-                .unbind()),
-            "syndication" => {
-                if let Some(ref s) = self.inner.syndication {
-                    Ok(Py::new(py, PySyndicationMeta::from_core(s.as_ref().clone()))?.into_any())
-                } else {
-                    Ok(py.None())
-                }
-            }
-            // Flat sy_* keys for Python feedparser compatibility
-            "sy_updateperiod" => Ok(self
-                .inner
-                .syndication
-                .as_ref()
-                .and_then(|s| s.update_period.as_ref().map(|p| p.as_str()))
-                .into_pyobject(py)?
-                .into_any()
-                .unbind()),
-            "sy_updatefrequency" => Ok(self
-                .inner
-                .syndication
-                .as_ref()
-                .and_then(|s| s.update_frequency.as_deref())
-                .into_pyobject(py)?
-                .into_any()
-                .unbind()),
-            "sy_updatebase" => Ok(self
-                .inner
-                .syndication
-                .as_ref()
-                .and_then(|s| s.update_base.as_deref())
-                .into_pyobject(py)?
-                .into_any()
-                .unbind()),
-            "dc_creator" => Ok(self
-                .inner
-                .dc_creator
-                .as_deref()
-                .into_pyobject(py)?
-                .into_any()
-                .unbind()),
-            "dc_publisher" => Ok(self
-                .inner
-                .dc_publisher
-                .as_deref()
-                .into_pyobject(py)?
-                .into_any()
-                .unbind()),
-            "dc_rights" => Ok(self
-                .inner
-                .dc_rights
-                .as_deref()
-                .into_pyobject(py)?
-                .into_any()
-                .unbind()),
-            "where" | "where_" => {
-                if let Some(ref g) = self.inner.r#where {
-                    Ok(geo_location_to_py_dict(py, g.as_ref())?)
-                } else {
-                    Ok(py.None())
-                }
-            }
-            "geo_lat" => Ok(self
-                .inner
-                .geo_lat
-                .as_deref()
-                .into_pyobject(py)?
-                .into_any()
-                .unbind()),
-            "geo_long" => Ok(self
-                .inner
-                .geo_long
-                .as_deref()
-                .into_pyobject(py)?
-                .into_any()
-                .unbind()),
-            "next_url" => Ok(self
-                .inner
-                .next_url
-                .as_deref()
-                .into_pyobject(py)?
-                .into_any()
-                .unbind()),
-            "media_thumbnail" => {
-                let thumbnails: Vec<_> = self
-                    .inner
-                    .media_thumbnail
-                    .iter()
-                    .map(|t| PyMediaThumbnail::from_core(t.clone()))
-                    .collect();
-                Ok(thumbnails.into_pyobject(py)?.into_any().unbind())
-            }
-            "media_content" => {
-                let content: Vec<_> = self
-                    .inner
-                    .media_content
-                    .iter()
-                    .map(|c| PyMediaContent::from_core(c.clone()))
-                    .collect();
-                Ok(content.into_pyobject(py)?.into_any().unbind())
-            }
-            "media_rating" => {
-                if let Some(ref r) = self.inner.media_rating {
-                    media_rating_to_py_dict(py, r)
-                } else {
-                    Ok(py.None())
-                }
-            }
-            "media_keywords" => Ok(self
-                .inner
-                .media_keywords
-                .as_deref()
-                .into_pyobject(py)?
-                .into_any()
-                .unbind()),
-            "cloud" => {
-                if let Some(ref c) = self.inner.cloud {
-                    Ok(Py::new(py, PyCloud::from_core(c.clone()))?.into_any())
-                } else {
-                    Ok(py.None())
-                }
-            }
-            "textinput" => {
-                if let Some(ref t) = self.inner.textinput {
-                    Ok(Py::new(py, PyTextInput::from_core(t.clone()))?.into_any())
-                } else {
-                    Ok(py.None())
-                }
-            }
-            "skiphours" => {
-                let list = pyo3::types::PyList::new(py, &self.inner.skiphours)?;
-                Ok(list.into_any().unbind())
-            }
-            "skipdays" => {
-                let list =
-                    pyo3::types::PyList::new(py, self.inner.skipdays.iter().map(|s| s.as_str()))?;
-                Ok(list.into_any().unbind())
-            }
-            "json_extensions" => Ok(self.json_extensions.clone_ref(py).into()),
-            // Check for deprecated field name aliases
-            _ => {
-                if let Some(new_names) = FEED_FIELD_MAP.get(key) {
-                    // Try each new field name in order
-                    for new_name in new_names {
-                        let value: Option<Py<PyAny>> =
-                            match *new_name {
-                                "subtitle" => self.inner.subtitle.as_deref().and_then(|v| {
-                                    v.into_pyobject(py).map(|o| o.unbind().into()).ok()
-                                }),
-                                "subtitle_detail" => {
-                                    self.inner.subtitle_detail.as_ref().and_then(|tc| {
-                                        Py::new(py, PyTextConstruct::from_core(tc.clone()))
-                                            .ok()
-                                            .map(|p: Py<PyTextConstruct>| p.into_any())
-                                    })
-                                }
-                                "summary" => self.inner.summary.as_deref().and_then(|v| {
-                                    v.into_pyobject(py).map(|o| o.unbind().into()).ok()
-                                }),
-                                "summary_detail" => {
-                                    self.inner.summary_detail.as_ref().and_then(|tc| {
-                                        Py::new(py, PyTextConstruct::from_core(tc.clone()))
-                                            .ok()
-                                            .map(|p: Py<PyTextConstruct>| p.into_any())
-                                    })
-                                }
-                                "rights" => self.inner.rights.as_deref().and_then(|v| {
-                                    v.into_pyobject(py).map(|o| o.unbind().into()).ok()
-                                }),
-                                "rights_detail" => {
-                                    self.inner.rights_detail.as_ref().and_then(|tc| {
-                                        Py::new(py, PyTextConstruct::from_core(tc.clone()))
-                                            .ok()
-                                            .map(|p: Py<PyTextConstruct>| p.into_any())
-                                    })
-                                }
-                                "updated" => self.inner.updated_str.as_deref().and_then(|v| {
-                                    v.into_pyobject(py).map(|o| o.unbind().into()).ok()
-                                }),
-                                "updated_parsed" => {
-                                    optional_datetime_to_struct_time(py, &self.inner.updated)
-                                        .ok()
-                                        .flatten()
-                                }
-                                "published" => self.inner.published_str.as_deref().and_then(|v| {
-                                    v.into_pyobject(py).map(|o| o.unbind().into()).ok()
-                                }),
-                                "published_parsed" => {
-                                    optional_datetime_to_struct_time(py, &self.inner.published)
-                                        .ok()
-                                        .flatten()
-                                }
-                                "link" => self.inner.link.as_deref().and_then(|v| {
-                                    v.into_pyobject(py).map(|o| o.unbind().into()).ok()
-                                }),
-                                _ => None,
-                            };
-
-                        // If we found a value, return it
-                        if let Some(v) = value {
-                            return Ok(v);
-                        }
-                    }
-                }
-                // Field not found - raise KeyError
-                Err(PyKeyError::new_err(format!("'{}'", key)))
-            }
-        }
+        let value = match FeedKey::from_key(key) {
+            Some(field) => Some(self.value(py, field)?),
+            None => self.alias_value(py, key)?,
+        };
+        value.ok_or_else(|| PyKeyError::new_err(format!("'{key}'")))
     }
 }

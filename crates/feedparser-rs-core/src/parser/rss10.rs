@@ -24,7 +24,7 @@ use quick_xml::{
 use super::common::{
     EVENT_BUFFER_CAPACITY, LimitedCollectionExt, check_depth, extract_namespaces, extract_xml_base,
     extract_xml_lang, init_feed, is_content_tag, is_dc_tag, is_geo_tag, is_georss_tag, is_syn_tag,
-    is_thr_tag, parse_georss_where, read_text, read_text_str, skip_element,
+    is_thr_tag, open_tag, parse_georss_where, read_text, read_text_str, skip_element,
 };
 use super::context::{EntryCtx, XmlCtx};
 
@@ -74,7 +74,13 @@ struct RdfCtx<'r, 'd> {
 /// let feed = parse_rss10(xml).unwrap();
 /// assert_eq!(feed.feed.title.as_deref(), Some("Example"));
 /// ```
-#[allow(dead_code)]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "format-specific entry point kept beside the options-based one used by dispatch"
+    )
+)]
 pub fn parse_rss10(data: &[u8]) -> Result<ParsedFeed> {
     parse_rss10_with_limits(data, ParserLimits::default())
 }
@@ -114,11 +120,8 @@ pub fn parse_rss10_with_options(
 
     loop {
         match ctx.xml.reader.read_event_into(ctx.xml.buf) {
-            Ok(event @ (Event::Start(_) | Event::Empty(_))) => {
-                let is_empty = matches!(event, Event::Empty(_));
-                let (Event::Start(e) | Event::Empty(e)) = &event else {
-                    unreachable!()
-                };
+            Ok(ref event) if let Some((e, form)) = open_tag(event) => {
+                let is_empty = form.is_empty();
                 // NOTE: Allocation here is necessary due to borrow checker constraints.
                 // We need an owned element to pass &mut buf to helper functions simultaneously.
                 let element = e.to_owned();
@@ -334,11 +337,8 @@ fn parse_channel(
 
     loop {
         match reader.read_event_into(&mut buf) {
-            Ok(event @ (Event::Start(_) | Event::Empty(_))) => {
-                let is_empty = matches!(event, Event::Empty(_));
-                let (Event::Start(e) | Event::Empty(e)) = &event else {
-                    unreachable!()
-                };
+            Ok(ref event) if let Some((e, form)) = open_tag(event) => {
+                let is_empty = form.is_empty();
 
                 *depth += 1;
                 check_depth(*depth, limits.max_nesting_depth)?;
@@ -499,11 +499,8 @@ fn parse_item(
 
     loop {
         match ctx.xml.reader.read_event_into(ctx.xml.buf) {
-            Ok(event @ (Event::Start(_) | Event::Empty(_))) => {
-                let is_empty = matches!(event, Event::Empty(_));
-                let (Event::Start(e) | Event::Empty(e)) = &event else {
-                    unreachable!()
-                };
+            Ok(ref event) if let Some((e, form)) = open_tag(event) => {
+                let is_empty = form.is_empty();
                 // NOTE: Allocation here is necessary due to borrow checker constraints.
                 // We need an owned element to pass &mut buf to helper functions simultaneously.
                 let element = e.to_owned();
@@ -731,11 +728,8 @@ fn parse_image(
 
     loop {
         match reader.read_event_into(buf) {
-            Ok(event @ (Event::Start(_) | Event::Empty(_))) => {
-                let is_empty = matches!(event, Event::Empty(_));
-                let (Event::Start(e) | Event::Empty(e)) = &event else {
-                    unreachable!()
-                };
+            Ok(ref event) if let Some((e, form)) = open_tag(event) => {
+                let is_empty = form.is_empty();
 
                 *depth += 1;
                 check_depth(*depth, limits.max_nesting_depth)?;

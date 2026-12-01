@@ -1,4 +1,4 @@
-#![allow(missing_docs, clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+//! Truncated feeds must set the bozo flag.
 
 use feedparser_rs::parse;
 

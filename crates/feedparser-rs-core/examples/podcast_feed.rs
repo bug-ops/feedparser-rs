@@ -182,7 +182,10 @@ fn display_episodes(feed: &feedparser_rs::ParsedFeed) {
                 }
                 if let Some(length) = &enc.length {
                     if let Ok(bytes) = length.parse::<u64>() {
-                        #[allow(clippy::cast_precision_loss)]
+                        #[expect(
+                            clippy::cast_precision_loss,
+                            reason = "the size is only printed, rounded to two decimals"
+                        )]
                         let mb = bytes as f64 / 1_048_576.0;
                         println!("    Size: {mb:.2} MB ({bytes} bytes)");
                     } else {

@@ -10,10 +10,10 @@ This project follows the [Rust Code of Conduct](https://www.rust-lang.org/polici
 
 ### Prerequisites
 
-- Rust 1.91.0 or later (edition 2024)
+- Rust 1.100.0 or later (edition 2024)
 - [cargo-make](https://github.com/sagiegurari/cargo-make) for task automation
 - Node.js 18+ (for Node.js bindings development)
-- Python 3.10+ (for Python bindings development)
+- Python 3.10+ (for Python bindings development, and for building or linting the whole workspace: `cargo make clippy` includes the PyO3 crate, whose build script needs an interpreter)
 
 ### Setup
 
@@ -105,10 +105,27 @@ If you do not have this agent, describe the functional changes and any deviation
 
 - Run `cargo make fmt` before committing
 - All code must pass `cargo make clippy` without warnings
+- `unsafe_code` is denied
 - Follow [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/)
 - Use `thiserror` for error types
 - Prefer `&str` over `String` in function parameters where possible
 - Document all public APIs with doc comments
+
+### Warnings and Lint Suppressions
+
+`.cargo/config.toml` sets `build.warnings = "deny"`, so a warning fails every local Cargo build. While a change is still in progress, relax this for one command:
+
+```bash
+CARGO_BUILD_WARNINGS=warn cargo build
+```
+
+To suppress a lint, use `expect` with a reason, so the suppression is reported once it is no longer needed:
+
+```rust
+#[expect(clippy::needless_pass_by_value, reason = "signature required by the caller")]
+```
+
+Use `#[allow(.., reason = "..")]` only where `expect` cannot be fulfilled, for example in some feature or target configurations, or on code that a macro copies the attribute onto. `unwrap`, `expect`, and `panic!` are allowed in tests without a suppression (see `clippy.toml`).
 
 ### Documentation
 
@@ -172,6 +189,48 @@ Test feeds are located in `tests/fixtures/`. When adding support for new feed qu
 2. Add a test that uses the fixture
 3. Implement the fix
 4. Verify the test passes
+
+## Fuzzing
+
+The `fuzz/` crate holds [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) targets. It is outside the workspace and needs a nightly toolchain:
+
+```bash
+rustup toolchain install nightly-2026-11-12
+cargo install cargo-fuzz --version 0.13.2
+```
+
+| Target | Exercises |
+|--------|-----------|
+| `parse_bytes` | Parsing arbitrary bytes |
+| `parse_with_limits` | Parsing under strict `ParserLimits` |
+| `detect_format` | Format detection |
+| `date_parsing` | `parse_date` |
+| `sanitize` | HTML sanitization |
+| `encoding` | Decoding with an HTTP hint; input is a `Content-Type` line, a newline, then the body |
+
+Run a target from the repository root. The first directory receives the generated corpus; the others are read-only seeds:
+
+```bash
+mkdir -p fuzz/corpus/parse_bytes
+cargo +nightly-2026-11-12 fuzz run parse_bytes fuzz/corpus/parse_bytes \
+    tests/fixtures crates/feedparser-rs-core/tests/fixtures -- -max_total_time=60
+```
+
+`date_parsing` uses its own seeds:
+
+```bash
+mkdir -p fuzz/corpus/date_parsing
+cargo +nightly-2026-11-12 fuzz run date_parsing fuzz/corpus/date_parsing \
+    fuzz/seeds/date_parsing -- -max_total_time=60
+```
+
+To reproduce a crash, pass the saved input to the same target:
+
+```bash
+cargo +nightly-2026-11-12 fuzz run <target> fuzz/artifacts/<target>/<file>
+```
+
+CI runs each target for 60 seconds on pull requests that touch the core crate, the fuzz crate, the shared fixtures, the root manifests, or the workflow itself, and for 900 seconds weekly. The fuzz workflow is not a required check.
 
 ## Reporting Issues
 

@@ -16,7 +16,13 @@ use std::collections::HashMap;
 use std::io;
 
 /// Parse JSON Feed with default limits
-#[allow(dead_code)]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "format-specific entry point kept beside the options-based one used by dispatch"
+    )
+)]
 pub fn parse_json_feed(data: &[u8]) -> Result<ParsedFeed> {
     parse_json_feed_with_limits(data, ParserLimits::default())
 }

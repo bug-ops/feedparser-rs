@@ -194,8 +194,8 @@ fn parse_atom_example() -> Result<(), Box<dyn std::error::Error>> {
                 println!("    Content type: {content_type}");
             }
             let value = &content.value;
-            let preview = if value.len() > 100 {
-                format!("{}...", &value[..100])
+            let preview = if value.chars().count() > 100 {
+                format!("{}...", value.chars().take(100).collect::<String>())
             } else {
                 value.clone()
             };

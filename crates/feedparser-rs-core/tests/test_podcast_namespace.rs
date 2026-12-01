@@ -1,4 +1,4 @@
-#![allow(missing_docs, clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+//! Podcast 2.0 namespace parsing.
 
 use feedparser_rs::{PodcastChapters, PodcastEntryMeta, PodcastSoundbite, parse};
 use std::fmt::Write;

@@ -1,7 +1,11 @@
-#![allow(missing_docs, clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+//! Hostile and malformed input must be handled without panicking.
 
 use feedparser_rs::parse;
 
+#[expect(
+    clippy::panic,
+    reason = "fixture helper: a missing fixture must fail the test"
+)]
 fn load_fixture(path: &str) -> Vec<u8> {
     let fixture_path = format!("../../tests/fixtures/{path}");
     std::fs::read(&fixture_path)

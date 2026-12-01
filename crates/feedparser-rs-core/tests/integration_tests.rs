@@ -1,15 +1,12 @@
-#![allow(
-    missing_docs,
-    clippy::if_then_some_else_none,
-    clippy::single_match_else,
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic
-)]
+//! End-to-end parsing of the workspace fixture feeds.
 
 use feedparser_rs::{FeedVersion, TextType, detect_format, parse};
 
 /// Helper function to load test fixtures
+#[expect(
+    clippy::panic,
+    reason = "fixture helper: a missing fixture must fail the test"
+)]
 fn load_fixture(path: &str) -> Vec<u8> {
     // Fixtures are in the workspace root tests/fixtures/ directory
     let fixture_path = format!("../../tests/fixtures/{path}");

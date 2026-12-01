@@ -84,11 +84,11 @@ pub fn parse_rss_person(text: &str) -> Person {
     let text = text.trim();
 
     // Pattern: "email (Name)"
-    if let Some(paren_start) = text.find('(')
-        && text.ends_with(')')
+    if let Some(inner) = text.strip_suffix(')')
+        && let Some((email_part, name_part)) = inner.split_once('(')
     {
-        let email_part = text[..paren_start].trim();
-        let name_part = text[paren_start + 1..text.len() - 1].trim();
+        let email_part = email_part.trim();
+        let name_part = name_part.trim();
         if !email_part.is_empty() {
             return Person {
                 name: if name_part.is_empty() {
@@ -104,11 +104,11 @@ pub fn parse_rss_person(text: &str) -> Person {
     }
 
     // Pattern: "Name <email>"
-    if let Some(angle_start) = text.rfind('<')
-        && text.ends_with('>')
+    if let Some(inner) = text.strip_suffix('>')
+        && let Some((name_part, email_part)) = inner.rsplit_once('<')
     {
-        let name_part = text[..angle_start].trim();
-        let email_part = text[angle_start + 1..text.len() - 1].trim();
+        let name_part = name_part.trim();
+        let email_part = email_part.trim();
         if !email_part.is_empty() {
             return Person {
                 name: if name_part.is_empty() {

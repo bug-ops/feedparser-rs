@@ -8,10 +8,153 @@
 //! 2. HTTP Content-Type charset (if provided)
 //! 3. XML declaration encoding attribute
 //! 4. Default to UTF-8
+//!
+//! The feed parser walks this order as a fallback chain: it skips labels it cannot
+//! use. When the bytes disprove the chosen label or fail to decode with it, UTF-8 and
+//! then the XML declaration are tried strictly before invalid bytes are replaced.
 
-use encoding_rs::{Encoding, UTF_8};
+use std::borrow::Cow;
+
+use encoding_rs::{Encoding, REPLACEMENT, UTF_8, UTF_16BE, UTF_16LE};
+
+/// How faithfully a document was decoded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DecodeOutcome {
+    /// The chosen encoding decoded every byte.
+    Clean,
+    /// The declared encoding did not fit the bytes, which another one decoded.
+    Overridden { declared: &'static Encoding },
+    /// Invalid byte sequences were replaced with U+FFFD.
+    Lossy,
+}
+
+/// A document decoded to UTF-8 for parsing.
+#[derive(Debug)]
+pub(crate) struct DecodedDocument<'a> {
+    /// Decoded text without a byte order mark.
+    pub(crate) text: Cow<'a, str>,
+    /// Encoding that produced `text`.
+    pub(crate) encoding: &'static Encoding,
+    /// Whether decoding had to deviate from the declared encoding.
+    pub(crate) outcome: DecodeOutcome,
+}
+
+impl DecodedDocument<'_> {
+    /// Describes a decoding problem for `bozo_exception`, or `None` if decoding was clean.
+    pub(crate) fn problem(&self) -> Option<String> {
+        let used = self.encoding.name().to_ascii_lowercase();
+        match self.outcome {
+            DecodeOutcome::Clean => None,
+            DecodeOutcome::Overridden { declared } => Some(format!(
+                "document declared as {} was decoded as {used}",
+                declared.name().to_ascii_lowercase()
+            )),
+            DecodeOutcome::Lossy => Some(format!(
+                "document is not valid {used}; invalid bytes were replaced"
+            )),
+        }
+    }
+}
+
+/// Decodes `data`, preferring BOM, then HTTP charset, then XML declaration, then UTF-8.
+pub(crate) fn decode_document<'a>(
+    data: &'a [u8],
+    content_type: Option<&str>,
+) -> DecodedDocument<'a> {
+    let candidate = candidate_encoding(data, content_type);
+    let lossy = if is_disproved(candidate, data) {
+        None
+    } else {
+        let (text, had_errors) = candidate.decode_with_bom_removal(data);
+        if !had_errors {
+            return DecodedDocument {
+                text,
+                encoding: candidate,
+                outcome: DecodeOutcome::Clean,
+            };
+        }
+        Some(text)
+    };
+
+    if let Some((encoding, text)) = decode_strict_fallback(data) {
+        return DecodedDocument {
+            text,
+            encoding,
+            outcome: DecodeOutcome::Overridden {
+                declared: candidate,
+            },
+        };
+    }
+
+    // A disproved label must not produce the replacement text either.
+    let (text, encoding) = lossy.map_or_else(
+        || (UTF_8.decode_without_bom_handling(data).0, UTF_8),
+        |text| (text, candidate),
+    );
+    DecodedDocument {
+        text,
+        encoding,
+        outcome: DecodeOutcome::Lossy,
+    }
+}
+
+/// Decodes `data` without any replacement, as UTF-8 or else by its XML declaration.
+fn decode_strict_fallback(data: &[u8]) -> Option<(&'static Encoding, Cow<'_, str>)> {
+    let strict = |encoding: &'static Encoding| {
+        encoding
+            .decode_without_bom_handling_and_without_replacement(data)
+            .map(|text| (encoding, text))
+    };
+
+    strict(UTF_8).or_else(|| {
+        // A BOM outranks the declaration, and decoding past it would leak it into the text.
+        if Encoding::for_bom(data).is_some() {
+            return None;
+        }
+        xml_declaration_encoding(data)
+            .filter(|&encoding| encoding != REPLACEMENT && !is_disproved(encoding, data))
+            .and_then(strict)
+    })
+}
+
+fn candidate_encoding(data: &[u8], content_type: Option<&str>) -> &'static Encoding {
+    // `replacement` labels would discard the whole document.
+    let usable = |encoding: &&'static Encoding| *encoding != REPLACEMENT;
+
+    Encoding::for_bom(data)
+        .map(|(encoding, _)| encoding)
+        .or_else(|| {
+            content_type
+                // JSON is UTF-8 by definition (RFC 8259), so a header charset is noise.
+                .filter(|_| !sniffs_as_json(data))
+                .and_then(content_type_encoding)
+                .filter(usable)
+        })
+        // TODO(#563): JSON bodies are still scanned for an XML `encoding=` declaration.
+        .or_else(|| xml_declaration_encoding(data).filter(usable))
+        .unwrap_or(UTF_8)
+}
+
+/// Whether the bytes rule out `candidate` even though decoding with it may not fail.
+fn is_disproved(candidate: &'static Encoding, data: &[u8]) -> bool {
+    if candidate == UTF_16LE || candidate == UTF_16BE {
+        // BOM-less UTF-16 markup has a NUL next to its first `<`.
+        matches!(data.trim_ascii_start(), [b'<', second, ..] if *second != 0)
+    } else {
+        // Single-byte decoders accept UTF-8 and silently produce mojibake.
+        candidate.is_single_byte() && !data.is_ascii() && std::str::from_utf8(data).is_ok()
+    }
+}
+
+fn sniffs_as_json(data: &[u8]) -> bool {
+    data.trim_prefix(b"\xEF\xBB\xBF")
+        .trim_ascii_start()
+        .starts_with(b"{")
+}
 
 /// Detect character encoding from byte data
+///
+/// The feed parser applies a fallback chain on top of this detection.
 ///
 /// Detection order:
 /// 1. BOM (Byte Order Mark)
@@ -46,8 +189,8 @@ pub fn detect_encoding(data: &[u8]) -> &'static str {
     }
 
     // Check XML declaration
-    if let Some(encoding) = extract_xml_encoding(data) {
-        return encoding;
+    if let Some(encoding) = xml_declaration_encoding(data) {
+        return encoding.name();
     }
 
     // Default to UTF-8
@@ -62,16 +205,14 @@ pub fn detect_encoding(data: &[u8]) -> &'static str {
 /// correctly even when non-ASCII bytes appear before the first 512 bytes of
 /// content (e.g. ISO-8859-1 titles that begin within 512 bytes of the start).
 /// The XML declaration itself is always ASCII, so a byte-level search is safe.
-fn extract_xml_encoding(data: &[u8]) -> Option<&'static str> {
+fn xml_declaration_encoding(data: &[u8]) -> Option<&'static Encoding> {
     // Only scan the opening portion of the document; the XML declaration must
     // appear before any non-ASCII content so 512 bytes is more than enough.
     let search_data = &data[..data.len().min(512)];
 
     // Locate b"encoding=" using a byte-level search.
     let needle = b"encoding=";
-    let enc_pos = search_data
-        .windows(needle.len())
-        .position(|w| w == needle)?;
+    let enc_pos = search_data.array_windows().position(|w| w == needle)?;
 
     let after_eq = &search_data[enc_pos + needle.len()..];
     let quote = *after_eq.first()?;
@@ -84,16 +225,18 @@ fn extract_xml_encoding(data: &[u8]) -> Option<&'static str> {
     // The encoding name is always ASCII; reject if it contains non-ASCII bytes.
     let encoding_name = std::str::from_utf8(&value_bytes[..quote_end]).ok()?;
 
-    normalize_encoding_name(encoding_name)
+    label_encoding(encoding_name)
 }
 
-/// Normalize encoding name to `encoding_rs` canonical form
-fn normalize_encoding_name(name: &str) -> Option<&'static str> {
-    let normalized = name.trim().to_lowercase();
-    Encoding::for_label(normalized.as_bytes()).map(encoding_rs::Encoding::name)
+/// Resolve an encoding label, ignoring case and surrounding whitespace
+fn label_encoding(label: &str) -> Option<&'static Encoding> {
+    let normalized = label.trim().to_lowercase();
+    Encoding::for_label(normalized.as_bytes())
 }
 
 /// Convert data to UTF-8 from detected encoding
+///
+/// The feed parser applies a fallback chain on top of this conversion.
 ///
 /// # Arguments
 ///
@@ -135,6 +278,8 @@ pub fn convert_to_utf8(data: &[u8], encoding_name: &str) -> Result<String, Strin
 
 /// Detect encoding and convert to UTF-8 in one step
 ///
+/// The feed parser applies a fallback chain on top of this and does not call it.
+///
 /// # Examples
 ///
 /// ```
@@ -158,10 +303,8 @@ pub fn detect_and_convert(data: &[u8]) -> Result<(String, &'static str), String>
 
 /// Extract charset from HTTP Content-Type header
 ///
-/// Parses the charset parameter from Content-Type headers like:
-/// - `text/xml; charset=utf-8`
-/// - `application/xml;charset=ISO-8859-1`
-/// - `text/html; charset="UTF-8"`
+/// Reads the first `charset` parameter (name matched ignoring ASCII case) after the
+/// media type, strips one pair of matching quotes, and resolves the label.
 ///
 /// # Arguments
 ///
@@ -169,7 +312,8 @@ pub fn detect_and_convert(data: &[u8]) -> Result<(String, &'static str), String>
 ///
 /// # Returns
 ///
-/// The charset value if found, or None
+/// The canonical `encoding_rs` name, or `None` if the parameter is absent, empty
+/// or not a known label
 ///
 /// # Examples
 ///
@@ -177,7 +321,7 @@ pub fn detect_and_convert(data: &[u8]) -> Result<(String, &'static str), String>
 /// use feedparser_rs::util::encoding::extract_charset_from_content_type;
 ///
 /// assert_eq!(
-///     extract_charset_from_content_type("text/xml; charset=utf-8"),
+///     extract_charset_from_content_type("text/xml; Charset='utf-8'"),
 ///     Some("UTF-8")
 /// );
 /// assert_eq!(
@@ -187,35 +331,30 @@ pub fn detect_and_convert(data: &[u8]) -> Result<(String, &'static str), String>
 /// ```
 #[must_use]
 pub fn extract_charset_from_content_type(content_type: &str) -> Option<&'static str> {
-    let lowercase = content_type.to_lowercase();
+    content_type_encoding(content_type).map(Encoding::name)
+}
 
-    // Find charset= parameter
-    let charset_start = lowercase.find("charset=")?;
-    let value_start = charset_start + 8;
-    let rest = &content_type[value_start..];
+fn content_type_encoding(content_type: &str) -> Option<&'static Encoding> {
+    let value = content_type
+        .split(';')
+        .skip(1)
+        .filter_map(|param| param.split_once('='))
+        .find(|(name, _)| name.trim().eq_ignore_ascii_case("charset"))
+        .map(|(_, value)| value.trim())?;
 
-    // Handle quoted values: charset="UTF-8"
-    let charset_value = if rest.starts_with('"') || rest.starts_with('\'') {
-        let quote = rest.chars().next()?;
-        let end = rest[1..].find(quote)?;
-        &rest[1..=end]
-    } else {
-        // Unquoted value: charset=UTF-8
-        // End at semicolon, space, or end of string
-        let end = rest
-            .find(|c: char| c == ';' || c.is_whitespace())
-            .unwrap_or(rest.len());
-        &rest[..end]
-    };
+    let unquoted = ['"', '\'']
+        .into_iter()
+        .find_map(|quote| value.strip_prefix(quote)?.strip_suffix(quote))
+        .unwrap_or(value);
 
-    normalize_encoding_name(charset_value)
+    label_encoding(unquoted)
 }
 
 /// Detect encoding with optional HTTP Content-Type hint
 ///
-/// This is the preferred function when parsing feeds from HTTP responses,
-/// as it considers the Content-Type charset parameter in addition to
-/// BOM and XML declaration detection.
+/// Considers the Content-Type charset parameter in addition to BOM and XML
+/// declaration detection. The feed parser applies a fallback chain on top of
+/// this order.
 ///
 /// # Priority Order
 ///
@@ -270,8 +409,8 @@ pub fn detect_encoding_with_hint(data: &[u8], content_type: Option<&str>) -> &'s
     }
 
     // Check XML declaration
-    if let Some(encoding) = extract_xml_encoding(data) {
-        return encoding;
+    if let Some(encoding) = xml_declaration_encoding(data) {
+        return encoding.name();
     }
 
     // Default to UTF-8
@@ -365,29 +504,30 @@ mod tests {
     }
 
     #[test]
-    fn test_extract_xml_encoding_double_quotes() {
+    fn test_xml_declaration_encoding_double_quotes() {
         let data = b"<?xml version=\"1.0\" encoding=\"UTF-8\"?>";
-        assert!(extract_xml_encoding(data).is_some());
+        assert!(xml_declaration_encoding(data).is_some());
     }
 
     #[test]
-    fn test_extract_xml_encoding_single_quotes() {
+    fn test_xml_declaration_encoding_single_quotes() {
         let data = b"<?xml version='1.0' encoding='UTF-8'?>";
-        assert!(extract_xml_encoding(data).is_some());
+        assert!(xml_declaration_encoding(data).is_some());
     }
 
     #[test]
-    fn test_extract_xml_encoding_none() {
+    fn test_xml_declaration_encoding_none() {
         let data = b"<?xml version=\"1.0\"?>";
-        assert!(extract_xml_encoding(data).is_none());
+        assert!(xml_declaration_encoding(data).is_none());
     }
 
     #[test]
-    fn test_normalize_encoding_name() {
-        assert_eq!(normalize_encoding_name("UTF-8"), Some("UTF-8"));
-        assert_eq!(normalize_encoding_name("utf-8"), Some("UTF-8"));
-        assert_eq!(normalize_encoding_name("  UTF-8  "), Some("UTF-8"));
-        assert_eq!(normalize_encoding_name("ISO-8859-1"), Some("windows-1252"));
+    fn test_label_encoding() {
+        let name = |label| label_encoding(label).map(Encoding::name);
+        assert_eq!(name("UTF-8"), Some("UTF-8"));
+        assert_eq!(name("utf-8"), Some("UTF-8"));
+        assert_eq!(name("  UTF-8  "), Some("UTF-8"));
+        assert_eq!(name("ISO-8859-1"), Some("windows-1252"));
     }
 
     #[test]
@@ -555,5 +695,155 @@ mod tests {
     fn test_detect_bom_none() {
         assert_eq!(detect_bom(b"<?xml"), None);
         assert_eq!(detect_bom(b""), None);
+    }
+
+    // Tests for labels that the bytes disprove
+
+    fn xml_document(declared: &str, title: &str) -> String {
+        format!("<?xml version=\"1.0\" encoding=\"{declared}\"?><title>{title}</title>")
+    }
+
+    fn assert_overridden(data: &[u8], content_type: Option<&str>, declared: &str, text: &str) {
+        let decoded = decode_document(data, content_type);
+        assert_eq!(decoded.text, text);
+        assert_eq!(decoded.encoding, UTF_8, "{declared}");
+        assert!(
+            matches!(
+                decoded.outcome,
+                DecodeOutcome::Overridden { declared: found } if found.name() == declared
+            ),
+            "{declared}: {:?}",
+            decoded.outcome
+        );
+    }
+
+    #[test]
+    fn test_decode_single_byte_label_on_utf8_body_uses_utf8() {
+        let body = "<title>héllo</title>";
+        for (label, name) in [("iso-8859-1", "windows-1252"), ("koi8-r", "KOI8-R")] {
+            let content_type = format!("text/xml; charset={label}");
+            assert_overridden(body.as_bytes(), Some(&content_type), name, body);
+
+            let document = xml_document(label, "héllo");
+            assert_overridden(document.as_bytes(), None, name, &document);
+        }
+    }
+
+    #[test]
+    fn test_decode_single_byte_label_on_ascii_body_is_clean() {
+        let document = xml_document("iso-8859-1", "hello");
+        let decoded = decode_document(document.as_bytes(), None);
+        assert_eq!(decoded.encoding.name(), "windows-1252");
+        assert_eq!(decoded.outcome, DecodeOutcome::Clean);
+    }
+
+    #[test]
+    fn test_decode_utf16_label_on_single_byte_markup_uses_utf8() {
+        for (label, name) in [("utf-16", "UTF-16LE"), ("utf-16be", "UTF-16BE")] {
+            // Both parities: even lengths decode as garbage, odd lengths with errors.
+            for title in ["ab", "abc", "héllo"] {
+                let document = xml_document(label, title);
+                assert_overridden(document.as_bytes(), None, name, &document);
+
+                let content_type = format!("text/xml; charset={label}");
+                let body = format!("\n <title>{title}</title>");
+                assert_overridden(body.as_bytes(), Some(&content_type), name, &body);
+            }
+        }
+    }
+
+    #[test]
+    fn test_decode_utf16_label_on_invalid_utf8_markup_keeps_content() {
+        for data in [&b"<title>a\xFFb</title>"[..], b"<title>a\xFFbc</title>"] {
+            let decoded = decode_document(data, Some("text/xml; charset=utf-16"));
+            assert_eq!(decoded.text, String::from_utf8_lossy(data));
+            assert_eq!(decoded.encoding, UTF_8);
+            assert_eq!(decoded.outcome, DecodeOutcome::Lossy);
+        }
+    }
+
+    /// `(declared label, canonical name, body bytes, decoded title)`.
+    const LEGACY_BODIES: [(&str, &str, &[u8], &str); 2] = [
+        (
+            "iso-8859-1",
+            "windows-1252",
+            b"Caf\xE9 fran\xE7ais",
+            "Café français",
+        ),
+        (
+            "windows-1251",
+            "windows-1251",
+            b"\xCF\xF0\xE8\xE2\xE5\xF2",
+            "Привет",
+        ),
+    ];
+
+    #[test]
+    fn test_decode_failed_http_label_falls_back_to_xml_declaration() {
+        for (label, name, title, expected) in LEGACY_BODIES {
+            let data = [
+                xml_document(label, "").as_bytes(),
+                b"<title>",
+                title,
+                b"</title>",
+            ]
+            .concat();
+            // A failing label and a disproved one take the same fallback.
+            for (charset, declared) in [("utf-8", UTF_8), ("utf-16", UTF_16LE)] {
+                let content_type = format!("text/xml; charset={charset}");
+                let decoded = decode_document(&data, Some(&content_type));
+
+                assert!(
+                    decoded.text.contains(expected),
+                    "{charset}: {}",
+                    decoded.text
+                );
+                assert_eq!(decoded.encoding.name(), name, "{charset}");
+                assert_eq!(decoded.outcome, DecodeOutcome::Overridden { declared });
+                let problem = decoded.problem().unwrap_or_default();
+                assert!(problem.ends_with(&name.to_ascii_lowercase()), "{problem}");
+            }
+        }
+    }
+
+    #[test]
+    fn test_decode_unusable_declaration_fallback_stays_lossy() {
+        // Each declaration fails strictly, is disproved, or would discard the document.
+        for label in ["shift_jis", "utf-16", "iso-2022-kr", "utf-8"] {
+            let mut data = xml_document(label, "a").into_bytes();
+            data.extend_from_slice(b"\xFF");
+            let decoded = decode_document(&data, Some("text/xml; charset=utf-8"));
+
+            assert_eq!(decoded.encoding, UTF_8, "{label}");
+            assert_eq!(decoded.outcome, DecodeOutcome::Lossy, "{label}");
+        }
+    }
+
+    #[test]
+    fn test_decode_bom_outranks_declaration_fallback() {
+        let mut data = b"\xEF\xBB\xBF".to_vec();
+        data.extend_from_slice(xml_document("windows-1251", "a").as_bytes());
+        data.extend_from_slice(b"\xFF");
+        let decoded = decode_document(&data, None);
+
+        assert!(decoded.text.starts_with("<?xml"));
+        assert_eq!(decoded.encoding, UTF_8);
+        assert_eq!(decoded.outcome, DecodeOutcome::Lossy);
+    }
+
+    #[test]
+    fn test_decode_bomless_utf16_keeps_label() {
+        for (label, to_bytes) in [
+            ("utf-16le", u16::to_le_bytes as fn(u16) -> [u8; 2]),
+            ("utf-16be", u16::to_be_bytes),
+        ] {
+            for text in [xml_document(label, "héllo"), "\n<title/>".to_string()] {
+                let data: Vec<u8> = text.encode_utf16().flat_map(to_bytes).collect();
+                let content_type = format!("text/xml; charset={label}");
+                let decoded = decode_document(&data, Some(&content_type));
+                assert_eq!(decoded.text, text, "{label}");
+                assert_eq!(decoded.outcome, DecodeOutcome::Clean, "{label}");
+            }
+        }
     }
 }

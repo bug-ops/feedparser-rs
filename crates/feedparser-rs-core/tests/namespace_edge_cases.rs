@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-
 //! Edge case tests for namespace parsing
 //!
 //! This module tests edge cases and error conditions for Dublin Core,

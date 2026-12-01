@@ -9,75 +9,48 @@
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
-/// Feed-level field mappings: old name → list of new names (tried in order).
-///
-/// Some aliases can map to multiple fields (e.g., description → subtitle OR summary).
-/// The resolver tries each new field in order until it finds a non-None value.
-pub static FEED_FIELD_MAP: LazyLock<HashMap<&'static str, Vec<&'static str>>> =
-    LazyLock::new(|| {
-        let mut map = HashMap::new();
+use super::keys::{EntryKey, FeedKey};
 
-        // Description aliases
-        map.insert("description", vec!["subtitle", "summary"]);
-        map.insert(
-            "description_detail",
-            vec!["subtitle_detail", "summary_detail"],
-        );
+/// Targets of a deprecated feed-level name, in the order they are tried.
+pub fn feed_alias(name: &str) -> Option<&'static [FeedKey]> {
+    use FeedKey as K;
+    let targets: &[K] = match name {
+        "description" => &[K::Subtitle, K::Summary],
+        "description_detail" => &[K::SubtitleDetail, K::SummaryDetail],
+        // `tagline` is the Atom 0.3 name, `info` the RSS 1.0 one.
+        "tagline" | "info" => &[K::Subtitle],
+        "tagline_detail" | "info_detail" => &[K::SubtitleDetail],
+        "copyright" => &[K::Rights],
+        "copyright_detail" => &[K::RightsDetail],
+        "modified" => &[K::Updated],
+        "modified_parsed" => &[K::UpdatedParsed],
+        "date" => &[K::Updated, K::Published],
+        "date_parsed" => &[K::UpdatedParsed, K::PublishedParsed],
+        "url" => &[K::Link],
+        _ => return None,
+    };
+    Some(targets)
+}
 
-        // Tagline aliases (old Atom 0.3 field)
-        map.insert("tagline", vec!["subtitle"]);
-        map.insert("tagline_detail", vec!["subtitle_detail"]);
+/// Targets of a deprecated entry-level name, in the order they are tried.
+pub fn entry_alias(name: &str) -> Option<&'static [EntryKey]> {
+    use EntryKey as K;
+    let targets: &[K] = match name {
+        "guid" => &[K::Id],
+        "description" => &[K::Summary],
+        "description_detail" => &[K::SummaryDetail],
+        "issued" => &[K::Published],
+        "issued_parsed" => &[K::PublishedParsed],
+        "modified" => &[K::Updated],
+        "modified_parsed" => &[K::UpdatedParsed],
+        "date" => &[K::Updated, K::Published],
+        "date_parsed" => &[K::UpdatedParsed, K::PublishedParsed],
+        _ => return None,
+    };
+    Some(targets)
+}
 
-        // Info alias (RSS 1.0)
-        map.insert("info", vec!["subtitle"]);
-        map.insert("info_detail", vec!["subtitle_detail"]);
-
-        // Copyright alias
-        map.insert("copyright", vec!["rights"]);
-        map.insert("copyright_detail", vec!["rights_detail"]);
-
-        // Modified alias
-        map.insert("modified", vec!["updated"]);
-        map.insert("modified_parsed", vec!["updated_parsed"]);
-
-        // Date alias (generic fallback)
-        map.insert("date", vec!["updated", "published"]);
-        map.insert("date_parsed", vec!["updated_parsed", "published_parsed"]);
-
-        // URL alias
-        map.insert("url", vec!["link"]);
-
-        map
-    });
-
-/// Entry-level field mappings: old name → list of new names (tried in order).
-pub static ENTRY_FIELD_MAP: LazyLock<HashMap<&'static str, Vec<&'static str>>> =
-    LazyLock::new(|| {
-        let mut map = HashMap::new();
-
-        // GUID alias (RSS)
-        map.insert("guid", vec!["id"]);
-
-        // Description alias
-        map.insert("description", vec!["summary"]);
-        map.insert("description_detail", vec!["summary_detail"]);
-
-        // Issued alias (old feedparser field)
-        map.insert("issued", vec!["published"]);
-        map.insert("issued_parsed", vec!["published_parsed"]);
-
-        // Modified alias
-        map.insert("modified", vec!["updated"]);
-        map.insert("modified_parsed", vec!["updated_parsed"]);
-
-        // Date alias (generic fallback)
-        map.insert("date", vec!["updated", "published"]);
-        map.insert("date_parsed", vec!["updated_parsed", "published_parsed"]);
-
-        map
-    });
-
-/// Container-level field mappings for PyParsedFeed.
+/// Container-level field mappings for `PyParsedFeed`.
 pub static CONTAINER_FIELD_MAP: LazyLock<HashMap<&'static str, &'static str>> =
     LazyLock::new(|| {
         let mut map = HashMap::new();
@@ -96,32 +69,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_feed_field_map_description() {
-        let targets = FEED_FIELD_MAP.get("description").unwrap();
-        assert_eq!(targets, &vec!["subtitle", "summary"]);
+    fn test_feed_alias_targets_in_fallback_order() {
+        assert_eq!(
+            feed_alias("description"),
+            Some([FeedKey::Subtitle, FeedKey::Summary].as_slice())
+        );
+        assert_eq!(feed_alias("modified"), Some([FeedKey::Updated].as_slice()));
+        assert_eq!(feed_alias("guid"), None);
     }
 
     #[test]
-    fn test_feed_field_map_modified() {
-        let targets = FEED_FIELD_MAP.get("modified").unwrap();
-        assert_eq!(targets, &vec!["updated"]);
-    }
-
-    #[test]
-    fn test_entry_field_map_guid() {
-        let targets = ENTRY_FIELD_MAP.get("guid").unwrap();
-        assert_eq!(targets, &vec!["id"]);
-    }
-
-    #[test]
-    fn test_entry_field_map_issued() {
-        let targets = ENTRY_FIELD_MAP.get("issued").unwrap();
-        assert_eq!(targets, &vec!["published"]);
+    fn test_entry_alias_targets() {
+        assert_eq!(entry_alias("guid"), Some([EntryKey::Id].as_slice()));
+        assert_eq!(
+            entry_alias("issued"),
+            Some([EntryKey::Published].as_slice())
+        );
+        assert_eq!(entry_alias("url"), None);
     }
 
     #[test]
     fn test_container_field_map_channel() {
-        let target = CONTAINER_FIELD_MAP.get("channel").unwrap();
-        assert_eq!(*target, "feed");
+        assert_eq!(CONTAINER_FIELD_MAP.get("channel"), Some(&"feed"));
     }
 }

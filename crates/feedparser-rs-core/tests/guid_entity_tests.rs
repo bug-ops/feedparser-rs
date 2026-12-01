@@ -4,8 +4,6 @@
 //! numeric character references (decimal and hex), unknown/malformed entities.
 //! Mirrors the Python-level test suite in `feedparser-rs-py/tests/test_guid_entities.py`.
 
-#![allow(missing_docs, clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-
 use feedparser_rs::parse;
 
 fn rss_with_guid(guid: &str) -> Vec<u8> {

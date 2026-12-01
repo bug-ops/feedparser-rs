@@ -3,8 +3,6 @@
 //! Verifies the `parse_date` contract, `FeedMeta`/`Entry`/`Link`/`Source` `jiff::Timestamp`
 //! fields normalized to UTC, preserved raw date strings, and parser edge-case regressions.
 
-#![allow(missing_docs, clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-
 use feedparser_rs::{parse, util::date::parse_date};
 use jiff::{Timestamp, tz::Offset};
 

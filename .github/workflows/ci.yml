@@ -94,7 +94,7 @@ jobs:
   lint-stable:
     name: Lint (clippy + docs)
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
@@ -104,6 +104,12 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
+
+      # PyO3's build script needs an interpreter to lint feedparser-rs-py.
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
 
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
@@ -317,7 +323,6 @@ jobs:
         with:
           shared-key: "test-python-${{ matrix.os }}"
           save-if: ${{ github.ref == 'refs/heads/main' }}
-          workspaces: crates/feedparser-rs-py
 
       - name: Setup Python ${{ matrix.python }}
         id: setup-python
@@ -382,7 +387,6 @@ jobs:
         with:
           shared-key: "test-node-${{ matrix.os }}"
           save-if: ${{ github.ref == 'refs/heads/main' }}
-          workspaces: crates/feedparser-rs-node
 
       - name: Install pnpm
         uses: pnpm/action-setup@v6
@@ -401,6 +405,17 @@ jobs:
 
       - name: Run Node.js tests
         run: cargo make ci-test-node
+
+      # test-rust is skipped on Node-only PRs, so the crate's Rust unit tests run here.
+      - name: Install cargo-nextest
+        if: matrix.os == 'ubuntu-latest' && matrix.node == '22'
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        with:
+          tool: cargo-nextest
+
+      - name: Run Node.js crate Rust unit tests
+        if: matrix.os == 'ubuntu-latest' && matrix.node == '22'
+        run: cargo nextest run -p feedparser-rs-node --lib --all-features
 
       # Generated bindings are platform/Node-version independent, so this
       # only needs to run once per CI run, not once per matrix leg.
@@ -475,7 +490,6 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           shared-key: "coverage-python"
-          workspaces: crates/feedparser-rs-py
 
       - name: Setup Python
         uses: actions/setup-python@v7
@@ -524,7 +538,6 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           shared-key: "coverage-node"
-          workspaces: crates/feedparser-rs-node
 
       - name: Install pnpm
         uses: pnpm/action-setup@v6
@@ -555,7 +568,7 @@ jobs:
 
   # MSRV check
   msrv:
-    name: Check MSRV (1.91.0)
+    name: Check MSRV (1.100.0)
     needs: [changes, lint-stable, lint-nightly]
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -569,10 +582,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Install Rust 1.91.0
+      - name: Install Rust 1.100.0
         uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: "1.91.0"
+          toolchain: "1.100.0"
 
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2

@@ -34,7 +34,7 @@ args = ["fmt", "--all", "--", "--check"]
 # ============================================================================
 
 [tasks.clippy]
-description = "Run clippy on workspace (excluding Python bindings)"
+description = "Run clippy on workspace"
 install_crate = { rustup_component_name = "clippy", binary = "cargo-clippy", test_arg = "--help" }
 command = "cargo"
 args = [
@@ -42,7 +42,6 @@ args = [
     "--all-targets",
     "--all-features",
     "--workspace",
-    "--exclude", "feedparser-rs-py",
     "--",
     "-D", "warnings"
 ]
@@ -296,8 +295,8 @@ script = "pnpm run test:coverage"
 # ============================================================================
 
 [tasks.msrv-check]
-description = "Check build with Minimum Supported Rust Version (1.91.0)"
-toolchain = "1.91.0"
+description = "Check build with Minimum Supported Rust Version (1.100.0)"
+toolchain = "1.100.0"
 command = "cargo"
 args = ["check", "--all-features", "--all-targets", "--workspace"]
 

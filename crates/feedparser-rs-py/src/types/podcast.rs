@@ -1,3 +1,4 @@
+use super::common::dict_get;
 use feedparser_rs::types::{
     PodcastAlternateEnclosure as CorePodcastAlternateEnclosure,
     PodcastAlternateEnclosureSource as CorePodcastAlternateEnclosureSource,
@@ -25,12 +26,16 @@ pub struct PyItunesFeedMeta {
 }
 
 impl PyItunesFeedMeta {
-    pub fn from_core(core: CoreItunesFeedMeta) -> Self {
+    pub const fn from_core(core: CoreItunesFeedMeta) -> Self {
         Self { inner: core }
     }
 }
 
 #[pymethods]
+#[expect(
+    clippy::unused_self,
+    reason = "Python dict-protocol methods take `&self` even when the key list is constant"
+)]
 impl PyItunesFeedMeta {
     #[getter]
     fn author(&self) -> Option<&str> {
@@ -55,7 +60,7 @@ impl PyItunesFeedMeta {
     }
 
     #[getter]
-    fn explicit(&self) -> Option<bool> {
+    const fn explicit(&self) -> Option<bool> {
         self.inner.explicit
     }
 
@@ -85,7 +90,7 @@ impl PyItunesFeedMeta {
     }
 
     #[getter]
-    fn block(&self) -> Option<u8> {
+    const fn block(&self) -> Option<u8> {
         self.inner.block
     }
 
@@ -141,17 +146,8 @@ impl PyItunesFeedMeta {
     }
 
     #[pyo3(signature = (key, default = None))]
-    fn get(
-        &self,
-        py: Python<'_>,
-        key: &str,
-        default: Option<pyo3::Py<pyo3::PyAny>>,
-    ) -> PyResult<pyo3::Py<pyo3::PyAny>> {
-        match self.__getitem__(py, key) {
-            Ok(v) if v.is_none(py) => Ok(default.unwrap_or_else(|| py.None())),
-            Ok(v) => Ok(v),
-            Err(_) => Ok(default.unwrap_or_else(|| py.None())),
-        }
+    fn get(&self, py: Python<'_>, key: &str, default: Option<pyo3::Py<pyo3::PyAny>>) -> Py<PyAny> {
+        dict_get(py, self.__getitem__(py, key), default)
     }
 
     fn keys(&self) -> Vec<&'static str> {
@@ -191,12 +187,16 @@ pub struct PyItunesEntryMeta {
 }
 
 impl PyItunesEntryMeta {
-    pub fn from_core(core: CoreItunesEntryMeta) -> Self {
+    pub const fn from_core(core: CoreItunesEntryMeta) -> Self {
         Self { inner: core }
     }
 }
 
 #[pymethods]
+#[expect(
+    clippy::unused_self,
+    reason = "Python dict-protocol methods take `&self` even when the key list is constant"
+)]
 impl PyItunesEntryMeta {
     #[getter]
     fn title(&self) -> Option<&str> {
@@ -214,7 +214,7 @@ impl PyItunesEntryMeta {
     }
 
     #[getter]
-    fn explicit(&self) -> Option<bool> {
+    const fn explicit(&self) -> Option<bool> {
         self.inner.explicit
     }
 
@@ -292,17 +292,8 @@ impl PyItunesEntryMeta {
     }
 
     #[pyo3(signature = (key, default = None))]
-    fn get(
-        &self,
-        py: Python<'_>,
-        key: &str,
-        default: Option<pyo3::Py<pyo3::PyAny>>,
-    ) -> PyResult<pyo3::Py<pyo3::PyAny>> {
-        match self.__getitem__(py, key) {
-            Ok(v) if v.is_none(py) => Ok(default.unwrap_or_else(|| py.None())),
-            Ok(v) => Ok(v),
-            Err(_) => Ok(default.unwrap_or_else(|| py.None())),
-        }
+    fn get(&self, py: Python<'_>, key: &str, default: Option<pyo3::Py<pyo3::PyAny>>) -> Py<PyAny> {
+        dict_get(py, self.__getitem__(py, key), default)
     }
 
     fn keys(&self) -> Vec<&'static str> {
@@ -342,7 +333,7 @@ pub struct PyItunesOwner {
 }
 
 impl PyItunesOwner {
-    pub fn from_core(core: CoreItunesOwner) -> Self {
+    pub const fn from_core(core: CoreItunesOwner) -> Self {
         Self { inner: core }
     }
 }
@@ -360,11 +351,10 @@ impl PyItunesOwner {
     }
 
     fn __repr__(&self) -> String {
-        if let Some(name) = &self.inner.name {
-            format!("ItunesOwner(name='{}')", name)
-        } else {
-            "ItunesOwner()".to_string()
-        }
+        self.inner.name.as_ref().map_or_else(
+            || "ItunesOwner()".to_string(),
+            |name| format!("ItunesOwner(name='{name}')"),
+        )
     }
 }
 
@@ -375,7 +365,7 @@ pub struct PyItunesCategory {
 }
 
 impl PyItunesCategory {
-    pub fn from_core(core: CoreItunesCategory) -> Self {
+    pub const fn from_core(core: CoreItunesCategory) -> Self {
         Self { inner: core }
     }
 }
@@ -393,14 +383,15 @@ impl PyItunesCategory {
     }
 
     fn __repr__(&self) -> String {
-        if let Some(sub) = &self.inner.subcategory {
-            format!(
-                "ItunesCategory(text='{}', subcategory='{}')",
-                self.inner.text, sub
-            )
-        } else {
-            format!("ItunesCategory(text='{}')", self.inner.text)
-        }
+        self.inner.subcategory.as_ref().map_or_else(
+            || format!("ItunesCategory(text='{}')", self.inner.text),
+            |sub| {
+                format!(
+                    "ItunesCategory(text='{}', subcategory='{}')",
+                    self.inner.text, sub
+                )
+            },
+        )
     }
 }
 
@@ -411,7 +402,7 @@ pub struct PyPodcastMeta {
 }
 
 impl PyPodcastMeta {
-    pub fn from_core(core: CorePodcastMeta) -> Self {
+    pub const fn from_core(core: CorePodcastMeta) -> Self {
         Self { inner: core }
     }
 }
@@ -421,7 +412,7 @@ impl PyPodcastMeta {
     /// Returns podcast transcripts at feed level.
     ///
     /// Note: Field is named `transcripts` (plural) at feed level,
-    /// but `transcript` (singular) at entry level in PodcastEntryMeta.
+    /// but `transcript` (singular) at entry level in `PodcastEntryMeta`.
     /// This follows the core Rust types and Podcast 2.0 namespace conventions.
     #[getter]
     fn transcripts(&self) -> Vec<PyPodcastTranscript> {
@@ -488,7 +479,7 @@ impl PyPodcastMeta {
     }
 
     #[getter]
-    fn podping_uses_podping(&self) -> Option<bool> {
+    const fn podping_uses_podping(&self) -> Option<bool> {
         self.inner.podping_uses_podping
     }
 
@@ -552,7 +543,7 @@ pub struct PyPodcastTranscript {
 }
 
 impl PyPodcastTranscript {
-    pub fn from_core(core: CorePodcastTranscript) -> Self {
+    pub const fn from_core(core: CorePodcastTranscript) -> Self {
         Self { inner: core }
     }
 }
@@ -583,7 +574,7 @@ impl PyPodcastTranscript {
     fn __repr__(&self) -> String {
         format!(
             "PodcastTranscript(url='{}', type='{}')",
-            &self.inner.url,
+            self.inner.url,
             self.inner.transcript_type.as_deref().unwrap_or("unknown")
         )
     }
@@ -596,7 +587,7 @@ pub struct PyPodcastFunding {
 }
 
 impl PyPodcastFunding {
-    pub fn from_core(core: CorePodcastFunding) -> Self {
+    pub const fn from_core(core: CorePodcastFunding) -> Self {
         Self { inner: core }
     }
 }
@@ -614,7 +605,7 @@ impl PyPodcastFunding {
     }
 
     fn __repr__(&self) -> String {
-        format!("PodcastFunding(url='{}')", &self.inner.url)
+        format!("PodcastFunding(url='{}')", self.inner.url)
     }
 }
 
@@ -625,12 +616,16 @@ pub struct PyPodcastPerson {
 }
 
 impl PyPodcastPerson {
-    pub fn from_core(core: CorePodcastPerson) -> Self {
+    pub const fn from_core(core: CorePodcastPerson) -> Self {
         Self { inner: core }
     }
 }
 
 #[pymethods]
+#[expect(
+    clippy::unused_self,
+    reason = "Python dict-protocol methods take `&self` even when the key list is constant"
+)]
 impl PyPodcastPerson {
     #[getter]
     fn name(&self) -> &str {
@@ -660,7 +655,7 @@ impl PyPodcastPerson {
     fn __repr__(&self) -> String {
         format!(
             "PodcastPerson(name='{}', role='{}')",
-            &self.inner.name,
+            self.inner.name,
             self.inner.role.as_deref().unwrap_or("unknown")
         )
     }
@@ -678,17 +673,8 @@ impl PyPodcastPerson {
     }
 
     #[pyo3(signature = (key, default = None))]
-    fn get(
-        &self,
-        py: Python<'_>,
-        key: &str,
-        default: Option<pyo3::Py<pyo3::PyAny>>,
-    ) -> PyResult<pyo3::Py<pyo3::PyAny>> {
-        match self.__getitem__(py, key) {
-            Ok(v) if v.is_none(py) => Ok(default.unwrap_or_else(|| py.None())),
-            Ok(v) => Ok(v),
-            Err(_) => Ok(default.unwrap_or_else(|| py.None())),
-        }
+    fn get(&self, py: Python<'_>, key: &str, default: Option<pyo3::Py<pyo3::PyAny>>) -> Py<PyAny> {
+        dict_get(py, self.__getitem__(py, key), default)
     }
 
     fn keys(&self) -> Vec<&'static str> {
@@ -717,7 +703,7 @@ pub struct PyPodcastChapters {
 }
 
 impl PyPodcastChapters {
-    pub fn from_core(core: CorePodcastChapters) -> Self {
+    pub const fn from_core(core: CorePodcastChapters) -> Self {
         Self { inner: core }
     }
 }
@@ -738,7 +724,7 @@ impl PyPodcastChapters {
     fn __repr__(&self) -> String {
         format!(
             "PodcastChapters(url='{}', type='{}')",
-            &self.inner.url, &self.inner.type_
+            self.inner.url, self.inner.type_
         )
     }
 }
@@ -750,7 +736,7 @@ pub struct PyPodcastSoundbite {
 }
 
 impl PyPodcastSoundbite {
-    pub fn from_core(core: CorePodcastSoundbite) -> Self {
+    pub const fn from_core(core: CorePodcastSoundbite) -> Self {
         Self { inner: core }
     }
 }
@@ -758,12 +744,12 @@ impl PyPodcastSoundbite {
 #[pymethods]
 impl PyPodcastSoundbite {
     #[getter]
-    fn start_time(&self) -> f64 {
+    const fn start_time(&self) -> f64 {
         self.inner.start_time
     }
 
     #[getter]
-    fn duration(&self) -> f64 {
+    const fn duration(&self) -> f64 {
         self.inner.duration
     }
 
@@ -787,7 +773,7 @@ pub struct PyPodcastEntryMeta {
 }
 
 impl PyPodcastEntryMeta {
-    pub fn from_core(core: CorePodcastEntryMeta) -> Self {
+    pub const fn from_core(core: CorePodcastEntryMeta) -> Self {
         Self { inner: core }
     }
 }
@@ -797,7 +783,7 @@ impl PyPodcastEntryMeta {
     /// Returns podcast transcripts at entry level.
     ///
     /// Note: Field is named `transcript` (singular) at entry level,
-    /// but `transcripts` (plural) at feed level in PodcastMeta.
+    /// but `transcripts` (plural) at feed level in `PodcastMeta`.
     /// This follows the core Rust types and Podcast 2.0 namespace conventions.
     #[getter]
     fn transcript(&self) -> Vec<PyPodcastTranscript> {
@@ -934,7 +920,7 @@ pub struct PyPodcastValue {
 }
 
 impl PyPodcastValue {
-    pub fn from_core(core: CorePodcastValue) -> Self {
+    pub const fn from_core(core: CorePodcastValue) -> Self {
         Self { inner: core }
     }
 }
@@ -978,8 +964,8 @@ impl PyPodcastValue {
     fn __repr__(&self) -> String {
         format!(
             "PodcastValue(type='{}', method='{}', recipients={})",
-            &self.inner.type_,
-            &self.inner.method,
+            self.inner.type_,
+            self.inner.method,
             self.inner.recipients.len()
         )
     }
@@ -996,7 +982,7 @@ pub struct PyPodcastValueRecipient {
 }
 
 impl PyPodcastValueRecipient {
-    pub fn from_core(core: CorePodcastValueRecipient) -> Self {
+    pub const fn from_core(core: CorePodcastValueRecipient) -> Self {
         Self { inner: core }
     }
 }
@@ -1020,12 +1006,12 @@ impl PyPodcastValueRecipient {
     }
 
     #[getter]
-    fn split(&self) -> u32 {
+    const fn split(&self) -> u32 {
         self.inner.split
     }
 
     #[getter]
-    fn fee(&self) -> Option<bool> {
+    const fn fee(&self) -> Option<bool> {
         self.inner.fee
     }
 
@@ -1049,7 +1035,7 @@ pub struct PyPodcastValueTimeSplit {
 }
 
 impl PyPodcastValueTimeSplit {
-    pub fn from_core(core: CorePodcastValueTimeSplit) -> Self {
+    pub const fn from_core(core: CorePodcastValueTimeSplit) -> Self {
         Self { inner: core }
     }
 }
@@ -1057,22 +1043,22 @@ impl PyPodcastValueTimeSplit {
 #[pymethods]
 impl PyPodcastValueTimeSplit {
     #[getter]
-    fn start_time(&self) -> f64 {
+    const fn start_time(&self) -> f64 {
         self.inner.start_time
     }
 
     #[getter]
-    fn duration(&self) -> f64 {
+    const fn duration(&self) -> f64 {
         self.inner.duration
     }
 
     #[getter]
-    fn remote_start_time(&self) -> f64 {
+    const fn remote_start_time(&self) -> f64 {
         self.inner.remote_start_time
     }
 
     #[getter]
-    fn remote_percentage(&self) -> f64 {
+    const fn remote_percentage(&self) -> f64 {
         self.inner.remote_percentage
     }
 
@@ -1108,7 +1094,7 @@ pub struct PyPodcastRemoteItem {
 }
 
 impl PyPodcastRemoteItem {
-    pub fn from_core(core: CorePodcastRemoteItem) -> Self {
+    pub const fn from_core(core: CorePodcastRemoteItem) -> Self {
         Self { inner: core }
     }
 }
@@ -1156,7 +1142,7 @@ pub struct PyPodcastChat {
 }
 
 impl PyPodcastChat {
-    pub fn from_core(core: CorePodcastChat) -> Self {
+    pub const fn from_core(core: CorePodcastChat) -> Self {
         Self { inner: core }
     }
 }
@@ -1198,7 +1184,7 @@ pub struct PyPodcastLocation {
 }
 
 impl PyPodcastLocation {
-    pub fn from_core(core: CorePodcastLocation) -> Self {
+    pub const fn from_core(core: CorePodcastLocation) -> Self {
         Self { inner: core }
     }
 }
@@ -1221,7 +1207,7 @@ impl PyPodcastLocation {
     }
 
     fn __repr__(&self) -> String {
-        format!("PodcastLocation(name='{}')", &self.inner.name)
+        format!("PodcastLocation(name='{}')", self.inner.name)
     }
 }
 
@@ -1232,7 +1218,7 @@ pub struct PyPodcastTxt {
 }
 
 impl PyPodcastTxt {
-    pub fn from_core(core: CorePodcastTxt) -> Self {
+    pub const fn from_core(core: CorePodcastTxt) -> Self {
         Self { inner: core }
     }
 }
@@ -1253,7 +1239,7 @@ impl PyPodcastTxt {
         format!(
             "PodcastTxt(purpose='{}', value='{}')",
             self.inner.purpose.as_deref().unwrap_or("none"),
-            &self.inner.value
+            self.inner.value
         )
     }
 }
@@ -1269,7 +1255,7 @@ pub struct PyPodcastUpdateFrequency {
 }
 
 impl PyPodcastUpdateFrequency {
-    pub fn from_core(core: CorePodcastUpdateFrequency) -> Self {
+    pub const fn from_core(core: CorePodcastUpdateFrequency) -> Self {
         Self { inner: core }
     }
 }
@@ -1282,7 +1268,7 @@ impl PyPodcastUpdateFrequency {
     }
 
     #[getter]
-    fn complete(&self) -> Option<bool> {
+    const fn complete(&self) -> Option<bool> {
         self.inner.complete
     }
 
@@ -1311,7 +1297,7 @@ pub struct PyPodcastFollow {
 }
 
 impl PyPodcastFollow {
-    pub fn from_core(core: CorePodcastFollow) -> Self {
+    pub const fn from_core(core: CorePodcastFollow) -> Self {
         Self { inner: core }
     }
 }
@@ -1329,7 +1315,7 @@ impl PyPodcastFollow {
     }
 
     fn __repr__(&self) -> String {
-        format!("PodcastFollow(url='{}')", &self.inner.url)
+        format!("PodcastFollow(url='{}')", self.inner.url)
     }
 }
 
@@ -1344,7 +1330,7 @@ pub struct PyPodcastSocialInteract {
 }
 
 impl PyPodcastSocialInteract {
-    pub fn from_core(core: CorePodcastSocialInteract) -> Self {
+    pub const fn from_core(core: CorePodcastSocialInteract) -> Self {
         Self { inner: core }
     }
 }
@@ -1372,12 +1358,12 @@ impl PyPodcastSocialInteract {
     }
 
     #[getter]
-    fn priority(&self) -> Option<u32> {
+    const fn priority(&self) -> Option<u32> {
         self.inner.priority
     }
 
     fn __repr__(&self) -> String {
-        format!("PodcastSocialInteract(uri='{}')", &self.inner.uri)
+        format!("PodcastSocialInteract(uri='{}')", self.inner.uri)
     }
 }
 
@@ -1392,7 +1378,7 @@ pub struct PyPodcastAlternateEnclosure {
 }
 
 impl PyPodcastAlternateEnclosure {
-    pub fn from_core(core: CorePodcastAlternateEnclosure) -> Self {
+    pub const fn from_core(core: CorePodcastAlternateEnclosure) -> Self {
         Self { inner: core }
     }
 }
@@ -1406,17 +1392,17 @@ impl PyPodcastAlternateEnclosure {
     }
 
     #[getter]
-    fn length(&self) -> Option<u64> {
+    const fn length(&self) -> Option<u64> {
         self.inner.length
     }
 
     #[getter]
-    fn bitrate(&self) -> Option<f64> {
+    const fn bitrate(&self) -> Option<f64> {
         self.inner.bitrate
     }
 
     #[getter]
-    fn height(&self) -> Option<u32> {
+    const fn height(&self) -> Option<u32> {
         self.inner.height
     }
 
@@ -1442,7 +1428,7 @@ impl PyPodcastAlternateEnclosure {
 
     #[getter]
     #[pyo3(name = "default")]
-    fn is_default(&self) -> Option<bool> {
+    const fn is_default(&self) -> Option<bool> {
         self.inner.default
     }
 
@@ -1466,7 +1452,7 @@ impl PyPodcastAlternateEnclosure {
     fn __repr__(&self) -> String {
         format!(
             "PodcastAlternateEnclosure(type='{}', sources={})",
-            &self.inner.type_,
+            self.inner.type_,
             self.inner.sources.len()
         )
     }
@@ -1483,7 +1469,7 @@ pub struct PyPodcastAlternateEnclosureSource {
 }
 
 impl PyPodcastAlternateEnclosureSource {
-    pub fn from_core(core: CorePodcastAlternateEnclosureSource) -> Self {
+    pub const fn from_core(core: CorePodcastAlternateEnclosureSource) -> Self {
         Self { inner: core }
     }
 }
@@ -1501,7 +1487,7 @@ impl PyPodcastAlternateEnclosureSource {
     }
 
     fn __repr__(&self) -> String {
-        format!("PodcastAlternateEnclosureSource(uri='{}')", &self.inner.uri)
+        format!("PodcastAlternateEnclosureSource(uri='{}')", self.inner.uri)
     }
 }
 
@@ -1512,7 +1498,7 @@ pub struct PyPodcastIntegrity {
 }
 
 impl PyPodcastIntegrity {
-    pub fn from_core(core: CorePodcastIntegrity) -> Self {
+    pub const fn from_core(core: CorePodcastIntegrity) -> Self {
         Self { inner: core }
     }
 }
@@ -1531,6 +1517,6 @@ impl PyPodcastIntegrity {
     }
 
     fn __repr__(&self) -> String {
-        format!("PodcastIntegrity(type='{}')", &self.inner.type_)
+        format!("PodcastIntegrity(type='{}')", self.inner.type_)
     }
 }

@@ -1,9 +1,9 @@
 use feedparser_rs::namespace::georss::{GeoLocation as CoreGeoLocation, GeoType};
 use pyo3::prelude::*;
 
-/// Represents a GeoRSS geographic location.
+/// Represents a `GeoRSS` geographic location.
 ///
-/// GeoRSS is a namespace extension that adds geographic information to RSS feeds.
+/// `GeoRSS` is a namespace extension that adds geographic information to RSS feeds.
 /// Supports points, lines, polygons, and bounding boxes with coordinate data.
 #[pyclass(name = "GeoLocation", module = "feedparser_rs", from_py_object)]
 #[derive(Clone)]
@@ -12,7 +12,7 @@ pub struct PyGeoLocation {
 }
 
 impl PyGeoLocation {
-    pub fn from_core(core: CoreGeoLocation) -> Self {
+    pub const fn from_core(core: CoreGeoLocation) -> Self {
         Self { inner: core }
     }
 }
@@ -20,7 +20,7 @@ impl PyGeoLocation {
 #[pymethods]
 impl PyGeoLocation {
     #[getter]
-    fn geo_type(&self) -> &str {
+    const fn geo_type(&self) -> &str {
         match self.inner.geo_type {
             GeoType::Point => "point",
             GeoType::Line => "line",
@@ -40,7 +40,7 @@ impl PyGeoLocation {
     }
 
     #[getter]
-    fn elev(&self) -> Option<f64> {
+    const fn elev(&self) -> Option<f64> {
         self.inner.elev
     }
 
@@ -61,16 +61,15 @@ impl PyGeoLocation {
 
     fn __repr__(&self) -> String {
         match self.inner.geo_type {
-            GeoType::Point => {
-                if let Some(coord) = self.inner.coordinates.first() {
+            GeoType::Point => self.inner.coordinates.first().map_or_else(
+                || "GeoLocation(geo_type='point', coordinates=[])".to_string(),
+                |coord| {
                     format!(
                         "GeoLocation(geo_type='point', coordinates=[({}, {})])",
                         coord.0, coord.1
                     )
-                } else {
-                    "GeoLocation(geo_type='point', coordinates=[])".to_string()
-                }
-            }
+                },
+            ),
             _ => format!(
                 "GeoLocation(geo_type='{}', coordinates={})",
                 self.geo_type(),

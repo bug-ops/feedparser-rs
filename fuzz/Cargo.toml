@@ -1,0 +1,58 @@
+[package]
+name = "feedparser-rs-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+feedparser-rs = { path = "../crates/feedparser-rs-core", default-features = false }
+libfuzzer-sys = "0.4.13"
+
+# Standalone: fuzzing needs nightly, so this crate stays out of the root workspace
+[workspace]
+
+[[bin]]
+name = "date_parsing"
+path = "fuzz_targets/date_parsing.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "detect_format"
+path = "fuzz_targets/detect_format.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "encoding"
+path = "fuzz_targets/encoding.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "parse_bytes"
+path = "fuzz_targets/parse_bytes.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "parse_with_limits"
+path = "fuzz_targets/parse_with_limits.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sanitize"
+path = "fuzz_targets/sanitize.rs"
+test = false
+doc = false
+bench = false

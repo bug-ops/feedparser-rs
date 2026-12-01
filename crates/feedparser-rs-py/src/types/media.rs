@@ -25,12 +25,16 @@ pub struct PyMediaThumbnail {
 }
 
 impl PyMediaThumbnail {
-    pub fn from_core(core: CoreMediaThumbnail) -> Self {
+    pub const fn from_core(core: CoreMediaThumbnail) -> Self {
         Self { inner: core }
     }
 }
 
 #[pymethods]
+#[expect(
+    clippy::unused_self,
+    reason = "Python dict-protocol methods take `&self` even when the key list is constant"
+)]
 impl PyMediaThumbnail {
     #[getter]
     fn url(&self) -> &str {
@@ -121,12 +125,16 @@ pub struct PyMediaContent {
 }
 
 impl PyMediaContent {
-    pub fn from_core(core: CoreMediaContent) -> Self {
+    pub const fn from_core(core: CoreMediaContent) -> Self {
         Self { inner: core }
     }
 }
 
 #[pymethods]
+#[expect(
+    clippy::unused_self,
+    reason = "Python dict-protocol methods take `&self` even when the key list is constant"
+)]
 impl PyMediaContent {
     #[getter]
     fn url(&self) -> &str {
@@ -337,12 +345,16 @@ pub struct PyMediaCredit {
 }
 
 impl PyMediaCredit {
-    pub fn from_core(core: CoreMediaCredit) -> Self {
+    pub const fn from_core(core: CoreMediaCredit) -> Self {
         Self { inner: core }
     }
 }
 
 #[pymethods]
+#[expect(
+    clippy::unused_self,
+    reason = "Python dict-protocol methods take `&self` even when the key list is constant"
+)]
 impl PyMediaCredit {
     #[getter]
     fn role(&self) -> Option<&str> {
@@ -413,12 +425,16 @@ pub struct PyMediaCopyright {
 }
 
 impl PyMediaCopyright {
-    pub fn from_core(core: CoreMediaCopyright) -> Self {
+    pub const fn from_core(core: CoreMediaCopyright) -> Self {
         Self { inner: core }
     }
 }
 
 #[pymethods]
+#[expect(
+    clippy::unused_self,
+    reason = "Python dict-protocol methods take `&self` even when the key list is constant"
+)]
 impl PyMediaCopyright {
     #[getter]
     fn url(&self) -> Option<&str> {
@@ -473,12 +489,16 @@ pub struct PyMediaRating {
 }
 
 impl PyMediaRating {
-    pub fn from_core(core: CoreMediaRating) -> Self {
+    pub const fn from_core(core: CoreMediaRating) -> Self {
         Self { inner: core }
     }
 }
 
 #[pymethods]
+#[expect(
+    clippy::unused_self,
+    reason = "Python dict-protocol methods take `&self` even when the key list is constant"
+)]
 impl PyMediaRating {
     #[getter]
     fn scheme(&self) -> Option<&str> {

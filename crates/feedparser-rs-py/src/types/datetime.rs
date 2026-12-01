@@ -26,12 +26,9 @@ pub fn datetime_to_struct_time(py: Python<'_>, ts: &Timestamp) -> PyResult<Py<Py
 
 pub fn optional_datetime_to_struct_time(
     py: Python<'_>,
-    ts: &Option<Timestamp>,
+    ts: Option<Timestamp>,
 ) -> PyResult<Option<Py<PyAny>>> {
-    match ts {
-        Some(ts) => Ok(Some(datetime_to_struct_time(py, ts)?)),
-        None => Ok(None),
-    }
+    ts.map(|ts| datetime_to_struct_time(py, &ts)).transpose()
 }
 
 /// Formats a UTC timestamp as RFC 3339 with `+00:00` suffix and `AutoSi` fractional-second

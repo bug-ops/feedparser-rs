@@ -45,6 +45,7 @@ pub type Result<T> = std::result::Result<T, FeedError>;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::assert_matches;
     use std::error::Error as StdError;
 
     #[test]
@@ -54,19 +55,22 @@ mod tests {
         let err = FeedError::from(quick_xml::Error::Io(std::sync::Arc::new(io_err)));
         assert!(err.to_string().starts_with("XML parsing error: "));
         assert!(err.to_string().contains(&inner));
-        assert!(matches!(err, FeedError::XmlError(quick_xml::Error::Io(_))));
+        assert_matches!(err, FeedError::XmlError(quick_xml::Error::Io(_)));
     }
 
     #[test]
     fn test_error_from_io() {
         let io_err = std::io::Error::new(std::io::ErrorKind::NotFound, "file not found");
         let feed_err = FeedError::from(io_err);
-        assert!(matches!(feed_err, FeedError::IoError(_)));
+        assert_matches!(feed_err, FeedError::IoError(_));
     }
 
     #[test]
-    #[allow(clippy::unnecessary_wraps)]
     fn test_result_type() {
+        #[expect(
+            clippy::unnecessary_wraps,
+            reason = "the test exercises the `Result` alias itself"
+        )]
         fn get_result() -> Result<i32> {
             Ok(42)
         }

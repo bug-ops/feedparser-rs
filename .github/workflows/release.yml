@@ -9,6 +9,10 @@ permissions:
   contents: write
   id-token: write
 
+# A newer compiler's warnings must not fail a tag release (.cargo/config.toml denies them)
+env:
+  CARGO_BUILD_WARNINGS: warn
+
 jobs:
   # ============================================================================
   # CRATES.IO

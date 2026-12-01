@@ -37,13 +37,12 @@ mod tests {
 
     fn mismatched_end_tag_error() -> quick_xml::Error {
         let mut reader = quick_xml::Reader::from_str("<a></b>");
-        loop {
-            match reader.read_event() {
-                Ok(quick_xml::events::Event::Eof) => unreachable!("input must produce an error"),
-                Ok(_) => {}
-                Err(e) => return e,
-            }
-        }
+        std::iter::from_fn(|| match reader.read_event() {
+            Ok(quick_xml::events::Event::Eof) => None,
+            event => Some(event),
+        })
+        .find_map(std::result::Result::err)
+        .expect("input must produce an error")
     }
 
     #[test]

@@ -5,9 +5,6 @@
 //! identically to `<atom:link>...</atom:link>`, causing `skip_element()` to consume
 //! subsequent events looking for a closing tag that doesn't exist.
 
-#![allow(missing_docs)]
-#![allow(clippy::unwrap_used)]
-
 // =============================================================================
 // Basic regression test for issue #45
 // =============================================================================

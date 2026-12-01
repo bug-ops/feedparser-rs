@@ -3,8 +3,6 @@
 //! 1. dc:creator must override <author> in entry.author
 //! 2. <author> raw string must be preserved in entry.author (not parsed name)
 
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-
 use feedparser_rs::parse;
 
 #[test]

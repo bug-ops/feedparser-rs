@@ -9,7 +9,7 @@ pub struct PySyndicationMeta {
 }
 
 impl PySyndicationMeta {
-    pub fn from_core(core: CoreSyndicationMeta) -> Self {
+    pub const fn from_core(core: CoreSyndicationMeta) -> Self {
         Self { inner: core }
     }
 }
@@ -19,7 +19,10 @@ impl PySyndicationMeta {
     /// Update period (hourly, daily, weekly, monthly, yearly)
     #[getter]
     fn update_period(&self) -> Option<&str> {
-        self.inner.update_period.as_ref().map(|p| p.as_str())
+        self.inner
+            .update_period
+            .as_ref()
+            .map(feedparser_rs::UpdatePeriod::as_str)
     }
 
     /// Number of times updated per period
@@ -37,7 +40,10 @@ impl PySyndicationMeta {
     fn __repr__(&self) -> String {
         format!(
             "SyndicationMeta(update_period={:?}, update_frequency={:?}, update_base={:?})",
-            self.inner.update_period.as_ref().map(|p| p.as_str()),
+            self.inner
+                .update_period
+                .as_ref()
+                .map(feedparser_rs::UpdatePeriod::as_str),
             self.inner.update_frequency.as_deref(),
             self.inner.update_base.as_deref()
         )

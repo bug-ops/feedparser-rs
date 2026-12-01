@@ -4,8 +4,6 @@
 //! via `parse_with_limits()`. Tests set a low limit, provide input that exceeds
 //! it, and assert the output is truncated or an error is returned.
 
-#![allow(missing_docs, clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-
 use feedparser_rs::{ParserLimits, parse_with_limits};
 
 // ── Feed-size ────────────────────────────────────────────────────────────────

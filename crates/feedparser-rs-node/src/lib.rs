@@ -1,8 +1,6 @@
 //! Node.js bindings for `feedparser-rs`, exposing the RSS/Atom/JSON Feed parser to
 //! JavaScript/TypeScript consumers via `napi-rs`.
 
-#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
-
 mod error;
 
 use error::convert_feed_error;
@@ -233,9 +231,11 @@ pub fn parse(source: Either<Buffer, String>) -> Result<ParsedFeed> {
 /// # Errors
 ///
 /// Returns error if input exceeds size limit or parsing fails catastrophically
-// napi FFI boundary: exported functions must take owned values (napi-rs cannot bind
-// `&Either<..>`/`&str` for these types), so the value isn't consumed on every path.
-#[allow(clippy::needless_pass_by_value)]
+// `allow`, not `expect`: `#[napi]` copies the attribute and the copy is never fulfilled.
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "napi FFI boundary: JS values cannot be bound by reference"
+)]
 #[napi]
 pub fn parse_with_options(
     source: Either<Buffer, String>,
@@ -278,8 +278,11 @@ pub fn parse_with_options(
 /// # Returns
 ///
 /// Feed version string (e.g., "rss20", "atom10")
-// napi FFI boundary: exported functions must take owned values.
-#[allow(clippy::needless_pass_by_value)]
+// `allow`, not `expect`: `#[napi]` copies the attribute and the copy is never fulfilled.
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "napi FFI boundary: JS values cannot be bound by reference"
+)]
 #[napi]
 pub fn detect_format(source: Either<Buffer, String>) -> String {
     let bytes: &[u8] = match &source {
@@ -340,9 +343,11 @@ pub fn detect_format(source: Either<Buffer, String>) -> String {
 ///   console.log("Feed not modified, use cached version");
 /// }
 /// ```
-// napi FFI boundary: exported functions must take owned values (napi-rs cannot bind
-// JS string arguments by reference).
-#[allow(clippy::needless_pass_by_value)]
+// `allow`, not `expect`: `#[napi]` copies the attribute and the copy is never fulfilled.
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "napi FFI boundary: JS values cannot be bound by reference"
+)]
 #[cfg(feature = "http")]
 #[napi]
 pub fn parse_url(
@@ -384,9 +389,11 @@ pub fn parse_url(
 ///   { maxSize: 10485760 } // 10MB
 /// );
 /// ```
-// napi FFI boundary: exported functions must take owned values (napi-rs cannot bind
-// JS string arguments by reference).
-#[allow(clippy::needless_pass_by_value)]
+// `allow`, not `expect`: `#[napi]` copies the attribute and the copy is never fulfilled.
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "napi FFI boundary: JS values cannot be bound by reference"
+)]
 #[cfg(feature = "http")]
 #[napi]
 pub fn parse_url_with_options(
@@ -2195,8 +2202,11 @@ pub struct PodcastAlternateEnclosure {
     pub integrity: Option<PodcastIntegrity>,
 }
 
-#[allow(clippy::cast_precision_loss)]
 impl From<CorePodcastAlternateEnclosure> for PodcastAlternateEnclosure {
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "JS numbers are `f64`; enclosure lengths stay far below 2^53"
+    )]
     fn from(core: CorePodcastAlternateEnclosure) -> Self {
         Self {
             enclosure_type: core.type_.to_string(),

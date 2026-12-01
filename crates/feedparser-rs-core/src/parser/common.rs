@@ -48,9 +48,9 @@ pub const TEXT_BUFFER_CAPACITY: usize = 256;
 /// let mut buf = new_event_buffer();
 /// assert!(buf.capacity() >= 1024);
 /// ```
+#[expect(dead_code, reason = "not yet adopted by the format parsers")]
 #[inline]
 #[must_use]
-#[allow(dead_code)] // Future use: Will be adopted when refactoring parsers
 pub fn new_event_buffer() -> Vec<u8> {
     Vec::with_capacity(EVENT_BUFFER_CAPACITY)
 }
@@ -73,9 +73,9 @@ pub fn new_event_buffer() -> Vec<u8> {
 /// let mut text = new_text_buffer();
 /// assert!(text.capacity() >= 256);
 /// ```
+#[expect(dead_code, reason = "not yet adopted by the format parsers")]
 #[inline]
 #[must_use]
-#[allow(dead_code)] // Future use: Will be adopted when refactoring parsers
 pub fn new_text_buffer() -> String {
     String::with_capacity(TEXT_BUFFER_CAPACITY)
 }
@@ -1076,7 +1076,10 @@ fn serialize_inner_xml(
         )));
     }
 
-    let result = String::from_utf8_lossy(&output).trim().to_string();
+    let mut result = String::from_utf8_lossy_owned(output);
+    result.truncate(result.trim_end().len());
+    result.drain(..result.len() - result.trim_start().len());
+    result.shrink_to_fit();
     Ok(result)
 }
 
@@ -1134,8 +1137,7 @@ pub fn build_media_thumbnail(
     limits: &ParserLimits,
 ) -> Option<MediaThumbnail> {
     let url = find_attribute(attrs, b"url")
-        .map(|v| truncate_to_length(v, limits.max_attribute_length))
-        .unwrap_or_default();
+        .map_or_default(|v| truncate_to_length(v, limits.max_attribute_length));
     if url.is_empty() {
         return None;
     }
@@ -1156,8 +1158,7 @@ pub fn build_media_content(
     limits: &ParserLimits,
 ) -> Option<MediaContent> {
     let url = find_attribute(attrs, b"url")
-        .map(|v| truncate_to_length(v, limits.max_attribute_length))
-        .unwrap_or_default();
+        .map_or_default(|v| truncate_to_length(v, limits.max_attribute_length));
     if url.is_empty() {
         return None;
     }
@@ -1245,6 +1246,31 @@ pub fn skip_to_end_qualified(reader: &mut Reader<&[u8]>, buf: &mut Vec<u8>, tag:
             Err(_) | Ok(_) => {}
         }
         buf.clear();
+    }
+}
+
+/// How an element was opened in the source document.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ElementForm {
+    /// `<tag>`, followed by content and an end tag.
+    Start,
+    /// Self-closed `<tag/>`.
+    Empty,
+}
+
+impl ElementForm {
+    /// Returns `true` for a self-closed element, which has no content to read.
+    pub const fn is_empty(self) -> bool {
+        matches!(self, Self::Empty)
+    }
+}
+
+/// Returns the element and its form if `event` opens one.
+pub const fn open_tag<'e, 'a>(event: &'e Event<'a>) -> Option<(&'e BytesStart<'a>, ElementForm)> {
+    match event {
+        Event::Start(element) => Some((element, ElementForm::Start)),
+        Event::Empty(element) => Some((element, ElementForm::Empty)),
+        _ => None,
     }
 }
 

@@ -3,11 +3,14 @@
 //! Verifies that `published_str` / `updated_str` on `Entry` and `FeedMeta` retain the
 //! original timezone string from the feed, while `published` / `updated` (`jiff::Timestamp`)
 //! remain correctly normalized to UTC.
-#![allow(missing_docs, clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use feedparser_rs::parse;
 use jiff::tz::Offset;
 
+#[expect(
+    clippy::panic,
+    reason = "fixture helper: a missing fixture must fail the test"
+)]
 fn load_fixture(path: &str) -> Vec<u8> {
     let fixture_path = format!("../../tests/fixtures/{path}");
     std::fs::read(&fixture_path)

@@ -1,7 +1,6 @@
 //! Regression tests for issue #438: `ParseOptions.sanitize_html` was documented but
 //! never consumed by any parse entry point, leaving stored XSS payloads intact in
 //! `ParsedFeed` output across every supported format.
-#![allow(missing_docs, clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use feedparser_rs::{ParseOptions, parse, parse_with_options};
 

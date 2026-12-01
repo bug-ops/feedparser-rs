@@ -31,7 +31,6 @@ use std::fmt::Debug;
 /// assert_eq!(title.detail(), Some(&"extra info"));
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[allow(dead_code)]
 pub struct DetailedField<V, D> {
     value: V,
     detail: Option<D>,
@@ -171,7 +170,6 @@ impl<T> LimitedCollectionExt<T> for Vec<T> {
     }
 
     #[inline]
-    #[allow(dead_code)]
     fn remaining_capacity(&self, limit: usize) -> usize {
         limit.saturating_sub(self.len())
     }
