@@ -55,6 +55,19 @@ fn test_atom_media_keywords_and_category_become_tags() -> Result<()> {
 }
 
 #[test]
+fn test_unknown_entity_in_rss_item_extension_text_sets_bozo() -> Result<()> {
+    for element in [
+        "geo:lat",
+        "georss:point",
+        "slash:comments",
+        "wfw:commentRss",
+    ] {
+        assert_bozo(&rss20(&format!("<{element}>&nosuch;</{element}>")))?;
+    }
+    Ok(())
+}
+
+#[test]
 fn test_unknown_entity_in_rss_item_georss_where_sets_bozo() -> Result<()> {
     assert_bozo(
         r#"<rss version="2.0" xmlns:georss="http://www.georss.org/georss" xmlns:gml="http://www.opengis.net/gml"><channel><item>
