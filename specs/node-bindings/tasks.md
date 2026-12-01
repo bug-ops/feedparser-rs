@@ -22,6 +22,12 @@ related:
 - [x] T004: Run node crate Rust tests on node-only PRs (#546)
 - [x] T005: Bound downloads in `parseUrl*` (FR-004) (#553)
 - [x] T006: Do not re-decode `string` input (FR-002) (#564)
+- [x] T007: Single npm package with five binaries, pack and clean-install gate (NFR-POR-001) (#628)
+- [x] T008: Release publish fails on `npm publish` errors (NFR-POR-001) (#629)
+- [x] T009: Expose `ParseOptions.limits`, remove `maxSize` (FR-003, FR-004) (#633)
+- [x] T010: Typed fetch rejections (FR-006) (#634)
+- [x] T011: Promise-returning `parseUrl*` (FR-008) (#636)
+- [x] T012: `Entry.image` (FR-009) (#635)
 
 ## See Also
 

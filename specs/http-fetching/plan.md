@@ -23,13 +23,14 @@ related:
 
 | Item | Preconditions | Postconditions | Undefined behaviour |
 |------|---------------|----------------|---------------------|
-| `parse_url(url, etag, modified, agent)` | none | Default options; `Err` on invalid URL, network error or status >= 400 | none |
+| `parse_url(url, etag, modified, agent)` | none | Default options; `Err(FeedError::Fetch)` on invalid URL, blocked address, network error or status >= 400 | none |
 | `parse_url_with_limits(.., limits)` | none | Default options with limits | none |
 | `parse_url_with_options(.., options)` | none | FR-001 to FR-003; the response `content_type` takes part in decoding | none |
 | `FeedHttpClient::new()` | none | Client or `Err` | none |
 | `FeedHttpClient::get(url, etag, modified, extra)` | none | `FeedHttpResponse` for any status; empty body on 304; body limit per spec FR-007 | none |
 | `FeedHttpClient::with_max_body_size(max_bytes)` | none | Sets the body limit used by `get` | none |
-| `http::validate_url(url)` | none | Parsed `Url` or `Err` | none |
+| `http::validate_url(url)` | none | Parsed `Url` or `Err(FetchError)` | none |
+| `FetchError::from_request_error(err)` | `reqwest` failure | First typed `FetchError` in the source chain, else `Transport` | none |
 
 ## 3. Testing Strategy
 

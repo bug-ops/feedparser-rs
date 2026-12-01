@@ -17,7 +17,8 @@ related:
 
 Format parsers recognize the tag (`is_*_tag` helpers in `parser/common.rs`) and delegate to a
 handler module in `namespace/`: `cc`, `content`, `dublin_core`, `georss`, `media_rss`,
-`slash`, `syndication`, `threading`.
+`slash`, `syndication`, `threading`. iTunes and Media RSS element handling for RSS 2.0 and Atom is
+shared in `parser/itunes.rs` and `parser/media.rs`.
 
 ## 2. Contracts
 

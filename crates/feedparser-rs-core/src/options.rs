@@ -21,13 +21,13 @@ use crate::limits::ParserLimits;
 /// assert!(options.sanitize_html);
 ///
 /// // Custom options for restricted environment
-/// let custom = ParseOptions {
-///     resolve_relative_uris: true,
-///     sanitize_html: false, // Trust feed content
-///     limits: feedparser_rs::ParserLimits::strict(),
-/// };
+/// let custom = ParseOptions::default()
+///     .with_resolve_relative_uris(true)
+///     .with_sanitize_html(false)
+///     .with_limits(feedparser_rs::ParserLimits::strict());
 /// ```
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct ParseOptions {
     /// Whether to resolve relative URLs to absolute URLs
     ///
@@ -81,10 +81,7 @@ pub struct ParseOptions {
     /// ```
     /// use feedparser_rs::{ParseOptions, ParserLimits};
     ///
-    /// let options = ParseOptions {
-    ///     limits: ParserLimits::strict(), // Use stricter limits
-    ///     ..Default::default()
-    /// };
+    /// let options = ParseOptions::default().with_limits(ParserLimits::strict());
     /// ```
     pub limits: ParserLimits,
 }
@@ -109,6 +106,27 @@ impl Default for ParseOptions {
 }
 
 impl ParseOptions {
+    /// Returns a copy with the parser limits replaced.
+    #[must_use]
+    pub const fn with_limits(mut self, limits: ParserLimits) -> Self {
+        self.limits = limits;
+        self
+    }
+
+    /// Returns a copy with HTML sanitization switched on or off.
+    #[must_use]
+    pub const fn with_sanitize_html(mut self, sanitize_html: bool) -> Self {
+        self.sanitize_html = sanitize_html;
+        self
+    }
+
+    /// Returns a copy with relative-URI resolution switched on or off.
+    #[must_use]
+    pub const fn with_resolve_relative_uris(mut self, resolve_relative_uris: bool) -> Self {
+        self.resolve_relative_uris = resolve_relative_uris;
+        self
+    }
+
     /// Creates permissive parse options
     ///
     /// Suitable for trusted feeds where you want maximum compatibility

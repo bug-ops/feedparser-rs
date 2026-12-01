@@ -6,6 +6,7 @@ use pyo3::types::{PyBytes, PyModule, PyString};
 use feedparser_rs as core;
 
 mod error;
+mod fetch_error;
 mod limits;
 mod types;
 
@@ -26,6 +27,7 @@ fn _feedparser_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     #[cfg(feature = "http")]
     m.add_function(wrap_pyfunction!(parse_url_with_limits, m)?)?;
     m.add_function(wrap_pyfunction!(detect_format, m)?)?;
+    fetch_error::register_exceptions(m)?;
     m.add_class::<PyParsedFeed>()?;
     m.add_class::<PyParserLimits>()?;
     m.add_class::<types::geo::PyGeoLocation>()?;
@@ -200,11 +202,10 @@ fn parse_internal(
     resolve_relative_uris: bool,
 ) -> PyResult<PyParsedFeed> {
     let parser_limits = limits.map_or_default(limits::PyParserLimits::to_core_limits);
-    let options = core::ParseOptions {
-        limits: parser_limits,
-        sanitize_html,
-        resolve_relative_uris,
-    };
+    let options = core::ParseOptions::default()
+        .with_limits(parser_limits)
+        .with_sanitize_html(sanitize_html)
+        .with_resolve_relative_uris(resolve_relative_uris);
 
     // Size checks run before a conversion that would copy an oversized source.
     if let Ok(s) = source.cast::<PyString>() {
@@ -215,9 +216,12 @@ fn parse_internal(
             // Handle URL - requires http feature
             #[cfg(feature = "http")]
             {
-                let parsed =
-                    core::parse_url_with_options(s.to_str()?, etag, modified, user_agent, &options)
-                        .map_err(convert_feed_error)?;
+                let url = s.to_str()?;
+                let parsed = py
+                    .detach(|| {
+                        core::parse_url_with_options(url, etag, modified, user_agent, &options)
+                    })
+                    .map_err(convert_feed_error)?;
                 return PyParsedFeed::from_core(py, parsed);
             }
             #[cfg(not(feature = "http"))]
@@ -230,14 +234,18 @@ fn parse_internal(
 
         // Code points never outnumber UTF-8 bytes; the core rechecks the byte length.
         check_source_size(&options.limits, s.len()?)?;
-        let parsed =
-            core::parse_str_with_options(s.to_str()?, &options).map_err(convert_feed_error)?;
+        let text = s.to_str()?;
+        let parsed = py
+            .detach(|| core::parse_str_with_options(text, &options))
+            .map_err(convert_feed_error)?;
         return PyParsedFeed::from_core(py, parsed);
     }
 
     if let Ok(b) = source.cast::<PyBytes>() {
-        let parsed =
-            core::parse_with_options(b.as_bytes(), &options).map_err(convert_feed_error)?;
+        let bytes = b.as_bytes();
+        let parsed = py
+            .detach(|| core::parse_with_options(bytes, &options))
+            .map_err(convert_feed_error)?;
         return PyParsedFeed::from_core(py, parsed);
     }
 
@@ -246,7 +254,9 @@ fn parse_internal(
         check_source_size(&options.limits, len)?;
     }
     if let Ok(b) = source.extract::<Vec<u8>>() {
-        let parsed = core::parse_with_options(&b, &options).map_err(convert_feed_error)?;
+        let parsed = py
+            .detach(|| core::parse_with_options(&b, &options))
+            .map_err(convert_feed_error)?;
         return PyParsedFeed::from_core(py, parsed);
     }
 
@@ -333,12 +343,11 @@ fn parse_url(
     sanitize_html: bool,
     resolve_relative_uris: bool,
 ) -> PyResult<PyParsedFeed> {
-    let options = core::ParseOptions {
-        sanitize_html,
-        resolve_relative_uris,
-        ..core::ParseOptions::default()
-    };
-    let parsed = core::parse_url_with_options(url, etag, modified, user_agent, &options)
+    let options = core::ParseOptions::default()
+        .with_sanitize_html(sanitize_html)
+        .with_resolve_relative_uris(resolve_relative_uris);
+    let parsed = py
+        .detach(|| core::parse_url_with_options(url, etag, modified, user_agent, &options))
         .map_err(convert_feed_error)?;
     PyParsedFeed::from_core(py, parsed)
 }
@@ -376,12 +385,12 @@ fn parse_url_with_limits(
     resolve_relative_uris: bool,
 ) -> PyResult<PyParsedFeed> {
     let parser_limits = limits.map_or_default(limits::PyParserLimits::to_core_limits);
-    let options = core::ParseOptions {
-        limits: parser_limits,
-        sanitize_html,
-        resolve_relative_uris,
-    };
-    let parsed = core::parse_url_with_options(url, etag, modified, user_agent, &options)
+    let options = core::ParseOptions::default()
+        .with_limits(parser_limits)
+        .with_sanitize_html(sanitize_html)
+        .with_resolve_relative_uris(resolve_relative_uris);
+    let parsed = py
+        .detach(|| core::parse_url_with_options(url, etag, modified, user_agent, &options))
         .map_err(convert_feed_error)?;
     PyParsedFeed::from_core(py, parsed)
 }

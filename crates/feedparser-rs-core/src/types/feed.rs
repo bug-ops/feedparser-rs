@@ -13,6 +13,7 @@ use std::collections::HashMap;
 
 /// Feed metadata
 #[derive(Debug, Clone, Default)]
+#[non_exhaustive]
 pub struct FeedMeta {
     /// Feed title
     pub title: Option<String>,
@@ -150,6 +151,7 @@ pub struct FeedMeta {
 /// This is the main result type returned by the parser, analogous to
 /// Python feedparser's `FeedParserDict`.
 #[derive(Debug, Clone, Default)]
+#[non_exhaustive]
 pub struct ParsedFeed {
     /// Feed metadata
     pub feed: FeedMeta,
@@ -411,11 +413,7 @@ impl FeedMeta {
     ///
     /// # fn main() {
     /// let mut meta = FeedMeta::default();
-    /// let generator = Generator {
-    ///     name: "Example Generator".to_string(),
-    ///     href: None,
-    ///     version: None,
-    /// };
+    /// let generator = Generator::new("Example Generator");
     /// meta.set_generator(generator);
     /// assert_eq!(meta.generator.as_deref(), Some("Example Generator"));
     /// # }

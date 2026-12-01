@@ -7,7 +7,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    types: [opened, synchronize, reopened, labeled]
+    types: [opened, synchronize, reopened, labeled, unlabeled]
     branches: [main]
 
 env:
@@ -662,10 +662,56 @@ jobs:
       - name: Check with MSRV
         run: cargo make ci-msrv
 
+  # Public API compatibility against the PR's base commit
+  semver:
+    name: Semver Checks
+    needs: [changes, lint-stable, lint-nightly]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # A breaking change needs the `breaking-change` label: cargo-semver-checks calls such a
+    # release "major" even before 1.0.0 (where it means a 0.y bump). Without the label the
+    # PR may add API but must not break it ("minor").
+    if: |
+      github.event_name == 'pull_request' &&
+      (needs.changes.outputs.rust-core == 'true' ||
+       needs.changes.outputs.ci == 'true' ||
+       needs.changes.outputs.full-ci == 'true')
+    permissions:
+      contents: read
+    env:
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      RELEASE_TYPE: ${{ contains(github.event.pull_request.labels.*.name, 'breaking-change') && 'major' || 'minor' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: stable
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: "semver"
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Install cargo-semver-checks
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        with:
+          tool: cargo-semver-checks
+
+      - name: Check public API
+        run: |
+          echo "Release type: $RELEASE_TYPE (base $BASE_SHA)"
+          cargo semver-checks check-release -p feedparser-rs --baseline-rev "$BASE_SHA" --release-type "$RELEASE_TYPE"
+
   # All checks passed gate
   ci-success:
     name: CI Success
-    needs: [changes, lint-stable, lint-nightly, lint-python, lint-node, security, test-rust, test-python, test-node, coverage-rust, coverage-python, coverage-node, msrv]
+    needs: [changes, lint-stable, lint-nightly, lint-python, lint-node, security, test-rust, test-python, test-node, coverage-rust, coverage-python, coverage-node, msrv, semver]
     runs-on: ubuntu-latest
     if: always()
     permissions:
@@ -728,6 +774,7 @@ jobs:
           check_job "coverage-python" "${{ needs.coverage-python.result }}" || FAILED=1
           check_job "coverage-node" "${{ needs.coverage-node.result }}" || FAILED=1
           check_job "msrv" "${{ needs.msrv.result }}" || FAILED=1
+          check_job "semver" "${{ needs.semver.result }}" || FAILED=1
 
           if [[ $FAILED -eq 1 ]]; then
             echo ""

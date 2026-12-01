@@ -3,7 +3,7 @@
 //! This module eliminates code duplication by providing shared functionality
 //! for XML parsing operations used by both feed formats.
 
-use super::context::{XmlEvents, XmlReader};
+use super::context::{XmlCtx, XmlEvents, XmlReader};
 use crate::{
     ParserLimits,
     error::{FeedError, Result},
@@ -693,20 +693,21 @@ fn read_element_text(
                 if !collecting || child_depth > 0 && reader.depth() >= limits.max_nesting_depth => {
             }
             Ok(Event::Text(e)) => {
-                append_bytes(&mut text, e.as_ref(), limits.max_text_length)?;
+                push_bounded(reader, &mut text, e.as_ref(), limits.max_text_length);
             }
             Ok(Event::CData(e)) => {
-                append_bytes(&mut text, e.as_ref(), limits.max_text_length)?;
+                push_bounded(reader, &mut text, e.as_ref(), limits.max_text_length);
             }
             Ok(Event::GeneralRef(e)) => {
                 if let Some(ch) = decode_entity(&e) {
                     let mut utf8 = [0; 4];
-                    append_bytes(&mut text, ch.encode_utf8(&mut utf8), limits.max_text_length)?;
+                    let decoded = ch.encode_utf8(&mut utf8);
+                    push_bounded(reader, &mut text, decoded, limits.max_text_length);
                 } else {
                     had_bozo = true;
                     // Preserve the reference as written.
                     let raw = format!("&{};", e.as_ref());
-                    append_bytes(&mut text, &raw, limits.max_text_length)?;
+                    push_bounded(reader, &mut text, &raw, limits.max_text_length);
                 }
             }
             Ok(Event::Start(_)) => {
@@ -720,7 +721,7 @@ fn read_element_text(
                 collecting = matches!(children, ChildText::Keep);
             }
             Ok(Event::End(_) | Event::Eof) => break,
-            Err(e) => return Err(e.into()),
+            Err(e) => return Err(FeedError::xml(e)),
             _ => {}
         }
         buf.clear();
@@ -749,15 +750,18 @@ pub(super) fn decode_entity(e: &BytesRef<'_>) -> Option<char> {
     }
 }
 
+/// Appends as much of `s` as fits in `max_len` bytes, cut at a char boundary.
+///
+/// Text beyond the limit is dropped and recorded on `reader`, which marks the feed as bozo.
 #[inline]
-fn append_bytes(text: &mut String, s: &str, max_len: usize) -> Result<()> {
-    if text.len() + s.len() > max_len {
-        return Err(FeedError::InvalidFormat(format!(
-            "Text field exceeds maximum length of {max_len} bytes"
-        )));
+fn push_bounded(reader: &mut XmlReader<'_>, text: &mut String, s: &str, max_len: usize) {
+    let room = max_len.saturating_sub(text.len());
+    if s.len() <= room {
+        text.push_str(s);
+    } else {
+        text.push_str(s.get(..s.floor_char_boundary(room)).unwrap_or_default());
+        reader.record_text_truncated(max_len);
     }
-    text.push_str(s);
-    Ok(())
 }
 
 /// Next event inside the current element; a self-closing one has none.
@@ -807,7 +811,7 @@ pub fn skip_element<R: XmlEvents>(
                 }
             }
             Ok(Event::Eof) => break,
-            Err(e) => return Err(e.into()),
+            Err(e) => return Err(FeedError::xml(e)),
             _ => {}
         }
         buf.clear();
@@ -933,7 +937,7 @@ pub fn parse_georss_where(
             }
             Ok(Event::End(e)) if e.local_name().as_ref() == "where" => break,
             Ok(Event::Eof) => break,
-            Err(e) => return Err(e.into()),
+            Err(e) => return Err(FeedError::xml(e)),
             _ => {}
         }
         buf.clear();
@@ -1072,7 +1076,7 @@ fn find_gml_coord_text(
             }
             Ok(Event::End(e)) if e.local_name().as_ref().as_bytes() == end_tag => break,
             Ok(Event::Eof) => break,
-            Err(e) => return Err(e.into()),
+            Err(e) => return Err(FeedError::xml(e)),
             _ => {}
         }
         buf.clear();
@@ -1138,7 +1142,7 @@ fn find_gml_envelope_corners(
             }
             Ok(Event::End(e)) if e.local_name().as_ref().as_bytes() == end_tag => break,
             Ok(Event::Eof) => break,
-            Err(e) => return Err(e.into()),
+            Err(e) => return Err(FeedError::xml(e)),
             _ => {}
         }
         buf.clear();
@@ -1156,17 +1160,16 @@ fn find_gml_envelope_corners(
 /// are recorded on `reader`, which marks the feed as bozo. An XML error is recorded
 /// too and whatever was collected so far is returned.
 ///
-/// # Errors
-///
-/// Returns `Err` if the content exceeds `limits.max_text_length`.
+/// Content beyond `limits.max_text_length` is cut at a char boundary and recorded on `reader`.
 pub fn read_xhtml_content(
     reader: &mut XmlReader<'_>,
     buf: &mut Vec<u8>,
     limits: &ParserLimits,
-) -> Result<String> {
+) -> String {
     let mut writer = quick_xml::Writer::new(Vec::with_capacity(TEXT_BUFFER_CAPACITY));
     let mut wrapper = XhtmlWrapper::Pending;
     let mut depth: usize = 0;
+    let mut open_voids: Vec<usize> = Vec::new();
 
     loop {
         buf.clear();
@@ -1176,23 +1179,22 @@ pub fn read_xhtml_content(
             Err(e) => {
                 reader.record_xml_error(&e);
                 if matches!(wrapper, XhtmlWrapper::Pending) {
-                    return Ok(String::new());
+                    return String::new();
                 }
                 break;
             }
             Ok(event) => {
                 let before = writer.get_ref().len();
                 let top_level = depth == 0;
-                match event {
-                    Event::Start(_) => depth += 1,
-                    Event::End(_) => depth -= 1,
-                    _ => {}
+                let is_end = matches!(event, Event::End(_));
+                let output = xhtml_output_event(event, &mut depth, &mut open_voids);
+                let closes_top_level = is_end && depth == 0;
+                if let Some(event) = output {
+                    if top_level {
+                        wrapper.see_top_level(&event);
+                    }
+                    write_xhtml_event(&mut writer, event);
                 }
-                let closes_top_level = matches!(event, Event::End(_)) && depth == 0;
-                if top_level {
-                    wrapper.see_top_level(&event);
-                }
-                write_xhtml_event(&mut writer, event);
                 wrapper.mark(before, writer.get_ref().len(), closes_top_level);
             }
         }
@@ -1248,6 +1250,52 @@ impl XhtmlWrapper {
     }
 }
 
+/// HTML elements that never have content or an end tag.
+const VOID_ELEMENTS: [&str; 14] = [
+    "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source",
+    "track", "wbr",
+];
+
+fn is_void_element(element: &BytesStart<'_>) -> bool {
+    let name = element.local_name();
+    VOID_ELEMENTS
+        .iter()
+        .any(|void| name.as_ref().eq_ignore_ascii_case(void))
+}
+
+/// Tracks the nesting depth and maps `event` to what is written for it.
+///
+/// An open void element is written as an empty tag and its end tag (real or
+/// synthesized by the reader) yields `None`, so it is written exactly once.
+fn xhtml_output_event<'a>(
+    event: Event<'a>,
+    depth: &mut usize,
+    open_voids: &mut Vec<usize>,
+) -> Option<Event<'a>> {
+    match event {
+        Event::Start(e) => {
+            *depth += 1;
+            if is_void_element(&e) {
+                open_voids.push(*depth);
+                Some(Event::Empty(e))
+            } else {
+                Some(Event::Start(e))
+            }
+        }
+        Event::End(e) => {
+            let level = *depth;
+            *depth = level.saturating_sub(1);
+            if open_voids.last() == Some(&level) {
+                open_voids.pop();
+                None
+            } else {
+                Some(Event::End(e))
+            }
+        }
+        other => Some(other),
+    }
+}
+
 /// Appends `event` to the serialized xhtml.
 fn write_xhtml_event(writer: &mut quick_xml::Writer<Vec<u8>>, event: Event<'_>) {
     match event {
@@ -1267,6 +1315,26 @@ fn write_xhtml_event(writer: &mut quick_xml::Writer<Vec<u8>>, event: Event<'_>) 
             }
         }
         Event::PI(_) | Event::Decl(_) | Event::DocType(_) => {}
+        Event::CData(data) => {
+            let inner = writer.get_mut();
+            let text: &str = data.as_ref();
+            for ch in text.chars() {
+                match ch {
+                    '&' => inner.extend_from_slice(b"&amp;"),
+                    '<' => inner.extend_from_slice(b"&lt;"),
+                    '>' => inner.extend_from_slice(b"&gt;"),
+                    other => inner.extend_from_slice(other.encode_utf8(&mut [0; 4]).as_bytes()),
+                }
+            }
+        }
+        // A self-closed non-void element would otherwise swallow the following siblings
+        // once the markup is parsed as HTML.
+        Event::Empty(element) if !is_void_element(&element) => {
+            let end = quick_xml::events::BytesEnd::new(element.name().as_ref().to_owned());
+            // Writing into a `Vec` cannot fail.
+            let _ = writer.write_event(Event::Start(element));
+            let _ = writer.write_event(Event::End(end));
+        }
         // Writing into a `Vec` cannot fail.
         other => {
             let _ = writer.write_event(other);
@@ -1280,7 +1348,7 @@ fn finish_xhtml(
     mut output: Vec<u8>,
     wrapper: &XhtmlWrapper,
     max_len: usize,
-) -> Result<String> {
+) -> String {
     match wrapper {
         XhtmlWrapper::Closed(inner) => {
             output.truncate(inner.end);
@@ -1299,17 +1367,15 @@ fn finish_xhtml(
         }
     }
 
-    if output.len() > max_len {
-        return Err(FeedError::InvalidFormat(format!(
-            "XHTML content exceeds maximum length of {max_len} bytes"
-        )));
-    }
-
     let mut result = String::from_utf8_lossy_owned(output);
+    if result.len() > max_len {
+        result.truncate(result.floor_char_boundary(max_len));
+        reader.record_text_truncated(max_len);
+    }
     result.truncate(result.trim_end().len());
     result.drain(..result.len() - result.trim_start().len());
     result.shrink_to_fit();
-    Ok(result)
+    result
 }
 
 /// Read text content for call sites that do not need the per-read bozo flag.
@@ -1322,6 +1388,25 @@ pub fn read_text_str(
     limits: &ParserLimits,
 ) -> Result<String> {
     read_text(reader, buf, limits).map(|(t, _)| t)
+}
+
+/// Text of the current item element and whether it held an unresolvable entity.
+///
+/// A self-closing element yields empty text without reading, so `<x/>` and `<x></x>`
+/// give the same result and the following sibling is left in place.
+pub fn read_item_text(xml: &mut XmlCtx, is_empty: bool) -> Result<(String, bool)> {
+    if is_empty {
+        return Ok((String::new(), false));
+    }
+    read_text(xml.reader, xml.buf, xml.limits)
+}
+
+/// [`read_item_text`] for a prose element, keeping the text of child elements.
+pub fn read_item_prose(xml: &mut XmlCtx, is_empty: bool) -> Result<(String, bool)> {
+    if is_empty {
+        return Ok((String::new(), false));
+    }
+    read_prose(xml.reader, xml.buf, xml.limits)
 }
 
 /// Get or create the feed-level iTunes metadata block.
@@ -1417,7 +1502,7 @@ pub fn skip_to_end(reader: &mut XmlReader<'_>, buf: &mut Vec<u8>, tag: &[u8]) ->
         match reader.read_event_into(buf) {
             Ok(Event::End(e)) if e.local_name().as_ref().as_bytes() == tag => break,
             Ok(Event::Eof) => break,
-            Err(e) => return Err(e.into()),
+            Err(e) => return Err(FeedError::xml(e)),
             _ => {}
         }
         buf.clear();
@@ -1549,8 +1634,49 @@ mod tests {
         }
         buf.clear();
 
-        let result = read_text(&mut reader, &mut buf, &limits);
-        assert!(result.is_err());
+        let (text, _) = read_text(&mut reader, &mut buf, &limits).unwrap();
+        assert_eq!(text, "This is a");
+        let mut feed = ParsedFeed::new();
+        reader.report_defects(&mut feed);
+        assert!(feed.bozo);
+        assert_eq!(
+            feed.bozo_exception.as_deref(),
+            Some("Text field exceeds maximum length of 10 bytes")
+        );
+    }
+
+    #[test]
+    fn test_read_text_truncates_at_a_char_boundary() {
+        let xml = "<title>ééééé</title>".as_bytes();
+        let mut reader = XmlReader::new(xml);
+        let mut buf = Vec::new();
+        let limits = ParserLimits {
+            max_text_length: 5,
+            ..ParserLimits::default()
+        };
+        assert!(matches!(
+            reader.read_event_into(&mut buf),
+            Ok(Event::Start(_))
+        ));
+        buf.clear();
+        let (text, _) = read_text(&mut reader, &mut buf, &limits).unwrap();
+        assert_eq!(text, "éé");
+    }
+
+    #[test]
+    fn test_read_xhtml_content_truncates_over_the_limit() {
+        let xml = "<content type=\"xhtml\"><div>éééééé</div></content>".as_bytes();
+        let mut reader = XmlReader::new(xml);
+        let mut buf = Vec::new();
+        advance_past_start_xhtml(&mut reader, &mut buf);
+        let limits = ParserLimits {
+            max_text_length: 5,
+            ..ParserLimits::default()
+        };
+        assert_eq!(read_xhtml_content(&mut reader, &mut buf, &limits), "éé");
+        let mut feed = ParsedFeed::new();
+        reader.report_defects(&mut feed);
+        assert!(feed.bozo);
     }
 
     #[test]
@@ -1754,7 +1880,7 @@ mod tests {
         let mut reader = XmlReader::new(&xml[..]);
         let mut buf = Vec::new();
         advance_past_start_xhtml(&mut reader, &mut buf);
-        let result = read_xhtml_content(&mut reader, &mut buf, &ParserLimits::default()).unwrap();
+        let result = read_xhtml_content(&mut reader, &mut buf, &ParserLimits::default());
         assert_eq!(result, "<p>Hello <b>world</b></p>");
         assert!(!reader.missing_xhtml_div());
     }
@@ -1765,7 +1891,7 @@ mod tests {
         let mut reader = XmlReader::new(&xml[..]);
         let mut buf = Vec::new();
         advance_past_start_xhtml(&mut reader, &mut buf);
-        let result = read_xhtml_content(&mut reader, &mut buf, &ParserLimits::default()).unwrap();
+        let result = read_xhtml_content(&mut reader, &mut buf, &ParserLimits::default());
         assert!(!result.contains("<div"), "outer <div> must be stripped");
         assert!(!reader.missing_xhtml_div());
     }
@@ -1777,7 +1903,7 @@ mod tests {
         let mut reader = XmlReader::new(&xml[..]);
         let mut buf = Vec::new();
         advance_past_start_xhtml(&mut reader, &mut buf);
-        let result = read_xhtml_content(&mut reader, &mut buf, &ParserLimits::default()).unwrap();
+        let result = read_xhtml_content(&mut reader, &mut buf, &ParserLimits::default());
         assert_eq!(result, "");
         assert!(!reader.missing_xhtml_div());
     }
@@ -1789,18 +1915,18 @@ mod tests {
         let mut reader = XmlReader::new(&xml[..]);
         let mut buf = Vec::new();
         advance_past_start_xhtml(&mut reader, &mut buf);
-        let result = read_xhtml_content(&mut reader, &mut buf, &ParserLimits::default()).unwrap();
+        let result = read_xhtml_content(&mut reader, &mut buf, &ParserLimits::default());
         assert_eq!(result, "");
         assert!(reader.missing_xhtml_div());
     }
 
     #[test]
     fn test_read_xhtml_content_xml_error_is_not_a_missing_wrapper() {
-        let xml = b"<content type=\"xhtml\"></bogus></content>";
+        let xml = b"<content type=\"xhtml\"><!-- unterminated";
         let mut reader = XmlReader::new(&xml[..]);
         let mut buf = Vec::new();
         advance_past_start_xhtml(&mut reader, &mut buf);
-        let result = read_xhtml_content(&mut reader, &mut buf, &ParserLimits::default()).unwrap();
+        let result = read_xhtml_content(&mut reader, &mut buf, &ParserLimits::default());
         assert_eq!(result, "");
         assert!(!reader.missing_xhtml_div());
         let mut feed = ParsedFeed::new();
@@ -1819,7 +1945,7 @@ mod tests {
         let mut reader = XmlReader::new(&xml[..]);
         let mut buf = Vec::new();
         advance_past_start_xhtml(&mut reader, &mut buf);
-        let result = read_xhtml_content(&mut reader, &mut buf, &ParserLimits::default()).unwrap();
+        let result = read_xhtml_content(&mut reader, &mut buf, &ParserLimits::default());
         assert!(result.contains("<ul>"));
         assert!(result.contains("<li>A</li>"));
         assert!(result.contains("<li>B</li>"));
@@ -1834,7 +1960,7 @@ mod tests {
         let mut reader = XmlReader::new(&xml[..]);
         let mut buf = Vec::new();
         advance_past_start_xhtml(&mut reader, &mut buf);
-        let result = read_xhtml_content(&mut reader, &mut buf, &ParserLimits::default()).unwrap();
+        let result = read_xhtml_content(&mut reader, &mut buf, &ParserLimits::default());
         assert!(!reader.missing_xhtml_div());
         assert!(
             result.contains("&amp;"),
@@ -1857,7 +1983,7 @@ mod tests {
         let mut reader = XmlReader::new(&xml[..]);
         let mut buf = Vec::new();
         advance_past_start_xhtml(&mut reader, &mut buf);
-        let result = read_xhtml_content(&mut reader, &mut buf, &ParserLimits::default()).unwrap();
+        let result = read_xhtml_content(&mut reader, &mut buf, &ParserLimits::default());
         assert!(!reader.missing_xhtml_div());
         assert!(
             result.contains("it's a"),

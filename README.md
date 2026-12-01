@@ -151,11 +151,11 @@ use feedparser_rs::{parse_with_options, ParseOptions, ParserLimits};
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let xml = b"<rss version=\"2.0\"><channel><title>Example</title></channel></rss>";
 
-    let options = ParseOptions {
-        sanitize_html: false, // Trust this feed source
-        resolve_relative_uris: true,
-        limits: ParserLimits::strict(),
-    };
+    // `ParseOptions` and `ParserLimits` are #[non_exhaustive]: build them with `with_*`
+    let options = ParseOptions::default()
+        .with_sanitize_html(false) // Trust this feed source
+        .with_resolve_relative_uris(true)
+        .with_limits(ParserLimits::strict().with_max_entries(500));
 
     let feed = parse_with_options(xml, &options)?;
     Ok(())
@@ -201,8 +201,8 @@ console.log(feed.version);  // 'rss20'
 console.log(feed.feed.title);
 console.log(feed.entries.length);
 
-// Fetch from URL (synchronous)
-const remoteFeed = parseUrl('https://example.com/feed.xml');
+// Fetch from URL (returns a Promise; runs off the event loop)
+const remoteFeed = await parseUrl('https://example.com/feed.xml');
 ```
 
 See [Node.js API documentation](crates/feedparser-rs-node/README.md) for complete reference.

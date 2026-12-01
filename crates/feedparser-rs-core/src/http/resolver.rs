@@ -8,8 +8,8 @@
 //! resolved socket address and drops any that are unsafe, closing that gap
 //! at connect time rather than at URL-parse time.
 
-use crate::error::FeedError;
-use crate::util::ssrf::validate_ip_addr;
+use super::FetchError;
+use crate::util::ssrf::{SsrfRejection, validate_ip_addr};
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use std::net::{SocketAddr, ToSocketAddrs};
 
@@ -46,11 +46,8 @@ impl Resolve for SsrfSafeResolver {
             let safe_addrs = filter_safe_addrs(addrs);
 
             if safe_addrs.is_empty() {
-                return Err(Box::new(FeedError::Http {
-                    message: format!(
-                        "DNS resolution for '{host}' returned no public IP addresses \
-                         (possible DNS rebinding attempt)"
-                    ),
+                return Err(Box::new(FetchError::BlockedAddress {
+                    reason: SsrfRejection::NoPublicAddress { host },
                 })
                     as Box<dyn std::error::Error + Send + Sync>);
             }

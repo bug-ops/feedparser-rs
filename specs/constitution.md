@@ -77,8 +77,15 @@ RUSTFLAGS="-D warnings" RUSTDOCFLAGS="--deny rustdoc::broken_intra_doc_links" ca
 ```
 
 CI (`.github/workflows/ci.yml`) additionally runs `cargo deny`, doctests, Python tests,
-Node.js tests, generated-binding drift check, coverage and an MSRV check. Rust tests run on
+Node.js tests, generated-binding drift check, coverage, an MSRV check and, on pull requests,
+a `semver` job. Rust tests run on
 Linux, macOS and Windows. Fuzzing runs in a separate, non-required workflow ([[safety/spec]]).
+
+The `semver` job runs `cargo semver-checks check-release -p feedparser-rs` against the pull
+request's base commit. The release type is `minor` without the `breaking-change` label (API may be
+added, not broken) and `major` with it (cargo-semver-checks calls a breaking release major even
+before 1.0.0). `ci.yml` also reacts to `unlabeled` events and `semver` is part of `ci-success`
+(#637). The `breaking-change` label must exist in the repository.
 
 Workflows pin every action to a full commit SHA with a version comment. The jobs of `ci.yml` and
 the Copilot setup workflow save Rust caches only on `main`.
@@ -91,7 +98,10 @@ build caches. Dependabot waits 7 days before version updates in every ecosystem.
 `release.yml` grants `contents: read` at the top level. Only the jobs that publish with trusted
 publishing get `id-token: write` (crates.io, PyPI, npm) and only the GitHub release job gets
 `contents: write`. The npm publish job installs an exact npm version (11.21.3; trusted publishing
-needs 11.5.1 or later), which Dependabot does not track.
+needs 11.5.1 or later), which Dependabot does not track. The job asserts the five native
+binaries, packs and installs the tarball in a clean directory, loads it, and publishes that same
+tarball; run steps use `shell: bash` so `pipefail` applies ([[node-bindings/spec]] NFR-POR-001,
+#628, #629).
 
 Every workflow checkout sets `persist-credentials: false`, and the npm publish job installs no
 dependencies while it holds the OIDC grant (#625, #626).

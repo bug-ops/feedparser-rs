@@ -2,7 +2,9 @@ pub mod atom;
 mod common;
 mod context;
 mod detect;
+mod itunes;
 pub mod json;
+mod media;
 pub mod namespace_detection;
 pub mod rss;
 pub mod rss10;
@@ -98,10 +100,7 @@ pub fn parse_with_limits(data: &[u8], limits: crate::ParserLimits) -> Result<Par
 /// use feedparser_rs::{parse_with_options, ParseOptions};
 ///
 /// // Trust the feed source and skip sanitization
-/// let options = ParseOptions {
-///     sanitize_html: false,
-///     ..ParseOptions::default()
-/// };
+/// let options = ParseOptions::default().with_sanitize_html(false);
 /// let xml = b"<rss version=\"2.0\"><channel><title>Test</title></channel></rss>";
 /// let feed = parse_with_options(xml, &options).unwrap();
 /// ```

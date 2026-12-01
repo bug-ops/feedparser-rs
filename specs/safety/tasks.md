@@ -30,6 +30,9 @@ related:
 - [x] T013: Per-document budget for JSON Feed extension values (FR-006, FR-011) (#617)
 - [x] T014: Byte-accurate `max_text_length` and `max_attribute_length` truncation (FR-006) (#618)
 
+- [x] T015: `ParserLimits` and `ParseOptions` builders, limits in both bindings (FR-012) (#633)
+- [x] T016: Resynchronise on mismatched end tags (FR-013) (#641)
+
 ## Open
 
 - [ ] T010: Count limit for GeoRSS and GML points (#596)

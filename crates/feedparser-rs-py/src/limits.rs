@@ -1,135 +1,71 @@
 use feedparser_rs::ParserLimits as CoreParserLimits;
 use pyo3::prelude::*;
 
-/// Resource limits for feed parsing (`DoS` protection)
-#[pyclass(name = "ParserLimits", module = "feedparser_rs", from_py_object)]
-#[derive(Clone)]
-#[expect(
-    clippy::struct_field_names,
-    reason = "field names mirror the public Python attributes"
-)]
-pub struct PyParserLimits {
-    max_feed_size_bytes: usize,
-    max_entries: usize,
-    max_links_per_feed: usize,
-    max_links_per_entry: usize,
-    max_authors: usize,
-    max_contributors: usize,
-    max_tags: usize,
-    max_content_blocks: usize,
-    max_enclosures: usize,
-}
-
-#[pymethods]
-impl PyParserLimits {
-    #[new]
-    #[pyo3(signature = (
-        max_feed_size_bytes=100_000_000,
-        max_entries=10_000,
-        max_links_per_feed=100,
-        max_links_per_entry=50,
-        max_authors=20,
-        max_contributors=20,
-        max_tags=100,
-        max_content_blocks=10,
-        max_enclosures=20
-    ))]
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "each parameter is a keyword argument of `ParserLimits()`"
-    )]
-    const fn new(
-        max_feed_size_bytes: usize,
-        max_entries: usize,
-        max_links_per_feed: usize,
-        max_links_per_entry: usize,
-        max_authors: usize,
-        max_contributors: usize,
-        max_tags: usize,
-        max_content_blocks: usize,
-        max_enclosures: usize,
-    ) -> Self {
-        Self {
-            max_feed_size_bytes,
-            max_entries,
-            max_links_per_feed,
-            max_links_per_entry,
-            max_authors,
-            max_contributors,
-            max_tags,
-            max_content_blocks,
-            max_enclosures,
+macro_rules! define_py_limits {
+    ($($(#[doc = $doc:literal])* $field:ident, $setter:ident = $default:expr;)+) => {
+        /// Resource limits for feed parsing (`DoS` protection)
+        ///
+        /// Every limit is a keyword-only argument; an omitted one keeps the core default.
+        #[pyclass(name = "ParserLimits", module = "feedparser_rs", from_py_object)]
+        #[derive(Clone)]
+        pub struct PyParserLimits {
+            inner: CoreParserLimits,
         }
-    }
 
-    #[getter]
-    const fn max_feed_size_bytes(&self) -> usize {
-        self.max_feed_size_bytes
-    }
+        #[pymethods]
+        impl PyParserLimits {
+            #[new]
+            #[pyo3(signature = (*, $($field = None),+))]
+            #[expect(
+                clippy::too_many_arguments,
+                reason = "each parameter is a keyword argument of `ParserLimits()`"
+            )]
+            fn new($($field: Option<usize>),+) -> Self {
+                let mut inner = CoreParserLimits::default();
+                $(
+                    if let Some(value) = $field {
+                        inner.$field = value;
+                    }
+                )+
+                Self { inner }
+            }
 
-    #[getter]
-    const fn max_entries(&self) -> usize {
-        self.max_entries
-    }
+            /// Limits for resource-constrained environments and untrusted feeds
+            #[staticmethod]
+            const fn strict() -> Self {
+                Self { inner: CoreParserLimits::strict() }
+            }
 
-    #[getter]
-    const fn max_links_per_feed(&self) -> usize {
-        self.max_links_per_feed
-    }
+            /// Limits for trusted feeds with large data volumes
+            #[staticmethod]
+            const fn permissive() -> Self {
+                Self { inner: CoreParserLimits::permissive() }
+            }
 
-    #[getter]
-    const fn max_links_per_entry(&self) -> usize {
-        self.max_links_per_entry
-    }
+            $(
+                $(#[doc = $doc])*
+                #[getter]
+                const fn $field(&self) -> usize {
+                    self.inner.$field
+                }
+            )+
 
-    #[getter]
-    const fn max_authors(&self) -> usize {
-        self.max_authors
-    }
-
-    #[getter]
-    const fn max_contributors(&self) -> usize {
-        self.max_contributors
-    }
-
-    #[getter]
-    const fn max_tags(&self) -> usize {
-        self.max_tags
-    }
-
-    #[getter]
-    const fn max_content_blocks(&self) -> usize {
-        self.max_content_blocks
-    }
-
-    #[getter]
-    const fn max_enclosures(&self) -> usize {
-        self.max_enclosures
-    }
-
-    fn __repr__(&self) -> String {
-        format!(
-            "ParserLimits(max_feed_size_bytes={}, max_entries={})",
-            self.max_feed_size_bytes, self.max_entries
-        )
-    }
+            fn __repr__(&self) -> String {
+                let parts = [
+                    $(format!(concat!(stringify!($field), "={}"), self.inner.$field)),+
+                ];
+                format!("ParserLimits({})", parts.join(", "))
+            }
+        }
+    };
 }
+
+feedparser_rs::__parser_limit_fields!(define_py_limits);
 
 impl PyParserLimits {
     /// Convert to core `ParserLimits`
-    pub(crate) fn to_core_limits(&self) -> CoreParserLimits {
-        CoreParserLimits {
-            max_feed_size_bytes: self.max_feed_size_bytes,
-            max_entries: self.max_entries,
-            max_links_per_feed: self.max_links_per_feed,
-            max_links_per_entry: self.max_links_per_entry,
-            max_authors: self.max_authors,
-            max_contributors: self.max_contributors,
-            max_tags: self.max_tags,
-            max_content_blocks: self.max_content_blocks,
-            max_enclosures: self.max_enclosures,
-            ..CoreParserLimits::default()
-        }
+    pub(crate) const fn to_core_limits(&self) -> CoreParserLimits {
+        self.inner
     }
 }
 
@@ -138,64 +74,30 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_parser_limits_defaults() {
-        let limits = PyParserLimits::new(100_000_000, 10_000, 100, 50, 20, 20, 100, 10, 20);
-
-        assert_eq!(limits.max_feed_size_bytes(), 100_000_000);
-        assert_eq!(limits.max_entries(), 10_000);
-        assert_eq!(limits.max_links_per_feed(), 100);
-        assert_eq!(limits.max_links_per_entry(), 50);
-        assert_eq!(limits.max_authors(), 20);
-        assert_eq!(limits.max_contributors(), 20);
-        assert_eq!(limits.max_tags(), 100);
-        assert_eq!(limits.max_content_blocks(), 10);
-        assert_eq!(limits.max_enclosures(), 20);
+    fn omitted_arguments_equal_the_core_defaults() {
+        let limits = PyParserLimits {
+            inner: CoreParserLimits::default(),
+        };
+        assert_eq!(limits.to_core_limits(), CoreParserLimits::default());
+        assert_eq!(limits.max_feed_size_bytes(), 104_857_600);
     }
 
     #[test]
-    fn test_parser_limits_custom() {
-        let limits = PyParserLimits::new(50_000_000, 5_000, 50, 25, 10, 10, 50, 5, 10);
-
-        assert_eq!(limits.max_feed_size_bytes(), 50_000_000);
-        assert_eq!(limits.max_entries(), 5_000);
-        assert_eq!(limits.max_links_per_feed(), 50);
-        assert_eq!(limits.max_links_per_entry(), 25);
-        assert_eq!(limits.max_authors(), 10);
-        assert_eq!(limits.max_contributors(), 10);
-        assert_eq!(limits.max_tags(), 50);
-        assert_eq!(limits.max_content_blocks(), 5);
-        assert_eq!(limits.max_enclosures(), 10);
+    fn presets_equal_the_core_presets() {
+        assert_eq!(
+            PyParserLimits::strict().to_core_limits(),
+            CoreParserLimits::strict()
+        );
+        assert_eq!(
+            PyParserLimits::permissive().to_core_limits(),
+            CoreParserLimits::permissive()
+        );
     }
 
     #[test]
-    fn test_to_core_limits() {
-        let py_limits = PyParserLimits::new(50_000_000, 5_000, 50, 25, 10, 10, 50, 5, 10);
-
-        let core_limits = py_limits.to_core_limits();
-
-        assert_eq!(core_limits.max_feed_size_bytes, 50_000_000);
-        assert_eq!(core_limits.max_entries, 5_000);
-        assert_eq!(core_limits.max_links_per_feed, 50);
-        assert_eq!(core_limits.max_links_per_entry, 25);
-        assert_eq!(core_limits.max_authors, 10);
-        assert_eq!(core_limits.max_contributors, 10);
-        assert_eq!(core_limits.max_tags, 50);
-        assert_eq!(core_limits.max_content_blocks, 5);
-        assert_eq!(core_limits.max_enclosures, 10);
-        // Check default values
-        assert_eq!(core_limits.max_namespaces, 100);
-        assert_eq!(core_limits.max_nesting_depth, 100);
-        assert_eq!(core_limits.max_text_length, 10 * 1024 * 1024);
-        assert_eq!(core_limits.max_attribute_length, 64 * 1024);
-    }
-
-    #[test]
-    fn test_repr() {
-        let limits = PyParserLimits::new(100_000_000, 10_000, 100, 50, 20, 20, 100, 10, 20);
-
-        let repr = limits.__repr__();
-        assert!(repr.contains("ParserLimits"));
-        assert!(repr.contains("100000000"));
-        assert!(repr.contains("10000"));
+    fn repr_lists_every_field() {
+        let repr = PyParserLimits::strict().__repr__();
+        assert!(repr.starts_with("ParserLimits(max_entries=1000"));
+        assert!(repr.contains("max_json_extension_memory_bytes="));
     }
 }

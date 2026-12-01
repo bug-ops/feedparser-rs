@@ -107,7 +107,32 @@ if feed2.status == Some(304) {
 > [!TIP]
 > Use conditional GET with ETag/Last-Modified to minimize bandwidth when polling feeds.
 
-The decompressed response body is capped: 100 MB for `parse_url`, and `max_feed_size_bytes` for `parse_url_with_limits` and `parse_url_with_options`. A larger body returns `FeedError::Http`. When you use `FeedHttpClient` directly, set the cap with `with_max_body_size` (default 100 MB).
+The decompressed response body is capped: 100 MB for `parse_url`, and `max_feed_size_bytes` for `parse_url_with_limits` and `parse_url_with_options`. A larger body returns `FeedError::Fetch(FetchError::BodyTooLarge { .. })`. When you use `FeedHttpClient` directly, set the cap with `with_max_body_size` (default 100 MB).
+
+### Fetch errors
+
+A failed fetch returns `FeedError::Fetch`, which wraps a typed `feedparser_rs::http::FetchError`. Match on it to tell a missing feed from a blocked address or a flaky network:
+
+```rust
+use feedparser_rs::{parse_url, FeedError};
+use feedparser_rs::http::FetchError;
+
+match parse_url("https://example.com/feed.xml", None, None, None) {
+    Ok(feed) => println!("{} entries", feed.entries.len()),
+    Err(FeedError::Fetch(FetchError::Status { status, url })) => {
+        eprintln!("server answered {status} for {url}");
+    }
+    Err(FeedError::Fetch(FetchError::BlockedAddress { reason })) => {
+        eprintln!("rejected by SSRF protection: {reason}");
+    }
+    Err(FeedError::Fetch(FetchError::BodyTooLarge { limit })) => {
+        eprintln!("body exceeds {limit} bytes");
+    }
+    Err(other) => eprintln!("failed: {other}"),
+}
+```
+
+`FetchError` has the variants `Status` (4xx/5xx, with `HttpStatus` and the final URL), `BlockedAddress` (carries a `SsrfRejection`), `TooManyRedirects`, `BodyTooLarge`, `InvalidHeader`, `InvalidUrl` and `Transport` (`TransportError::is_timeout()` reports timeouts). `FeedError` and `FetchError` are `#[non_exhaustive]`, so keep a catch-all arm.
 
 To disable HTTP support and reduce dependencies:
 
@@ -182,15 +207,20 @@ To prevent resource exhaustion (DoS protection), the parser enforces configurabl
 ```rust
 use feedparser_rs::{parse_with_limits, ParserLimits};
 
-let limits = ParserLimits {
-    max_entries: 100,
-    max_nesting_depth: 20,
-    ..Default::default()
-};
+let xml = "<rss version=\"2.0\"><channel><title>Example</title></channel></rss>";
+
+// ParserLimits is #[non_exhaustive]: start from a preset and chain `with_*` builders
+let limits = ParserLimits::default()
+    .with_max_entries(100)
+    .with_max_nesting_depth(20);
 
 let feed = parse_with_limits(xml.as_bytes(), limits)?;
 # Ok::<(), feedparser_rs::FeedError>(())
 ```
+
+Every limit has a matching `with_<limit>` builder. Struct literals such as `ParserLimits { max_entries: 100, ..Default::default() }` no longer compile outside the crate, because the public data types are `#[non_exhaustive]`; use the builders and `new(..)` constructors instead, so new fields do not break your code.
+
+In XML, text longer than `max_text_length` is truncated at a character boundary and sets `bozo = true`; it is no longer dropped.
 
 Input larger than `max_feed_size_bytes` returns an error before decoding. Most collections, such as links, authors, tags, content blocks and enclosures, are truncated at a `ParserLimits` count, in XML and JSON Feed alike.
 
@@ -212,11 +242,10 @@ use feedparser_rs::{parse_with_options, ParseOptions, ParserLimits};
 
 let xml = b"<rss version=\"2.0\"><channel><title>Trusted Feed</title></channel></rss>";
 
-let options = ParseOptions {
-    sanitize_html: false, // Trust this feed source; skips the sanitizer pass
-    resolve_relative_uris: true,
-    limits: ParserLimits::strict(),
-};
+let options = ParseOptions::default()
+    .with_sanitize_html(false) // Trust this feed source; skips the sanitizer pass
+    .with_resolve_relative_uris(true)
+    .with_limits(ParserLimits::strict());
 
 let feed = parse_with_options(xml, &options)?;
 # Ok::<(), feedparser_rs::FeedError>(())

@@ -175,8 +175,8 @@ fn empty_rss_item_elements_keep_or_yield_to_values() -> Result<()> {
 fn content_around_the_xhtml_wrapper_is_kept_and_sets_bozo() -> Result<()> {
     for (body, kept) in [
         ("lost text<div>x</div>", "lost text<div>x</div>"),
-        // The sanitizer reads `<div />` as HTML does, as an opening tag.
-        ("<div/><p>y</p>", "<div><p>y</p></div>"),
+        // #640: a self-closed element is written as an empty pair, not left to the sanitizer.
+        ("<div/><p>y</p>", "<div></div><p>y</p>"),
         ("<div>x</div>tail", "<div>x</div>tail"),
         ("<div>a</div><div>b</div>", "<div>a</div><div>b</div>"),
         ("Hello <b>World</b> again", "Hello <b>World</b> again"),

@@ -65,9 +65,11 @@ report true; any other value reports no value.
 ### FR-003
 
 WHEN iTunes `subtitle` or `summary` are non-empty THE SYSTEM SHALL promote them to the common
-`subtitle` and `summary`, independently of element order. In RSS 2.0 a channel `itunes:image`
-overrides `image`, and the author falls back to `itunes:owner` name, then `itunes:author`, when
-`managingEditor` is absent.
+`subtitle` and `summary`, independently of element order. In RSS 2.0 and Atom a channel `itunes:image`
+overrides `image`, and the feed author falls back, post-parse and shared by both dialects, to the
+native author, then the `itunes:owner` name, then `itunes:author` (#631); the owner fills
+`publisher_detail` only when it is unset. An Atom feed does not copy `itunes:summary` into
+`subtitle` when no subtitle exists (#632).
 
 **Priority**: should
 
@@ -147,6 +149,14 @@ FR-019 for `title`, `author`, `subtitle`, `summary` and `episodeType`. WHEN iTun
 
 **Priority**: must
 
+### FR-013
+
+WHEN an item or entry has a non-blank `itunes:image` `href` THE SYSTEM SHALL set `Entry.image`
+from it (trimmed); a blank `href` never replaces an earlier image. The enclosure link stays
+([[json-feed/spec]] FR-003 sets the same field from a JSON Feed `image`) (#635).
+
+**Priority**: must
+
 ## 4. Non-Functional Requirements
 
 ### NFR-REL-001
@@ -168,11 +178,13 @@ time_splits }`, `PodcastValueTimeSplit`, `PodcastChat { server, protocol, accoun
 | Non-canonical prefix bound to another URI | Ignored |
 | Longer name sharing a known prefix, such as `podcast:guidance` | Not read as `guid` |
 | Self-closing `podcast:person` | Ignored |
+| Empty feed-level iTunes text element | Keeps the earlier value ([[core-parsing/spec]] FR-019, #639) |
+| `itunes:category` without `text` | Ignored in RSS and Atom |
 
 ## 7. Success Criteria
 
 `test_podcast_namespace.rs`, `test_acceptance_podcast_ns.rs`, `test_podcast_stream_position.rs`,
-`test_itunes_category_limit.rs`, `test_nested_text_and_empty_values.rs`, parser unit tests and the binding tests pass.
+`test_itunes_category_limit.rs`, `test_631_atom_itunes_author.rs`, `test_635_entry_image.rs`, `test_nested_text_and_empty_values.rs`, parser unit tests and the binding tests pass.
 
 ## 8. Agent Boundaries
 
@@ -188,8 +200,7 @@ time_splits }`, `PodcastValueTimeSplit`, `PodcastChat { server, protocol, accoun
 
 ## 9. Known Discrepancies and Open Items
 
-- `parse_itunes_category` exceeds the 100-line function limit (#592).
-- Empty feed-level iTunes text elements still overwrite earlier values (#639).
+- `parse_itunes_category` (now in `parser/itunes.rs`) exceeds the 100-line function limit (#592).
 - `podcast:funding` messages and `podcast:soundbite` titles end at the first child element (#622).
 - The draft required a childless split to be kept; the self-closing form is dropped.
 - The draft's open questions are resolved: `f64` fields; limits `max_podcast_chat` and

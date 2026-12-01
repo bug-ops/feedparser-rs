@@ -276,21 +276,54 @@ jobs:
           path: crates/feedparser-rs-node/artifacts
           pattern: npm-*
           merge-multiple: false
-      - name: Prepare artifacts for napi
+      - name: Collect native binaries
         working-directory: crates/feedparser-rs-node
+        shell: bash
         run: |
-          # Copy artifacts to root (where napi expects them)
           find artifacts -name "*.node" -exec cp {} . \;
-          ls -lh *.node || echo "No .node files found"
+          expected="feedparser-rs.darwin-arm64.node feedparser-rs.darwin-x64.node feedparser-rs.linux-arm64-gnu.node feedparser-rs.linux-x64-gnu.node feedparser-rs.win32-x64-msvc.node"
+          actual="$(find . -maxdepth 1 -name '*.node' -printf '%f\n' | sort | tr '\n' ' ' | sed 's/ $//')"
+          if [ "$actual" != "$expected" ]; then
+            echo "::error::unexpected native binaries: [$actual], expected: [$expected]"
+            exit 1
+          fi
+          ls -lh ./*.node
+      - name: Pack
+        working-directory: crates/feedparser-rs-node
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/npm-pack"
+          npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP/npm-pack"
+          tarball="$(ls "$RUNNER_TEMP"/npm-pack/*.tgz)"
+          count="$(tar -tzf "$tarball" | grep -c '^package/feedparser-rs\..*\.node$' || true)"
+          if [ "$count" -ne 5 ]; then
+            echo "::error::tarball holds $count native binaries, expected 5"
+            tar -tzf "$tarball"
+            exit 1
+          fi
+      - name: Install the tarball in a clean directory and load it
+        shell: bash
+        run: |
+          tarball="$(ls "$RUNNER_TEMP"/npm-pack/*.tgz)"
+          smoke="$(mktemp -d)"
+          cd "$smoke"
+          npm init -y > /dev/null
+          npm install --ignore-scripts "$tarball"
+          node -e "
+            const assert = require('node:assert');
+            const feed = require('feedparser-rs').parse('<rss version=\"2.0\"><channel><title>Smoke</title></channel></rss>');
+            assert.strictEqual(feed.feed.title, 'Smoke');
+          "
       - name: Update npm for trusted publishing
         # Dependabot does not track this pin; trusted publishing needs npm >= 11.5.1
         run: npm install -g npm@11.21.3
       - name: Publish with provenance
-        working-directory: crates/feedparser-rs-node
+        shell: bash
         run: |
           echo "npm version: $(npm --version)"
-          npm publish --access public --ignore-scripts 2>&1 | tee /tmp/npm-publish.log || {
-            if grep -q "cannot publish over the previously published versions" /tmp/npm-publish.log; then
+          tarball="$(ls "$RUNNER_TEMP"/npm-pack/*.tgz)"
+          npm publish "$tarball" --access public --provenance --ignore-scripts 2>&1 | tee "$RUNNER_TEMP/npm-publish.log" || {
+            if grep -q "cannot publish over the previously published versions" "$RUNNER_TEMP/npm-publish.log"; then
               echo "Version already published, skipping"
             else
               exit 1

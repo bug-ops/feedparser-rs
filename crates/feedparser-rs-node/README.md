@@ -31,6 +31,8 @@ pnpm add feedparser-rs
 
 > **Important:** Requires Node.js 18 or later.
 
+The single `feedparser-rs` package contains the native binaries for every supported platform (macOS x64 and arm64, Linux x64 and arm64 glibc, Windows x64). There are no per-platform packages and no `optionalDependencies`, so installs work with `--omit=optional`, `--no-optional` and offline mirrors.
+
 ## Quick Start
 
 ```javascript
@@ -63,22 +65,22 @@ Fetch and parse feeds directly from URLs:
 ```javascript
 import { parseUrl } from 'feedparser-rs';
 
-const feed = parseUrl('https://example.com/feed.xml');
+const feed = await parseUrl('https://example.com/feed.xml');
 console.log(feed.feed.title);
 console.log(`Fetched ${feed.entries.length} entries`);
 
 // Subsequent fetch with conditional GET (uses ETag/Last-Modified)
-const feed2 = parseUrl('https://example.com/feed.xml', feed.etag, feed.modified);
+const feed2 = await parseUrl('https://example.com/feed.xml', feed.etag, feed.modified);
 if (feed2.status === 304) {
   console.log('Not modified, use cached version');
 }
 ```
 
-> **Important:** `parseUrl` is synchronous — it blocks the event loop for the duration of the HTTP request. Run it inside a worker thread if you need to avoid blocking on slow feeds.
+**Note:** `parseUrl` returns a `Promise`. The request runs on the libuv thread pool (default size 4, shared with `fs` and `dns`), so the event loop stays free while it is in flight. Four slow fetches in parallel occupy the whole pool and delay other `fs` and `dns` work; raise `UV_THREADPOOL_SIZE` before the process starts if you fetch many feeds concurrently.
 
 > **Tip:** `parseUrl` automatically handles compression (gzip, deflate, brotli) and follows redirects.
 
-The decompressed response body is capped at 100 MB, or at `maxSize` with `parseUrlWithOptions`. A larger body throws.
+The decompressed response body is capped at 100 MB, or at `limits.maxFeedSizeBytes` with `parseUrlWithOptions`. A larger body rejects the Promise.
 
 ### Parsing from Buffer
 
@@ -111,24 +113,30 @@ Like `parse`, with full control over parsing behavior via a `ParseOptions` objec
 
 ```typescript
 interface ParseOptions {
-  maxSize?: number;             // Maximum feed size in bytes (default: 100 MB)
+  limits?: ParserLimits;        // Resource limits; omitted fields keep the defaults
   sanitizeHtml?: boolean;       // Sanitize HTML-bearing fields (default: true)
   resolveRelativeUris?: boolean; // Resolve relative URLs against the feed's base URL (default: true)
 }
 ```
 
 ```javascript
-const feed = parseWithOptions(xml, { maxSize: 10_485_760, sanitizeHtml: false });
+const feed = parseWithOptions(xml, {
+  limits: { maxFeedSizeBytes: 10_485_760, maxEntries: 500 },
+  sanitizeHtml: false,
+});
 ```
+
+`ParserLimits` has one optional numeric field per limit, in camelCase: `maxEntries`, `maxFeedSizeBytes`, `maxTextLength`, `maxNestingDepth`, `maxLinksPerEntry`, and the per-collection and podcast limits. The complete list with defaults is in the generated [`index.d.ts`](index.d.ts). Each value must be an integer between 0 and 2^53-1; anything else throws an error with code `InvalidArg` that names the field.
+
+**Note:** `maxSize` was removed. Passing it throws `InvalidArg` instead of silently ignoring the cap. Use `limits.maxFeedSizeBytes`.
 
 > **Important:** All fields are optional and independently overridable; omitted fields keep
 > their default. `sanitizeHtml` defaults to `true` — disable it only for feed sources you fully
 > trust.
 
-### `parseUrl(url: string, etag?: string, modified?: string, userAgent?: string): ParsedFeed`
+### `parseUrl(url: string, etag?: string, modified?: string, userAgent?: string): Promise<ParsedFeed>`
 
-Fetch and parse a feed from an HTTP/HTTPS URL, with conditional GET support. **Synchronous**
-— blocks the event loop for the duration of the request.
+Fetch and parse a feed from an HTTP/HTTPS URL, with conditional GET support. Returns a `Promise` that resolves when the request completes; the request runs on the libuv thread pool.
 
 **Parameters:**
 - `url` - Feed URL to fetch
@@ -137,14 +145,14 @@ Fetch and parse a feed from an HTTP/HTTPS URL, with conditional GET support. **S
 - `userAgent` - Custom `User-Agent` header
 
 **Returns:**
-- `ParsedFeed` object with HTTP metadata (`status`, `href`, `etag`, `modified`, `headers`) populated. On a `304 Not Modified` response, `entries` is empty and `status` is `304`.
+- A `Promise` of a `ParsedFeed` object with HTTP metadata (`status`, `href`, `etag`, `modified`, `headers`) populated. On a `304 Not Modified` response, `entries` is empty and `status` is `304`.
 
 > **Note:** Only available when the `http` Cargo feature is enabled (the default for the published npm package).
 
-### `parseUrlWithOptions(url: string, etag?: string, modified?: string, userAgent?: string, options?: ParseOptions): ParsedFeed`
+### `parseUrlWithOptions(url: string, etag?: string, modified?: string, userAgent?: string, options?: ParseOptions): Promise<ParsedFeed>`
 
 Like `parseUrl`, with full control over parsing behavior via the same `ParseOptions` object as
-`parseWithOptions` above (`maxSize`, `sanitizeHtml`, `resolveRelativeUris`).
+`parseWithOptions` above (`limits`, `sanitizeHtml`, `resolveRelativeUris`). An invalid `limits` value rejects the Promise with code `InvalidArg`.
 
 ### `detectFormat(source: Buffer | string): string`
 
@@ -231,6 +239,7 @@ interface Entry {
   tags: Tag[];
   enclosures: Enclosure[];
   mediaTitle?: string;
+  image?: Image;              // Entry image: itunes:image href or JSON Feed item `image`
   itunes?: ItunesEntryMeta;   // Episode duration, explicit, image, episode/season number
   podcast?: PodcastEntryMeta; // Podcast 2.0: transcripts, chapters, soundbites, persons
   jsonExtensions: Record<string, unknown>;  // JSON Feed `_`-prefixed custom objects; empty for RSS/Atom
@@ -262,7 +271,7 @@ Some operations throw errors for catastrophic failures (e.g., input exceeding si
 
 ```javascript
 try {
-  const feed = parseWithOptions(largeXml, { maxSize: 10 });
+  const feed = parseWithOptions(largeXml, { limits: { maxFeedSizeBytes: 10 } });
 } catch (err) {
   // err.code indicates the error category:
   // 'InvalidArg' = bad input (XML/JSON parse error, invalid URL, encoding error)
@@ -274,6 +283,34 @@ try {
   }
 }
 ```
+
+#### Fetch failures
+
+`parseUrl` and `parseUrlWithOptions` reject with an `Error` whose `name` is `FetchError`. Its `code` names the cause:
+
+| `code` | Cause | Extra properties |
+|--------|-------|------------------|
+| `ERR_HTTP_STATUS` | 4xx or 5xx response | `status`, `url` |
+| `ERR_BLOCKED_ADDRESS` | URL, redirect or resolved address rejected by SSRF protection | |
+| `ERR_TOO_MANY_REDIRECTS` | Redirect limit exceeded | |
+| `ERR_BODY_TOO_LARGE` | Body exceeded the size limit | `limit` (bytes) |
+| `ERR_INVALID_HEADER` | Invalid request header value | |
+| `ERR_INVALID_URL` | URL could not be parsed | |
+| `ERR_TRANSPORT` | Connection, TLS or timeout failure | `isTimeout` |
+
+```javascript
+try {
+  await parseUrl('https://example.com/feed.xml');
+} catch (err) {
+  if (err.name === 'FetchError' && err.code === 'ERR_HTTP_STATUS') {
+    console.error(`Server answered ${err.status} for ${err.url}`);
+  } else {
+    throw err;
+  }
+}
+```
+
+Other rejections, such as a parse failure or an invalid `limits` value, keep the `InvalidArg` and `GenericFailure` codes above.
 
 **Note:** The thrown `Error` object's `.code` property is a string (`'InvalidArg'` | `'GenericFailure'`). Use it to distinguish input validation errors from transient I/O failures when deciding whether to retry.
 
@@ -339,7 +376,7 @@ Benchmarks on Apple M1 Pro:
 
 ## Platform Support
 
-Pre-built binaries available for:
+Pre-built binaries for all of these platforms ship inside the one npm package:
 
 | Platform | Architecture |
 |----------|--------------|

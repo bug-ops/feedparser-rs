@@ -199,11 +199,9 @@ fn over_deep_inline_markup_keeps_later_items() -> Result<()> {
 
 #[test]
 fn text_and_skipped_elements_share_the_depth_limit() -> Result<()> {
-    let limits = ParserLimits {
-        max_nesting_depth: 6,
-        max_entries: 1,
-        ..ParserLimits::default()
-    };
+    let limits = ParserLimits::default()
+        .with_max_nesting_depth(6)
+        .with_max_entries(1);
     for element in ["title", "unknown"] {
         for (inner, too_deep) in [("<a>x</a>", false), ("<a><a>x</a></a>", true)] {
             let xml = format!(
@@ -289,10 +287,7 @@ fn lone_empty_dc_rights_records_presence() -> Result<()> {
 #[test]
 fn direct_text_at_the_nesting_limit_is_kept() -> Result<()> {
     // rss, channel, item and title are exactly four open elements.
-    let limits = ParserLimits {
-        max_nesting_depth: 4,
-        ..ParserLimits::default()
-    };
+    let limits = ParserLimits::default().with_max_nesting_depth(4);
     let xml = br#"<rss version="2.0"><channel><item><title>t</title></item></channel></rss>"#;
     let feed = parse_with_limits(xml, limits)?;
     assert!(!feed.bozo);

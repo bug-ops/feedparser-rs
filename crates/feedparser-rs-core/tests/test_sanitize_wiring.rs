@@ -219,10 +219,7 @@ const fn xss_rss_feed() -> &'static [u8] {
 
 #[test]
 fn test_sanitize_html_false_preserves_raw_html() {
-    let options = ParseOptions {
-        sanitize_html: false,
-        ..ParseOptions::default()
-    };
+    let options = ParseOptions::default().with_sanitize_html(false);
     let feed = parse_with_options(xss_rss_feed(), &options).unwrap();
     assert_eq!(
         feed.entries[0].summary.as_deref(),

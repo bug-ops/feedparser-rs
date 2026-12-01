@@ -29,11 +29,9 @@ fn test_dropped_extensions_are_not_materialized() -> Result<()> {
     let many: Vec<String> = (0..300)
         .map(|i| format!(r#""_x{i:03}":{}"#, zeros(10_000)))
         .collect();
-    let limits = ParserLimits {
-        max_text_length: CAP,
-        max_json_extensions: 2,
-        ..ParserLimits::default()
-    };
+    let limits = ParserLimits::default()
+        .with_max_text_length(CAP)
+        .with_max_json_extensions(2);
 
     // Within the default size cap, but far past its node cap.
     let dense = document(&format!(r#""_x":{}"#, zeros(5_000_000)));
@@ -44,10 +42,7 @@ fn test_dropped_extensions_are_not_materialized() -> Result<()> {
     let object = document(&format!(r#""_x":{{{}}}"#, keys.join(",")));
     // Every one-member object allocates a whole B-tree leaf.
     let tiny_objects = items(50, &format!("[{}]", vec![r#"{"a":0}"#; 1000].join(",")));
-    let small_budget = ParserLimits {
-        max_json_extension_memory_bytes: 4 * MIB,
-        ..ParserLimits::default()
-    };
+    let small_budget = ParserLimits::default().with_max_json_extension_memory_bytes(4 * MIB);
 
     for (data, limits, kept, peak_limit) in [
         (oversized, limits, 0, 8 * MIB),

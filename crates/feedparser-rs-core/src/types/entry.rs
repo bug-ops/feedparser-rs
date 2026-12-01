@@ -1,6 +1,6 @@
 use super::{
     common::{
-        Content, Enclosure, Link, MediaContent, MediaCopyright, MediaCredit, MediaRating,
+        Content, Enclosure, Image, Link, MediaContent, MediaCopyright, MediaCredit, MediaRating,
         MediaThumbnail, Person, Source, Tag, TextConstruct,
     },
     generics::LimitedCollectionExt,
@@ -12,6 +12,7 @@ use std::collections::HashMap;
 
 /// Feed entry/item
 #[derive(Debug, Clone, Default)]
+#[non_exhaustive]
 pub struct Entry {
     /// Unique entry identifier (stored inline for IDs ≤24 bytes)
     pub id: Option<super::common::SmallString>,
@@ -71,6 +72,8 @@ pub struct Entry {
     pub comments: Option<String>,
     /// Source feed reference
     pub source: Option<Source>,
+    /// Entry-level image: item or entry `itunes:image` href, or a JSON Feed item `image`
+    pub image: Option<Image>,
     /// iTunes episode metadata (if present)
     pub itunes: Option<Box<ItunesEntryMeta>>,
     /// Dublin Core creator (author fallback) - stored inline for names ≤24 bytes

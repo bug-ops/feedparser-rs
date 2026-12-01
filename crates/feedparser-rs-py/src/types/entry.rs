@@ -7,7 +7,7 @@ use pyo3::types::PyDict;
 
 use super::common::dict_get;
 use super::common::{
-    PyContent, PyEnclosure, PyLink, PyPerson, PySource, PyTag, PyTextConstruct,
+    PyContent, PyEnclosure, PyImage, PyLink, PyPerson, PySource, PyTag, PyTextConstruct,
     json_extensions_to_py_dict,
 };
 use super::compat::entry_alias;
@@ -29,6 +29,7 @@ fn geo_location_to_py_dict(py: Python<'_>, geo: &CoreGeoLocation) -> PyResult<Py
         GeoType::Line => "LineString",
         GeoType::Polygon => "Polygon",
         GeoType::Box => "Box",
+        _ => "Unknown",
     };
     dict.set_item("type", type_str)?;
     if geo.geo_type == GeoType::Point {
@@ -120,6 +121,7 @@ impl PyEntry {
             K::Comments => self.comments().into_py_any(py),
             K::Source => self.source().into_py_any(py),
             K::Itunes => self.itunes().into_py_any(py),
+            K::Image => self.image().into_py_any(py),
             K::PodcastTranscripts => self.podcast_transcripts().into_py_any(py),
             K::PodcastPersons => self.podcast_persons().into_py_any(py),
             K::License => self.license().into_py_any(py),
@@ -367,6 +369,11 @@ impl PyEntry {
             .source
             .as_ref()
             .map(|s| PySource::from_core(s.clone()))
+    }
+
+    #[getter]
+    fn image(&self) -> Option<PyImage> {
+        self.inner.image.clone().map(PyImage::from_core)
     }
 
     #[getter]
@@ -680,10 +687,8 @@ mod tests {
     fn test_expired_some_is_exposed_by_attribute_and_dict_access() -> PyResult<()> {
         Python::initialize();
         Python::attach(|py| {
-            let core = CoreEntry {
-                expired: Some(Timestamp::constant(1_736_944_200, 123_000_000)),
-                ..CoreEntry::default()
-            };
+            let mut core = CoreEntry::default();
+            core.expired = Some(Timestamp::constant(1_736_944_200, 123_000_000));
             let entry = PyEntry::from_core(py, core)?;
             let expected = "2025-01-15T12:30:00.123+00:00";
 

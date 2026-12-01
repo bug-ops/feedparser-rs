@@ -51,10 +51,11 @@ parsed as already decoded text ([[core-parsing/spec]] FR-016).
 
 ### FR-003
 
-WHEN `ParserLimits(...)` is constructed THE SYSTEM SHALL accept `max_feed_size_bytes`
-(default 100000000), `max_entries`, `max_links_per_feed`, `max_links_per_entry`, `max_authors`,
-`max_contributors`, `max_tags`, `max_content_blocks`, `max_enclosures`; all other limits take
-core defaults.
+WHEN `ParserLimits(...)` is constructed THE SYSTEM SHALL accept every core limit (29 in all) as a
+keyword-only argument (`ParserLimits(*, max_feed_size_bytes=None, max_entries=None, ...)`); an
+omitted one takes the core default (`max_feed_size_bytes` 104857600, was 100000000). Each limit is
+a read-only getter, and the static methods `strict()` and `permissive()` return the core profiles
+(#633).
 
 **Priority**: must
 
@@ -76,8 +77,12 @@ WHEN a date field is read THE SYSTEM SHALL return the raw feed string for `publi
 
 ### FR-006
 
-WHEN the core returns an error THE SYSTEM SHALL raise `ValueError` for XML, format, encoding,
-JSON and URL errors, and `RuntimeError` for I/O, HTTP and unknown errors.
+WHEN the core returns an error THE SYSTEM SHALL raise `ValueError` for XML, format and encoding errors, and `RuntimeError` for I/O and unknown errors. A fetch failure raises
+`FetchError` (a `RuntimeError` subclass, so existing handlers keep working) or one of its
+subclasses: `HTTPStatusError` (`status`, `url`), `BlockedAddressError`, `TooManyRedirectsError`,
+`BodyTooLargeError` (`limit`), `InvalidHeaderError`, `InvalidURLError`, `TransportError`
+(`is_timeout`). `status` and `url` default to `None` on the base class; all classes are exported
+from `feedparser_rs` ([[http-fetching/spec]] FR-008, #634).
 
 **Priority**: must
 
@@ -93,6 +98,22 @@ WHEN a non-URL source exceeds `max_feed_size_bytes` THE SYSTEM SHALL raise `Valu
 ("...exceeds maximum...") before copying it: a `str` longer in code points than the limit, or any
 other sized object whose `len()` exceeds it. `str` and `bytes` are borrowed, and the core checks
 their byte length. URL strings are not subject to this check.
+
+**Priority**: must
+
+### FR-009
+
+WHEN `parse*` or `parse_url*` calls into the core THE SYSTEM SHALL release the GIL for the whole
+core call (`py.detach`); conversion to Python objects and error mapping run after re-attaching,
+so other threads keep running while a feed is parsed or fetched (#630).
+
+**Priority**: must
+
+### FR-010
+
+WHEN an entry has an image THE SYSTEM SHALL expose `entry.image` (`PyImage`, key `image`) and
+`entry.get("image")`. `PyImage.__eq__` equals a `dict` of its non-empty fields (so `== {"href": ...}`
+holds), which makes `PyImage` unhashable. `keys()` lists `image` only when the entry has one (#635).
 
 **Priority**: must
 
@@ -128,7 +149,7 @@ Wrapper classes mirroring the core types (`src/types/`).
 
 ## 7. Success Criteria
 
-`pytest` suite in `crates/feedparser-rs-py/tests/`, including `test_acceptance_str_input.py`, passes
+`pytest` suite in `crates/feedparser-rs-py/tests/`, including `test_acceptance_str_input.py`, `test_acceptance_630_gil.py`, `test_acceptance_633_limits.py`, `test_acceptance_634_fetch_errors.py` and `test_acceptance_635_entry_image.py`, passes
 in CI.
 
 ## 8. Agent Boundaries
@@ -145,6 +166,7 @@ in CI.
 ## 9. Known Discrepancies and Open Items
 
 - `parse_url` accepts no `limits`; use `parse_url_with_limits`.
+- `ParserLimits` is keyword-only: positional construction raises `TypeError`.
 - No stub file lists signatures. [NEEDS CLARIFICATION: the exact attribute set of each wrapper is
   not enumerated here; the source is authoritative.]
 - The crate does not build without the `http` feature (#565).

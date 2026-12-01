@@ -18,10 +18,7 @@ fn test_max_feed_size_bytes_returns_err() {
   </channel>
 </rss>"#;
 
-    let limits = ParserLimits {
-        max_feed_size_bytes: 10, // much smaller than the feed
-        ..Default::default()
-    };
+    let limits = ParserLimits::default().with_max_feed_size_bytes(10);
     let result = parse_with_limits(xml, limits);
     assert!(
         result.is_err(),
@@ -43,10 +40,7 @@ fn test_max_links_per_feed() {
   <link href="http://example.com/5" rel="alternate"/>
 </feed>"#;
 
-    let limits = ParserLimits {
-        max_links_per_feed: 2,
-        ..Default::default()
-    };
+    let limits = ParserLimits::default().with_max_links_per_feed(2);
     let feed = parse_with_limits(xml, limits).expect("parse failed");
     assert!(
         feed.feed.links.len() <= 2,
@@ -70,10 +64,7 @@ fn test_max_links_per_entry() {
   </entry>
 </feed>"#;
 
-    let limits = ParserLimits {
-        max_links_per_entry: 1,
-        ..Default::default()
-    };
+    let limits = ParserLimits::default().with_max_links_per_entry(1);
     let feed = parse_with_limits(xml, limits).expect("parse failed");
     assert!(!feed.entries.is_empty(), "should have one entry");
     let entry = &feed.entries[0];
@@ -104,10 +95,7 @@ fn test_max_authors() {
   </entry>
 </feed>"#;
 
-    let limits = ParserLimits {
-        max_authors: 2,
-        ..Default::default()
-    };
+    let limits = ParserLimits::default().with_max_authors(2);
     let feed = parse_with_limits(xml, limits).expect("parse failed");
     assert!(
         feed.feed.authors.len() <= 2,
@@ -140,10 +128,7 @@ fn test_max_contributors() {
   </entry>
 </feed>"#;
 
-    let limits = ParserLimits {
-        max_contributors: 1,
-        ..Default::default()
-    };
+    let limits = ParserLimits::default().with_max_contributors(1);
     let feed = parse_with_limits(xml, limits).expect("parse failed");
     assert!(
         feed.feed.contributors.len() <= 1,
@@ -177,10 +162,7 @@ fn test_max_tags() {
   </entry>
 </feed>"#;
 
-    let limits = ParserLimits {
-        max_tags: 2,
-        ..Default::default()
-    };
+    let limits = ParserLimits::default().with_max_tags(2);
     let feed = parse_with_limits(xml, limits).expect("parse failed");
     assert!(!feed.entries.is_empty(), "should have one entry");
     assert!(
@@ -206,10 +188,7 @@ fn test_max_content_blocks() {
   </entry>
 </feed>"#;
 
-    let limits = ParserLimits {
-        max_content_blocks: 1,
-        ..Default::default()
-    };
+    let limits = ParserLimits::default().with_max_content_blocks(1);
     let feed = parse_with_limits(xml, limits).expect("parse failed");
     assert!(!feed.entries.is_empty(), "should have one entry");
     assert!(
@@ -236,10 +215,7 @@ fn test_max_enclosures() {
   </channel>
 </rss>"#;
 
-    let limits = ParserLimits {
-        max_enclosures: 1,
-        ..Default::default()
-    };
+    let limits = ParserLimits::default().with_max_enclosures(1);
     let feed = parse_with_limits(xml, limits).expect("parse failed");
     assert!(!feed.entries.is_empty(), "should have one entry");
     assert!(
@@ -264,10 +240,7 @@ fn test_max_namespaces_is_configurable() {
   </channel>
 </rss>"#;
 
-    let limits = ParserLimits {
-        max_namespaces: 1,
-        ..Default::default()
-    };
+    let limits = ParserLimits::default().with_max_namespaces(1);
     let result = parse_with_limits(xml, limits);
     assert!(
         result.is_ok(),
@@ -290,10 +263,7 @@ fn test_max_text_length() {
 </rss>"#
     );
 
-    let limits = ParserLimits {
-        max_text_length: 50,
-        ..Default::default()
-    };
+    let limits = ParserLimits::default().with_max_text_length(50);
     let result = parse_with_limits(xml.as_bytes(), limits);
     // Exceeding max_text_length sets bozo=true (via error handler) or returns Err.
     if let Ok(feed) = result {
@@ -318,10 +288,7 @@ fn test_max_attribute_length() {
 </feed>"#
     );
 
-    let limits = ParserLimits {
-        max_attribute_length: 30,
-        ..Default::default()
-    };
+    let limits = ParserLimits::default().with_max_attribute_length(30);
     let feed = parse_with_limits(xml.as_bytes(), limits).expect("parse failed");
     // The link href should be truncated to at most max_attribute_length bytes.
     for link in &feed.feed.links {
@@ -356,10 +323,7 @@ fn test_max_podcast_soundbites_configurable() {
     }
     xml.push_str("</item></channel></rss>");
 
-    let limits = ParserLimits {
-        max_podcast_soundbites: 3,
-        ..Default::default()
-    };
+    let limits = ParserLimits::default().with_max_podcast_soundbites(3);
     let feed = parse_with_limits(xml.as_bytes(), limits).expect("parse failed");
     assert!(!feed.entries.is_empty());
     let podcast = feed.entries[0]
@@ -395,10 +359,7 @@ fn test_max_podcast_transcripts() {
     }
     xml.push_str("</item></channel></rss>");
 
-    let limits = ParserLimits {
-        max_podcast_transcripts: 2,
-        ..Default::default()
-    };
+    let limits = ParserLimits::default().with_max_podcast_transcripts(2);
     let feed = parse_with_limits(xml.as_bytes(), limits).expect("parse failed");
     assert!(!feed.entries.is_empty());
     let transcripts = &feed.entries[0].podcast_transcripts;
@@ -429,10 +390,7 @@ fn test_max_podcast_funding() {
     }
     xml.push_str("</channel></rss>");
 
-    let limits = ParserLimits {
-        max_podcast_funding: 2,
-        ..Default::default()
-    };
+    let limits = ParserLimits::default().with_max_podcast_funding(2);
     let feed = parse_with_limits(xml.as_bytes(), limits).expect("parse failed");
     let podcast = feed
         .feed
@@ -468,10 +426,7 @@ fn test_max_podcast_persons() {
     }
     xml.push_str("</item></channel></rss>");
 
-    let limits = ParserLimits {
-        max_podcast_persons: 2,
-        ..Default::default()
-    };
+    let limits = ParserLimits::default().with_max_podcast_persons(2);
     let feed = parse_with_limits(xml.as_bytes(), limits).expect("parse failed");
     assert!(!feed.entries.is_empty());
     let persons = &feed.entries[0].podcast_persons;
@@ -503,10 +458,7 @@ fn test_max_value_recipients() {
     }
     xml.push_str("</podcast:value></channel></rss>");
 
-    let limits = ParserLimits {
-        max_value_recipients: 3,
-        ..Default::default()
-    };
+    let limits = ParserLimits::default().with_max_value_recipients(3);
     let feed = parse_with_limits(xml.as_bytes(), limits).expect("parse failed");
     let podcast = feed
         .feed
@@ -543,10 +495,7 @@ fn test_rss20_entry_limit_with_malformed_over_limit_item_preserves_earlier_entri
 <item><title>Item 4</title></item>
 </channel></rss>"#;
 
-    let limits = ParserLimits {
-        max_entries: 2,
-        ..Default::default()
-    };
+    let limits = ParserLimits::default().with_max_entries(2);
     let feed = parse_with_limits(xml, limits).expect("parse should not fail catastrophically");
 
     assert!(
@@ -574,10 +523,7 @@ fn test_atom_entry_limit_with_malformed_over_limit_entry_preserves_earlier_entri
 <entry><title>Entry 4</title><id>4</id></entry>
 </feed>"#;
 
-    let limits = ParserLimits {
-        max_entries: 2,
-        ..Default::default()
-    };
+    let limits = ParserLimits::default().with_max_entries(2);
     let feed = parse_with_limits(xml, limits).expect("parse should not fail catastrophically");
 
     assert!(

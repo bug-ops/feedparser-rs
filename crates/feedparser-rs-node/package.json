@@ -21,7 +21,12 @@
   ],
   "files": [
     "index.js",
-    "index.d.ts"
+    "index.d.ts",
+    "feedparser-rs.darwin-x64.node",
+    "feedparser-rs.darwin-arm64.node",
+    "feedparser-rs.linux-x64-gnu.node",
+    "feedparser-rs.linux-arm64-gnu.node",
+    "feedparser-rs.win32-x64-msvc.node"
   ],
   "napi": {
     "binaryName": "feedparser-rs",
@@ -39,12 +44,11 @@
   "scripts": {
     "build": "napi build --platform --release",
     "build:debug": "napi build --platform",
-    "test": "node --test __test__/index.spec.mjs __test__/phase3-fields.spec.mjs __test__/syndication.spec.mjs __test__/date-autosi.spec.mjs __test__/str-input.spec.mjs",
-    "test:coverage": "c8 --reporter=lcov --reporter=text --reports-dir=coverage node --test __test__/index.spec.mjs __test__/phase3-fields.spec.mjs __test__/syndication.spec.mjs __test__/date-autosi.spec.mjs __test__/str-input.spec.mjs",
+    "test": "node --test __test__/index.spec.mjs __test__/phase3-fields.spec.mjs __test__/syndication.spec.mjs __test__/date-autosi.spec.mjs __test__/str-input.spec.mjs __test__/limits.spec.mjs __test__/parse-url-async.spec.mjs __test__/entry-image.spec.mjs",
+    "test:coverage": "c8 --reporter=lcov --reporter=text --reports-dir=coverage node --test __test__/index.spec.mjs __test__/phase3-fields.spec.mjs __test__/syndication.spec.mjs __test__/date-autosi.spec.mjs __test__/str-input.spec.mjs __test__/limits.spec.mjs __test__/parse-url-async.spec.mjs __test__/entry-image.spec.mjs",
     "lint": "biome check .",
     "lint:fix": "biome check --write .",
-    "format": "biome format --write .",
-    "prepublishOnly": "napi prepublish -t npm"
+    "format": "biome format --write ."
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.4",

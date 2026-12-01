@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `ParserLimits::with_*` and `ParseOptions::with_limits`, `with_sanitize_html`, `with_resolve_relative_uris` builders (#633, #652)
+- `Entry::image` from item and entry `itunes:image`, and from a JSON Feed item `image`; Python `entry.image`, Node.js `entry.image` (#635, #652)
+- Typed fetch errors: `FetchError`, `HttpStatus`, `HeaderField`, `TransportError::is_timeout` and `SsrfRejection`; Python `FetchError` exception classes and Node.js `FetchError` rejections with `code`, `status`, `url`, `limit` and `isTimeout` (#634, #652)
+- Python `ParserLimits` covers every core limit and has `strict()` and `permissive()`; Node.js `ParseOptions.limits` (#633, #652)
+- CI job running `cargo-semver-checks` against the base commit; the `breaking-change` label allows breaking changes (#637, #652)
+- Atom `media:group` children and RSS 1.0 channel `media:*` elements are parsed (#632, #652)
 - `parse_str_with_options` for already decoded text, used by the Python and Node.js bindings (#564, #597)
 - UTF-32LE/BE decoding for BOM-marked documents (#556, #597)
 - Podcast 2.0 elements in Atom and RSS 1.0 feeds (#557, #597)
@@ -35,6 +41,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking**: `FeedError::Http` is replaced by `FeedError::Fetch(FetchError)`; `http::validate_url` returns `FetchError`; `parse_url*` report a 4xx or 5xx status as `FetchError::Status` (#634, #652)
+- **Breaking**: public output types, `ParserLimits`, `ParseOptions`, `FeedHttpResponse`, `FeedError`, `LimitError`, `FeedVersion` and `GeoType` are `#[non_exhaustive]`; build them with `Default`, the `with_*` builders or the new `new` constructors of `Image`, `Enclosure`, `MediaThumbnail`, `MediaContent`, `Generator`, `ItunesCategory`, `PodcastFunding`, `PodcastPerson`, `PodcastTranscript` and `FeedHttpResponse`, and add a wildcard arm when matching enums (#637, #652)
+- **Breaking**: `FeedError::XmlError` holds an opaque `XmlParseError`, the never-produced `FeedError::JsonError` and `UrlError` are removed, and the `From` impls for dependency errors are removed (#637, #652)
+- A clippy guard (`exhaustive_structs`, `exhaustive_enums`) keeps new public types `#[non_exhaustive]` (#637, #652)
+- **Breaking**: XML text beyond `max_text_length` is truncated at a character boundary instead of dropping the field with `bozo` (#633, #652)
+- **Breaking (Python)**: `ParserLimits` takes keyword-only arguments, its default `max_feed_size_bytes` is 104857600 (was 100000000), and fetch failures raise `FetchError` subclasses, still `RuntimeError`s (#633, #634, #652)
+- **Breaking (Node.js)**: `ParseOptions.limits` replaces `maxSize`, which now throws `InvalidArg` instead of being ignored; `parseUrl` and `parseUrlWithOptions` return Promises that reject with `FetchError` errors carrying a per-variant `code` (#633, #634, #636, #652)
+- **Breaking**: Atom feeds promote `itunes:owner` and `itunes:author` like RSS 2.0, and the Atom feed no longer copies `itunes:summary` into `subtitle` (#631, #632, #652)
+- iTunes and Media RSS handling is one shared implementation for RSS 2.0 and Atom (#632, #652)
+- The npm package ships all five platform binaries and publishes the tarball that passed a clean-install check (#628, #652)
 - JSON Feed parser no longer materializes unread members, cutting peak memory (#594, #614)
 - **Breaking**: new `FeedVersion` variants `Rss093`, `Rss094` and `RssUnknown`; RSS 0.9 RDF feeds report `rss090` (#551, #581, #597)
 - **Breaking**: `compat::is_valid_version` accepts exactly the versions the parser emits and rejects `rss091` (#558, #597)
@@ -60,6 +76,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The Python bindings release the GIL while parsing and fetching (#630, #652)
+- A failed `npm publish` fails the release job (#629, #652)
+- Empty elements no longer overwrite earlier values, add empty records or block fallbacks in Atom `<source>`, `summary`, `content`, `author`, `contributor`, `updated`, `published`, channel editors and Media RSS title and description (#639, #652)
+- CDATA and self-closed elements in xhtml content are kept, and void elements are written once (#640, #652)
+- A mismatched or stray end tag no longer drops the enclosing item and every later one (#641, #652)
+- RSS 1.0 channel `dc:` and `media:` elements no longer replace the native title and description (#642, #652)
 - Several more empty elements in Atom, Dublin Core, the RSS 1.0 channel and RSS 2.0 (channel `ttl`, `docs` and license, item `itunes:explicit`) no longer overwrite earlier values, add empty data or block later values (#619, #644)
 - Empty item `itunes:duration`, `episode` and `season` no longer create an empty `entry.itunes` (#619, #644)
 - Content around an Atom xhtml `<div>` wrapper is kept with `bozo` set instead of being dropped or parsed as entry fields (#620, #644)

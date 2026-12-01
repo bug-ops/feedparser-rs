@@ -424,10 +424,7 @@ fn test_resolve_disabled_still_blocks_absolute_ssrf_link() {
 <item><title>T</title><link>http://169.254.169.254/latest/meta-data/</link></item>
 </channel></rss>"#;
 
-    let options = ParseOptions {
-        resolve_relative_uris: false,
-        ..ParseOptions::default()
-    };
+    let options = ParseOptions::default().with_resolve_relative_uris(false);
     let feed = parse_with_options(xml, &options).unwrap();
     let link = feed.entries[0].link.as_deref().unwrap_or("");
     assert!(
@@ -443,10 +440,7 @@ fn test_resolve_disabled_still_blocks_ssrf_via_xml_base() {
     <icon>latest/meta-data/</icon>
 </feed>"#;
 
-    let options = ParseOptions {
-        resolve_relative_uris: false,
-        ..ParseOptions::default()
-    };
+    let options = ParseOptions::default().with_resolve_relative_uris(false);
     let feed = parse_with_options(xml, &options).unwrap();
     let icon = feed.feed.icon.as_deref().unwrap_or("");
     // Joining is disabled, so the relative href is returned as-is (never resolved

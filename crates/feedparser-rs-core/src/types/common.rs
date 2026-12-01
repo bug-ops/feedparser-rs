@@ -427,6 +427,7 @@ impl PartialEq<String> for Email {
 
 /// Link in feed or entry
 #[derive(Debug, Clone, Default)]
+#[non_exhaustive]
 pub struct Link {
     /// Link URL
     pub href: Url,
@@ -532,6 +533,7 @@ impl Link {
 
 /// Person (author, contributor, etc.)
 #[derive(Debug, Clone, Default)]
+#[non_exhaustive]
 pub struct Person {
     /// Person's name (stored inline for names ≤24 bytes)
     pub name: Option<SmallString>,
@@ -582,6 +584,7 @@ impl Person {
 
 /// Tag/category
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct Tag {
     /// Tag term/label (stored inline for terms ≤24 bytes)
     pub term: SmallString,
@@ -605,6 +608,7 @@ impl Tag {
 
 /// RSS 2.0 `<cloud>` element — subscription endpoint for updates
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Cloud {
     /// Domain of the cloud server
     pub domain: Option<String>,
@@ -620,6 +624,7 @@ pub struct Cloud {
 
 /// RSS 2.0 `<textInput>` element — text input form associated with the channel
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct TextInput {
     /// Title of the Submit button in the text input area
     pub title: Option<String>,
@@ -633,6 +638,7 @@ pub struct TextInput {
 
 /// Image metadata
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct Image {
     /// Image URL
     pub url: Url,
@@ -648,8 +654,33 @@ pub struct Image {
     pub description: Option<String>,
 }
 
+impl Image {
+    /// Creates an `Image` from its required `url`; every other field is empty.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use feedparser_rs::Image;
+    ///
+    /// let image = Image::new("https://example.com/logo.png".into());
+    /// assert!(image.title.is_none());
+    /// ```
+    #[must_use]
+    pub const fn new(url: Url) -> Self {
+        Self {
+            url,
+            title: None,
+            link: None,
+            width: None,
+            height: None,
+            description: None,
+        }
+    }
+}
+
 /// Enclosure (attached media file)
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct Enclosure {
     /// Enclosure URL
     pub url: Url,
@@ -663,8 +694,32 @@ pub struct Enclosure {
     pub duration: Option<String>,
 }
 
+impl Enclosure {
+    /// Creates an `Enclosure` from its required `url`; every other field is empty.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use feedparser_rs::Enclosure;
+    ///
+    /// let enclosure = Enclosure::new("https://example.com/ep.mp3".into());
+    /// assert!(enclosure.length.is_none());
+    /// ```
+    #[must_use]
+    pub const fn new(url: Url) -> Self {
+        Self {
+            url,
+            length: None,
+            enclosure_type: None,
+            title: None,
+            duration: None,
+        }
+    }
+}
+
 /// Content block
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct Content {
     /// Content body
     pub value: String,
@@ -706,6 +761,10 @@ impl Content {
 
 /// Text construct type (Atom-style)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "the text types are fixed by the Atom RFC 4287 and matched exhaustively by callers"
+)]
 pub enum TextType {
     /// Plain text
     Text,
@@ -748,6 +807,7 @@ impl TextType {
 
 /// Text construct with metadata
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct TextConstruct {
     /// Text content
     pub value: String,
@@ -793,6 +853,7 @@ impl TextConstruct {
 
 /// Generator metadata
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct Generator {
     /// Generator name (text content of the `<generator>` element)
     pub name: String,
@@ -802,8 +863,30 @@ pub struct Generator {
     pub version: Option<SmallString>,
 }
 
+impl Generator {
+    /// Creates a `Generator` from its required `name`; every other field is empty.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use feedparser_rs::Generator;
+    ///
+    /// let generator = Generator::new("Example Generator");
+    /// assert_eq!(generator.name, "Example Generator");
+    /// ```
+    #[must_use]
+    pub fn new(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            href: None,
+            version: None,
+        }
+    }
+}
+
 /// Source reference (for entries)
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
+#[non_exhaustive]
 pub struct Source {
     /// Source title
     pub title: Option<String>,
@@ -833,6 +916,7 @@ pub struct Source {
 
 /// Media RSS thumbnail
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct MediaThumbnail {
     /// Thumbnail URL
     ///
@@ -851,8 +935,31 @@ pub struct MediaThumbnail {
     pub time: Option<String>,
 }
 
+impl MediaThumbnail {
+    /// Creates a `MediaThumbnail` from its required `url`; every other field is empty.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use feedparser_rs::MediaThumbnail;
+    ///
+    /// let thumbnail = MediaThumbnail::new("https://example.com/t.jpg".into());
+    /// assert!(thumbnail.width.is_none());
+    /// ```
+    #[must_use]
+    pub const fn new(url: Url) -> Self {
+        Self {
+            url,
+            width: None,
+            height: None,
+            time: None,
+        }
+    }
+}
+
 /// Media RSS content
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct MediaContent {
     /// Media URL
     ///
@@ -891,11 +998,45 @@ pub struct MediaContent {
     pub framerate: Option<String>,
 }
 
+impl MediaContent {
+    /// Creates a `MediaContent` from its required `url`; every other field is empty.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use feedparser_rs::MediaContent;
+    ///
+    /// let content = MediaContent::new("https://example.com/v.mp4".into());
+    /// assert!(content.medium.is_none());
+    /// ```
+    #[must_use]
+    pub const fn new(url: Url) -> Self {
+        Self {
+            url,
+            content_type: None,
+            medium: None,
+            filesize: None,
+            width: None,
+            height: None,
+            duration: None,
+            bitrate: None,
+            lang: None,
+            channels: None,
+            codec: None,
+            expression: None,
+            isdefault: None,
+            samplingrate: None,
+            framerate: None,
+        }
+    }
+}
+
 /// Media RSS rating element (`media:rating`)
 ///
 /// Describes the permissible audience for the media content.
 /// Commonly uses the MPAA or urn:simple rating schemes.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct MediaRating {
     /// Rating scheme URI (scheme attribute), e.g. "urn:simple", "urn:mpaa"
     pub scheme: Option<String>,
@@ -1170,6 +1311,7 @@ impl ParseFrom<&Value> for Enclosure {
 
 /// Media RSS credit element (media:credit)
 #[derive(Debug, Clone, Default)]
+#[non_exhaustive]
 pub struct MediaCredit {
     /// Credit role (e.g., "author", "producer")
     pub role: Option<String>,
@@ -1181,6 +1323,7 @@ pub struct MediaCredit {
 
 /// Media RSS copyright element (media:copyright)
 #[derive(Debug, Clone, Default)]
+#[non_exhaustive]
 pub struct MediaCopyright {
     /// Copyright URL
     pub url: Option<String>,

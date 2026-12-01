@@ -294,10 +294,7 @@ fn test_rss10_entry_limit() {
         </item>
     </rdf:RDF>"#;
 
-    let limits = ParserLimits {
-        max_entries: 2,
-        ..Default::default()
-    };
+    let limits = ParserLimits::default().with_max_entries(2);
 
     let feed =
         feedparser_rs::parse_with_limits(xml, limits).expect("Failed to parse with entry limit");

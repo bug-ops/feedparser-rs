@@ -261,9 +261,9 @@ their fallbacks fill an empty value and clear its `*_detail`. The public
 `dublin_core::handle_feed_element` and `handle_entry_element` do the same.
 
 This deliberately differs from Python feedparser, which for most of these fields lets the empty
-element win and loses data. Not covered: feed-level iTunes text, Media RSS `title` and
-`description`, the summary-from-content fallback, RSS `managingEditor` and `webMaster`, and the
-children of Atom `source` (#639).
+element win and loses data. Feed-level iTunes text, Media RSS `title` and `description`, the summary-from-content fallback,
+RSS `managingEditor` and `webMaster`, and the children of Atom `source` and `author`, `contributor`,
+`updated`, `published` and `summary`/`content` follow the same rule (#639).
 
 Outside RSS 2.0 items a self-closing form of the elements above, `link` with its `href` apart, is
 ignored, so only the open and close form yields a lone empty string.
@@ -320,6 +320,41 @@ parser skips are not checked (#620).
 
 **Priority**: must
 
+### FR-023
+
+WHEN an XML end tag is mismatched or unmatched THE SYSTEM SHALL resynchronise, keep the enclosing
+item and later items, and set `bozo` ([[safety/spec]] FR-013, #641). WHEN an XML text field exceeds
+`max_text_length` THE SYSTEM SHALL truncate it and set `bozo` ([[text-processing/spec]] FR-006).
+
+**Priority**: must
+
+### FR-024
+
+WHEN parsing an RSS 1.0 channel THE SYSTEM SHALL match the standard elements (`title`, `link`,
+`description`, ...) by qualified name: unprefixed, or with a prefix bound to the RSS 1.0 namespace,
+so a `dc:title` or `media:*` element never replaces a native value (#642).
+
+**Priority**: must
+
+### FR-025
+
+WHEN the public API changes THE SYSTEM SHALL keep it compatible by construction: every public
+output type, `ParserLimits`, `ParseOptions`, `FeedHttpResponse`, `LimitError`, `FeedError`,
+`FeedVersion`, `GeoType`, `GeoLocation`, `SyndicationMeta` and the media and podcast types are
+`#[non_exhaustive]` (54 types; `clippy::exhaustive_structs` and `clippy::exhaustive_enums` warn on
+new ones; `TextType` and `UpdatePeriod` stay closed with `#[expect]`). Types with required
+fields have `new(..)` constructors and no `Default`: `Generator::new(name)`,
+`ItunesCategory::new(text)`, `PodcastPerson::new(name)`, `FeedHttpResponse::new(status, url)` and
+`new(url)` for `Image`, `Enclosure`, `MediaThumbnail`, `MediaContent`, `PodcastFunding` and
+`PodcastTranscript`. `Source` derives `Default`.
+`FeedError::XmlError` holds the opaque `XmlParseError` (exported at the crate root; `source()`
+returns the `quick_xml` error) and `FeedError::xml` is its only constructor. `FeedError` has no
+JSON or URL variants (nothing produced them); the opaque `UrlParseError` exists only with the
+`http` feature, for `FetchError::InvalidUrl`. CI runs `cargo semver-checks` on pull requests
+([[constitution]] section V; #637).
+
+**Priority**: must
+
 ## 4. Non-Functional Requirements
 
 ### NFR-REL-001
@@ -329,7 +364,7 @@ workspace-wide.
 
 ### NFR-MNT-001
 
-Parser functions stay under 100 lines. `parse_itunes_category` does not meet this (#592).
+Parser functions stay under 100 lines. `parse_itunes_category` does not meet this (#592); it now lives in `parser/itunes.rs`.
 
 ### NFR-PERF-001
 
@@ -346,7 +381,7 @@ Parsing does not reserve capacity for `max_entries` entries in advance.
 |--------|-------------|----------------|
 | `ParsedFeed` | Parse result | `feed`, `entries`, `bozo`, `bozo_exception`, `encoding`, `version`, `namespaces`, `status`, `href`, `etag`, `modified`, `headers` (feature `http`) |
 | `FeedMeta` | Feed-level metadata | titles with `*_detail`, links, people, dates with `*_str`, tags, image/icon/logo, RSS channel extras, namespace data |
-| `Entry` | One item | `id`, texts, `content`, links, enclosures, dates with `*_str`, people, tags, `source`, namespace data |
+| `Entry` | One item | `id`, texts, `content`, links, enclosures, `image`, dates with `*_str`, people, tags, `source`, namespace data |
 | `FeedVersion` | Closed enum of dialects, including `Rss093`, `Rss094` and `RssUnknown` (`rss`) | see FR-002 and [[json-feed/spec]] FR-009 |
 | `Url`, `MimeType`, `Email` | String newtypes without validation | |
 
@@ -369,6 +404,8 @@ Dates are `jiff::Timestamp` (UTC).
 | Child elements inside an id, URL, date or name field | Value ends at the first child end tag (FR-021) |
 | xhtml construct without a `div` wrapper, or with content around it | Content kept, `bozo` (FR-022) |
 | Whitespace, comments or whitespace CDATA around the `div` wrapper | Stripped, no `bozo` (FR-022) |
+| Mismatched or stray end tag | Resynchronised, `bozo` (FR-023) |
+| XML text over `max_text_length` | Truncated, `bozo` (FR-023) |
 | `bozo` raised several times | Not uniformly first-wins; some later messages replace earlier ones |
 
 ## 7. Success Criteria
@@ -377,7 +414,7 @@ Dates are `jiff::Timestamp` (UTC).
 |----|--------|--------|
 | SC-001 | Workspace tests and doctests | pass |
 | SC-002 | Well-formed fixtures in `tests/fixtures/` | `bozo=false` |
-| SC-003 | `test_acceptance_detection_decoding.rs`, `test_self_closing_elements.rs`, `test_channel_image_and_keywords.rs`, `test_acceptance_inheritance_bounds.rs`, `test_entity_lang_empty_elements.rs`, `test_nested_text_and_empty_values.rs`, `test_empty_elements_and_xhtml_wrapper.rs` | pass |
+| SC-003 | `test_acceptance_detection_decoding.rs`, `test_self_closing_elements.rs`, `test_channel_image_and_keywords.rs`, `test_acceptance_inheritance_bounds.rs`, `test_entity_lang_empty_elements.rs`, `test_nested_text_and_empty_values.rs`, `test_empty_elements_and_xhtml_wrapper.rs`, `test_639_empty_elements.rs`, `test_641_mismatched_end_tags.rs`, `test_642_rss10_channel_qnames.rs` | pass |
 
 ## 8. Agent Boundaries
 
@@ -396,9 +433,7 @@ Dates are `jiff::Timestamp` (UTC).
   only the two URLs of [[json-feed/spec]] FR-009 match (#559).
 - `<rss version="0.90">` and a versionless `<rss>` report `rss090` and `rss20`; Python
   feedparser reports `rss` for both (#589).
-- Empty elements outside the FR-019 list still overwrite values or block fallbacks (#639).
-- CDATA inside an xhtml construct is removed by the sanitizer, and a self-closed non-void element
-  is read as an opening tag (#640).
+- Empty elements outside the FR-019 list may still overwrite values or block fallbacks.
 - Child markup is dropped from prose fields, so the text of adjacent block elements is glued
   together (#621).
 - The public `ParsedFeed::check_entry_limit` has no internal caller and duplicates the internal

@@ -18,6 +18,7 @@ use super::common::{MimeType, Url};
 /// assert_eq!(itunes.author.as_deref(), Some("John Doe"));
 /// ```
 #[derive(Debug, Clone, Default)]
+#[non_exhaustive]
 pub struct ItunesFeedMeta {
     /// Podcast author (itunes:author)
     pub author: Option<String>,
@@ -74,6 +75,7 @@ pub struct ItunesFeedMeta {
 /// assert_eq!(episode.duration.as_deref(), Some("1:00:00"));
 /// ```
 #[derive(Debug, Clone, Default)]
+#[non_exhaustive]
 pub struct ItunesEntryMeta {
     /// Episode title override (itunes:title)
     pub title: Option<String>,
@@ -108,14 +110,14 @@ pub struct ItunesEntryMeta {
 /// ```
 /// use feedparser_rs::ItunesOwner;
 ///
-/// let owner = ItunesOwner {
-///     name: Some("Jane Doe".to_string()),
-///     email: Some("jane@example.com".to_string()),
-/// };
+/// let mut owner = ItunesOwner::default();
+/// owner.name = Some("Jane Doe".to_string());
+/// owner.email = Some("jane@example.com".to_string());
 ///
 /// assert_eq!(owner.name.as_deref(), Some("Jane Doe"));
 /// ```
 #[derive(Debug, Clone, Default)]
+#[non_exhaustive]
 pub struct ItunesOwner {
     /// Owner's name (itunes:name)
     pub name: Option<String>,
@@ -132,19 +134,38 @@ pub struct ItunesOwner {
 /// ```
 /// use feedparser_rs::ItunesCategory;
 ///
-/// let category = ItunesCategory {
-///     text: "Technology".to_string(),
-///     subcategory: Some("Software How-To".to_string()),
-/// };
+/// let mut category = ItunesCategory::new("Technology");
+/// category.subcategory = Some("Software How-To".to_string());
 ///
 /// assert_eq!(category.text, "Technology");
 /// ```
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct ItunesCategory {
     /// Category name (text attribute)
     pub text: String,
     /// Optional subcategory (nested itunes:category text attribute)
     pub subcategory: Option<String>,
+}
+
+impl ItunesCategory {
+    /// Creates a `ItunesCategory` from its required `text`; every other field is empty.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use feedparser_rs::ItunesCategory;
+    ///
+    /// let category = ItunesCategory::new("Technology");
+    /// assert_eq!(category.text, "Technology");
+    /// ```
+    #[must_use]
+    pub fn new(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            subcategory: None,
+        }
+    }
 }
 
 /// Podcast 2.0 metadata
@@ -162,6 +183,7 @@ pub struct ItunesCategory {
 /// assert!(podcast.guid.is_some());
 /// ```
 #[derive(Debug, Clone, Default)]
+#[non_exhaustive]
 pub struct PodcastMeta {
     /// Transcript URLs (podcast:transcript)
     pub transcripts: Vec<PodcastTranscript>,
@@ -208,33 +230,30 @@ pub struct PodcastMeta {
 /// ```
 /// use feedparser_rs::{PodcastValue, PodcastValueRecipient};
 ///
-/// let value = PodcastValue {
-///     type_: "lightning".to_string(),
-///     method: "keysend".to_string(),
-///     suggested: Some("0.00000005000".to_string()),
-///     recipients: vec![
-///         PodcastValueRecipient {
-///             name: Some("Host".to_string()),
-///             type_: "node".to_string(),
-///             address: "03ae9f91a0cb8ff43840e3c322c4c61f019d8c1c3cea15a25cfc425ac605e61a4a".to_string(),
-///             split: 90,
-///             fee: Some(false),
-///         },
-///         PodcastValueRecipient {
-///             name: Some("Producer".to_string()),
-///             type_: "node".to_string(),
-///             address: "02d5c1bf8b940dc9cadca86d1b0a3c37fbe39cee4c7e839e33bef9174531d27f52".to_string(),
-///             split: 10,
-///             fee: Some(false),
-///         },
-///     ],
-///     time_splits: vec![],
-/// };
+/// let mut value = PodcastValue::default();
+/// value.type_ = "lightning".to_string();
+/// value.method = "keysend".to_string();
+/// value.suggested = Some("0.00000005000".to_string());
+/// let mut host = PodcastValueRecipient::default();
+/// host.name = Some("Host".to_string());
+/// host.type_ = "node".to_string();
+/// host.address = "03ae9f91a0cb8ff43840e3c322c4c61f019d8c1c3cea15a25cfc425ac605e61a4a".to_string();
+/// host.split = 90;
+/// host.fee = Some(false);
+/// let mut producer = PodcastValueRecipient::default();
+/// producer.name = Some("Producer".to_string());
+/// producer.type_ = "node".to_string();
+/// producer.address = "02d5c1bf8b940dc9cadca86d1b0a3c37fbe39cee4c7e839e33bef9174531d27f52".to_string();
+/// producer.split = 10;
+/// producer.fee = Some(false);
+/// value.recipients = vec![host, producer];
+/// value.time_splits = vec![];
 ///
 /// assert_eq!(value.type_, "lightning");
 /// assert_eq!(value.recipients.len(), 2);
 /// ```
 #[derive(Debug, Clone, Default, PartialEq)]
+#[non_exhaustive]
 pub struct PodcastValue {
     /// Payment type (type attribute): "lightning", "hive", etc.
     pub type_: String,
@@ -264,18 +283,18 @@ pub struct PodcastValue {
 /// ```
 /// use feedparser_rs::PodcastValueRecipient;
 ///
-/// let recipient = PodcastValueRecipient {
-///     name: Some("Podcast Host".to_string()),
-///     type_: "node".to_string(),
-///     address: "03ae9f91a0cb8ff43840e3c322c4c61f019d8c1c3cea15a25cfc425ac605e61a4a".to_string(),
-///     split: 95,
-///     fee: Some(false),
-/// };
+/// let mut recipient = PodcastValueRecipient::default();
+/// recipient.name = Some("Podcast Host".to_string());
+/// recipient.type_ = "node".to_string();
+/// recipient.address = "03ae9f91a0cb8ff43840e3c322c4c61f019d8c1c3cea15a25cfc425ac605e61a4a".to_string();
+/// recipient.split = 95;
+/// recipient.fee = Some(false);
 ///
 /// assert_eq!(recipient.split, 95);
 /// assert_eq!(recipient.fee, Some(false));
 /// ```
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PodcastValueRecipient {
     /// Recipient's name (name attribute)
     pub name: Option<String>,
@@ -314,16 +333,15 @@ pub struct PodcastValueRecipient {
 /// ```
 /// use feedparser_rs::PodcastValueTimeSplit;
 ///
-/// let split = PodcastValueTimeSplit {
-///     start_time: 60.0,
-///     duration: 30.0,
-///     ..Default::default()
-/// };
+/// let mut split = PodcastValueTimeSplit::default();
+/// split.start_time = 60.0;
+/// split.duration = 30.0;
 ///
 /// assert_eq!(split.start_time, 60.0);
 /// assert_eq!(split.remote_percentage, 100.0);
 /// ```
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct PodcastValueTimeSplit {
     /// Start time in seconds within the episode (startTime attribute)
     pub start_time: f64,
@@ -368,16 +386,15 @@ impl Default for PodcastValueTimeSplit {
 /// ```
 /// use feedparser_rs::PodcastTranscript;
 ///
-/// let transcript = PodcastTranscript {
-///     url: "https://example.com/transcript.txt".into(),
-///     transcript_type: Some("text/plain".into()),
-///     language: Some("en".to_string()),
-///     rel: None,
-/// };
+/// let mut transcript = PodcastTranscript::new("https://example.com/transcript.txt".into());
+/// transcript.transcript_type = Some("text/plain".into());
+/// transcript.language = Some("en".to_string());
+/// transcript.rel = None;
 ///
 /// assert_eq!(transcript.url, "https://example.com/transcript.txt");
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PodcastTranscript {
     /// Transcript URL (url attribute)
     ///
@@ -394,6 +411,28 @@ pub struct PodcastTranscript {
     pub rel: Option<String>,
 }
 
+impl PodcastTranscript {
+    /// Creates a `PodcastTranscript` from its required `url`; every other field is empty.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use feedparser_rs::PodcastTranscript;
+    ///
+    /// let transcript = PodcastTranscript::new("https://example.com/t.vtt".into());
+    /// assert!(transcript.language.is_none());
+    /// ```
+    #[must_use]
+    pub const fn new(url: Url) -> Self {
+        Self {
+            url,
+            transcript_type: None,
+            language: None,
+            rel: None,
+        }
+    }
+}
+
 /// Podcast 2.0 funding information
 ///
 /// Links for supporting the podcast financially.
@@ -403,14 +442,13 @@ pub struct PodcastTranscript {
 /// ```
 /// use feedparser_rs::PodcastFunding;
 ///
-/// let funding = PodcastFunding {
-///     url: "https://example.com/donate".into(),
-///     message: Some("Support our show!".to_string()),
-/// };
+/// let mut funding = PodcastFunding::new("https://example.com/donate".into());
+/// funding.message = Some("Support our show!".to_string());
 ///
 /// assert_eq!(funding.url, "https://example.com/donate");
 /// ```
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct PodcastFunding {
     /// Funding URL (url attribute)
     ///
@@ -423,6 +461,23 @@ pub struct PodcastFunding {
     pub message: Option<String>,
 }
 
+impl PodcastFunding {
+    /// Creates a `PodcastFunding` from its required `url`; every other field is empty.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use feedparser_rs::PodcastFunding;
+    ///
+    /// let funding = PodcastFunding::new("https://example.com/donate".into());
+    /// assert!(funding.message.is_none());
+    /// ```
+    #[must_use]
+    pub const fn new(url: Url) -> Self {
+        Self { url, message: None }
+    }
+}
+
 /// Podcast 2.0 person
 ///
 /// Information about hosts, guests, or other people associated with the podcast.
@@ -432,18 +487,17 @@ pub struct PodcastFunding {
 /// ```
 /// use feedparser_rs::PodcastPerson;
 ///
-/// let host = PodcastPerson {
-///     name: "John Doe".to_string(),
-///     role: Some("host".to_string()),
-///     group: None,
-///     img: Some("https://example.com/john.jpg".into()),
-///     href: Some("https://example.com/john".into()),
-/// };
+/// let mut host = PodcastPerson::new("John Doe");
+/// host.role = Some("host".to_string());
+/// host.group = None;
+/// host.img = Some("https://example.com/john.jpg".into());
+/// host.href = Some("https://example.com/john".into());
 ///
 /// assert_eq!(host.name, "John Doe");
 /// assert_eq!(host.role.as_deref(), Some("host"));
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PodcastPerson {
     /// Person's name (text content)
     pub name: String,
@@ -467,6 +521,29 @@ pub struct PodcastPerson {
     pub href: Option<Url>,
 }
 
+impl PodcastPerson {
+    /// Creates a `PodcastPerson` from its required `name`; every other field is empty.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use feedparser_rs::PodcastPerson;
+    ///
+    /// let person = PodcastPerson::new("Jane Doe");
+    /// assert_eq!(person.name, "Jane Doe");
+    /// ```
+    #[must_use]
+    pub fn new(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            role: None,
+            group: None,
+            img: None,
+            href: None,
+        }
+    }
+}
+
 /// Podcast 2.0 chapters information
 ///
 /// Links to chapter markers for time-based navigation within an episode.
@@ -477,14 +554,14 @@ pub struct PodcastPerson {
 /// ```
 /// use feedparser_rs::PodcastChapters;
 ///
-/// let chapters = PodcastChapters {
-///     url: "https://example.com/chapters.json".into(),
-///     type_: "application/json+chapters".into(),
-/// };
+/// let mut chapters = PodcastChapters::default();
+/// chapters.url = "https://example.com/chapters.json".into();
+/// chapters.type_ = "application/json+chapters".into();
 ///
 /// assert_eq!(chapters.url, "https://example.com/chapters.json");
 /// ```
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PodcastChapters {
     /// Chapters file URL (url attribute)
     ///
@@ -507,16 +584,16 @@ pub struct PodcastChapters {
 /// ```
 /// use feedparser_rs::PodcastSoundbite;
 ///
-/// let soundbite = PodcastSoundbite {
-///     start_time: 120.5,
-///     duration: 30.0,
-///     title: Some("Great quote".to_string()),
-/// };
+/// let mut soundbite = PodcastSoundbite::default();
+/// soundbite.start_time = 120.5;
+/// soundbite.duration = 30.0;
+/// soundbite.title = Some("Great quote".to_string());
 ///
 /// assert_eq!(soundbite.start_time, 120.5);
 /// assert_eq!(soundbite.duration, 30.0);
 /// ```
 #[derive(Debug, Clone, Default, PartialEq)]
+#[non_exhaustive]
 pub struct PodcastSoundbite {
     /// Start time in seconds (startTime attribute)
     pub start_time: f64,
@@ -530,6 +607,7 @@ pub struct PodcastSoundbite {
 ///
 /// A single source URI within a `podcast:alternateEnclosure` element.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PodcastAlternateEnclosureSource {
     /// Source URI (uri attribute, required)
     ///
@@ -546,6 +624,7 @@ pub struct PodcastAlternateEnclosureSource {
 ///
 /// Cryptographic integrity check for enclosure sources.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PodcastIntegrity {
     /// Integrity type (type attribute): "sri" or "pgp-signature"
     pub type_: String,
@@ -560,6 +639,7 @@ pub struct PodcastIntegrity {
 ///
 /// Namespace: `https://podcastindex.org/namespace/1.0`
 #[derive(Debug, Clone, Default, PartialEq)]
+#[non_exhaustive]
 pub struct PodcastAlternateEnclosure {
     /// MIME type (type attribute, required)
     pub type_: MimeType,
@@ -591,6 +671,7 @@ pub struct PodcastAlternateEnclosure {
 ///
 /// Namespace: `https://podcastindex.org/namespace/1.0`
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PodcastLocation {
     /// Human-readable location name (text content)
     pub name: String,
@@ -604,6 +685,7 @@ pub struct PodcastLocation {
 ///
 /// A reference to a remote podcast feed or episode, used within `podcast:podroll`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PodcastRemoteItem {
     /// Feed GUID (feedGuid attribute)
     pub feed_guid: Option<String>,
@@ -627,6 +709,7 @@ pub struct PodcastRemoteItem {
 ///
 /// Namespace: `https://podcastindex.org/namespace/1.0`
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PodcastSocialInteract {
     /// Social thread URI (uri attribute, required)
     ///
@@ -654,6 +737,7 @@ pub struct PodcastSocialInteract {
 ///
 /// Namespace: `https://podcastindex.org/namespace/1.0`
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PodcastTxt {
     /// Purpose of the text (purpose attribute)
     pub purpose: Option<String>,
@@ -667,6 +751,7 @@ pub struct PodcastTxt {
 ///
 /// Namespace: `https://podcastindex.org/namespace/1.0`
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PodcastUpdateFrequency {
     /// iCalendar RRULE string (rrule attribute)
     pub rrule: Option<String>,
@@ -684,6 +769,7 @@ pub struct PodcastUpdateFrequency {
 ///
 /// Namespace: `https://podcastindex.org/namespace/1.0`
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PodcastFollow {
     /// Follow URL (url attribute, required)
     ///
@@ -707,16 +793,16 @@ pub struct PodcastFollow {
 /// ```
 /// use feedparser_rs::PodcastChat;
 ///
-/// let chat = PodcastChat {
-///     server: "matrix.example.com".to_string(),
-///     protocol: "matrix".to_string(),
-///     account_id: Some("@podcast:example.com".to_string()),
-///     space: None,
-/// };
+/// let mut chat = PodcastChat::default();
+/// chat.server = "matrix.example.com".to_string();
+/// chat.protocol = "matrix".to_string();
+/// chat.account_id = Some("@podcast:example.com".to_string());
+/// chat.space = None;
 ///
 /// assert_eq!(chat.server, "matrix.example.com");
 /// ```
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PodcastChat {
     /// Chat server address (server attribute, required)
     pub server: String,
@@ -743,6 +829,7 @@ pub struct PodcastChat {
 /// assert!(podcast.soundbite.is_empty());
 /// ```
 #[derive(Debug, Clone, Default, PartialEq)]
+#[non_exhaustive]
 pub struct PodcastEntryMeta {
     /// Transcript URLs (podcast:transcript)
     pub transcript: Vec<PodcastTranscript>,

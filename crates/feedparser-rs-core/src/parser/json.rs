@@ -10,8 +10,8 @@ use crate::{
     error::{FeedError, Result},
     parser::common::{MAX_INHERITED_AUTHOR_BYTES, MAX_LANGUAGE_TAG_LEN, inheritable_author_bytes},
     types::{
-        Content, Enclosure, Entry, FeedMeta, FeedVersion, LimitedCollectionExt, Link, ParseFrom,
-        ParsedFeed, Person, Tag, TextConstruct,
+        Content, Enclosure, Entry, FeedMeta, FeedVersion, Image, LimitedCollectionExt, Link,
+        ParseFrom, ParsedFeed, Person, Tag, TextConstruct,
     },
     util::date::parse_date,
 };
@@ -346,6 +346,10 @@ fn parse_item_media_and_dates(json: &Value, entry: &mut Entry, limits: &ParserLi
             Link::enclosure(image, Some("image/*".into())),
             limits.max_links_per_entry,
         );
+        let image = image.trim();
+        if !image.is_empty() {
+            entry.image = Some(Image::new(image.into()));
+        }
     }
 
     if let Some(banner) = json.get("banner_image").and_then(|v| v.as_str())

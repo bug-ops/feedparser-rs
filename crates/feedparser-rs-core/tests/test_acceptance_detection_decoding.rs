@@ -400,13 +400,8 @@ fn test_parse_str_with_options_sanitizes_by_default() -> Result<()> {
 #[test]
 fn test_parse_str_with_options_rejects_oversized_input() {
     let text = "é".repeat(8);
-    let options = ParseOptions {
-        limits: ParserLimits {
-            max_feed_size_bytes: 10,
-            ..ParserLimits::default()
-        },
-        ..ParseOptions::default()
-    };
+    let options =
+        ParseOptions::default().with_limits(ParserLimits::default().with_max_feed_size_bytes(10));
     assert_too_large(parse_str_with_options(&text, &options));
 }
 
@@ -426,10 +421,7 @@ fn assert_too_large(result: Result<ParsedFeed>) {
 
 #[test]
 fn test_parse_with_limits_rejects_oversized_input_of_any_format() {
-    let limits = ParserLimits {
-        max_feed_size_bytes: 16,
-        ..ParserLimits::default()
-    };
+    let limits = ParserLimits::default().with_max_feed_size_bytes(16);
     let mut garbage = String::new();
     for index in 0..16 {
         let _ = write!(garbage, "garbage {index} ");

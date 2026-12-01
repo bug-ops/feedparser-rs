@@ -166,6 +166,8 @@ export interface Entry {
   mediaTitle?: string
   /** iTunes episode metadata */
   itunes?: ItunesEntryMeta
+  /** Entry-level image: item or entry `itunes:image` href, or a JSON Feed item `image` */
+  image?: Image
   /** Podcast 2.0 episode metadata */
   podcast?: PodcastEntryMeta
   /** Atom Threading Extensions: in-reply-to references (RFC 4685) */
@@ -626,11 +628,16 @@ export interface ParsedFeed {
  *
  * All fields are optional; omitted fields use the same defaults as
  * [`core::ParseOptions::default`] (HTML sanitization and relative URI
- * resolution both enabled, 100MB max feed size).
+ * resolution both enabled, core default limits).
  */
 export interface ParseOptions {
-  /** Maximum feed size in bytes (default: 100MB) */
-  maxSize?: number
+  /** Parser resource limits; omitted fields keep the core defaults */
+  limits?: ParserLimits
+  /**
+   * Removed: setting it throws, because ignoring it would silently drop a size cap.
+   * Use `limits.maxFeedSizeBytes`.
+   */
+  maxSize?: never
   /**
    * Whether to sanitize HTML content in feed entries (default: true)
    *
@@ -642,10 +649,278 @@ export interface ParseOptions {
 }
 
 /**
+ * Parser resource limits (`DoS` protection)
+ *
+ * Every field is optional; an omitted one keeps the core default. Values must be
+ * integers between 0 and 2^53-1; anything else throws an error with code
+ * `InvalidArg` naming the field.
+ */
+export interface ParserLimits {
+  /**
+   * Maximum number of entries/items in a feed
+   *
+   * Prevents memory exhaustion from feeds with millions of items.
+   * Typical feeds have 10-100 entries, large feeds may have up to 1000.
+   *
+   * Default: 10,000 entries
+   */
+  maxEntries?: number
+  /**
+   * Maximum number of links per feed (channel-level)
+   *
+   * Prevents link bombing attacks.
+   *
+   * Default: 100 links
+   */
+  maxLinksPerFeed?: number
+  /**
+   * Maximum number of links per entry
+   *
+   * Prevents link bombing in individual entries.
+   *
+   * Default: 50 links
+   */
+  maxLinksPerEntry?: number
+  /**
+   * Maximum number of authors per feed or entry
+   *
+   * Default: 20 authors
+   */
+  maxAuthors?: number
+  /**
+   * Maximum number of contributors per feed or entry
+   *
+   * Default: 20 contributors
+   */
+  maxContributors?: number
+  /**
+   * Maximum number of tags/categories per feed or entry
+   *
+   * Default: 100 tags
+   */
+  maxTags?: number
+  /**
+   * Maximum number of content blocks per entry
+   *
+   * Atom feeds can have multiple content elements.
+   *
+   * Default: 10 content blocks
+   */
+  maxContentBlocks?: number
+  /**
+   * Maximum number of enclosures per entry
+   *
+   * Podcast feeds typically have 1 enclosure per episode.
+   *
+   * Default: 20 enclosures
+   */
+  maxEnclosures?: number
+  /**
+   * Maximum number of XML namespaces
+   *
+   * Prevents namespace pollution attacks.
+   *
+   * Default: 100 namespaces
+   */
+  maxNamespaces?: number
+  /**
+   * Maximum XML nesting depth
+   *
+   * Prevents stack overflow from deeply nested XML.
+   *
+   * Default: 100 levels
+   */
+  maxNestingDepth?: number
+  /**
+   * Maximum HTML tag nesting depth accepted by HTML sanitization
+   *
+   * `sanitize_html`'s underlying HTML5 tree builder exhibits quadratic-time
+   * behavior on pathologically deep tag nesting within a single text field
+   * (verified: multi-second slowdown from a single deeply nested `<div>`
+   * chain). Content nested deeper than this is escaped as plain text
+   * (`&lt;`/`&gt;`) instead of being run through the sanitizer, bounding
+   * worst-case CPU cost to linear regardless of input shape.
+   *
+   * This is a safety bound, not a compatibility ceiling to be tuned up to
+   * match "typical" content: exceeding it degrades gracefully (the field's
+   * HTML formatting is lost, but its text content is fully preserved and
+   * still safely escaped) rather than dropping data or erroring, so it is
+   * safe to keep conservative. Legitimate feed content — even unusually
+   * deep block-quoted reply chains or nested tables — rarely exceeds a few
+   * dozen levels; 100 (50 under the strict preset) leaves headroom
+   * above that without leaving much headroom for abuse.
+   *
+   * Default: 100 levels
+   */
+  maxHtmlNestingDepth?: number
+  /**
+   * Maximum text field length in bytes
+   *
+   * Prevents excessive memory from huge title/description fields.
+   *
+   * For JSON Feed it applies to every copied string except `version`: titles,
+   * descriptions, summaries, content, tags and author names are truncated,
+   * while identifiers, URLs, dates, types, language tags and extensions with
+   * an over-long key are dropped, without setting `bozo`.
+   *
+   * It also bounds the per-value serialized size of a captured JSON Feed
+   * extension object (see `max_json_extensions`) and its node count, to the larger of
+   * 1024 and `max_text_length / size_of::<Value>()`, `Value` being
+   * `serde_json::Value`. Every scalar, array and object is one node, and each object
+   * member adds weight for its key and slot (more for the first one, which
+   * allocates). A value over either bound is dropped entirely rather than truncated.
+   *
+   * Default: 10 MB
+   */
+  maxTextLength?: number
+  /**
+   * Maximum total feed size in bytes
+   *
+   * The entire feed must fit within this limit.
+   *
+   * Default: 100 MB
+   */
+  maxFeedSizeBytes?: number
+  /**
+   * Maximum attribute value length in bytes
+   *
+   * XML attributes should be reasonably sized.
+   *
+   * Default: 64 KB
+   */
+  maxAttributeLength?: number
+  /**
+   * Maximum number of podcast soundbites per entry
+   *
+   * Podcast 2.0 soundbite elements for shareable clips.
+   *
+   * Default: 10 soundbites
+   */
+  maxPodcastSoundbites?: number
+  /**
+   * Maximum number of podcast transcripts per entry
+   *
+   * Podcast 2.0 transcript elements.
+   *
+   * Default: 20 transcripts
+   */
+  maxPodcastTranscripts?: number
+  /**
+   * Maximum number of podcast funding elements per feed
+   *
+   * Podcast 2.0 funding elements for donation links.
+   *
+   * Default: 20 funding elements
+   */
+  maxPodcastFunding?: number
+  /**
+   * Maximum number of podcast person elements per entry
+   *
+   * Podcast 2.0 person elements for hosts, guests, etc.
+   *
+   * Default: 50 persons
+   */
+  maxPodcastPersons?: number
+  /**
+   * Maximum number of podcast value recipients per feed
+   *
+   * Podcast 2.0 value recipients for payment splitting.
+   * Prevents `DoS` from feeds with excessive recipient lists.
+   *
+   * Default: 20 recipients
+   */
+  maxValueRecipients?: number
+  /**
+   * Maximum number of alternate enclosures per entry
+   *
+   * Default: 20
+   */
+  maxPodcastAlternateEnclosures?: number
+  /**
+   * Maximum number of sources per alternate enclosure
+   *
+   * Default: 10
+   */
+  maxPodcastAlternateEnclosureSources?: number
+  /**
+   * Maximum number of podroll entries per feed
+   *
+   * Default: 50
+   */
+  maxPodcastPodroll?: number
+  /**
+   * Maximum number of socialInteract elements per entry
+   *
+   * Default: 20
+   */
+  maxPodcastSocialInteract?: number
+  /**
+   * Maximum number of txt records per feed or entry
+   *
+   * Default: 20
+   */
+  maxPodcastTxt?: number
+  /**
+   * Maximum number of follow links per feed or entry
+   *
+   * Default: 20
+   */
+  maxPodcastFollow?: number
+  /**
+   * Maximum number of chat references per feed or entry
+   *
+   * Podcast 2.0 chat elements pointing to chat rooms/servers.
+   *
+   * Default: 20
+   */
+  maxPodcastChat?: number
+  /**
+   * Maximum number of value time splits per `podcast:value` element
+   *
+   * Podcast 2.0 valueTimeSplit elements for routing payments over time
+   * ranges. Prevents `DoS` from feeds with excessive split lists.
+   *
+   * Default: 20
+   */
+  maxPodcastValueTimeSplits?: number
+  /**
+   * Maximum number of JSON Feed extension objects captured per scope
+   *
+   * JSON Feed permits custom object keys (starting with `_` followed by a
+   * letter) anywhere in a feed; this bounds how many distinct keys are
+   * captured per feed-root or item-root scope, counted independently. When a
+   * scope has more extension keys than this limit, the surviving keys are the
+   * alphabetically-first ones, not the document-order-first ones: `serde_json`
+   * backs a JSON object with a `BTreeMap` by default (the `preserve_order`
+   * feature, which would switch it to an `IndexMap` and make truncation
+   * document-order-first, is not enabled).
+   *
+   * Default: 100
+   */
+  maxJsonExtensions?: number
+  /**
+   * Maximum estimated memory, in bytes, retained by all captured JSON Feed
+   * extensions of one document
+   *
+   * `max_json_extensions` and `max_text_length` bound each scope and value, but
+   * not their number across items. The estimate counts keys, strings and weighted
+   * nodes. Values are admitted in document order: a value that does not fit in
+   * what is left is dropped, without setting `bozo`. A single value can need about
+   * twice `max_text_length`, so raise both together.
+   *
+   * Default: 32 MB
+   */
+  maxJsonExtensionMemoryBytes?: number
+}
+
+/**
  * Parse feed from HTTP/HTTPS URL with conditional GET support
  *
  * Fetches the feed from the given URL and parses it. Supports conditional GET
  * using `ETag` and Last-Modified headers for bandwidth-efficient caching.
+ *
+ * Returns a `Promise`: the request runs on the libuv thread pool (default size 4,
+ * shared with `fs` and `dns`), so the event loop stays free while it is in flight.
  *
  * # Arguments
  *
@@ -667,7 +942,11 @@ export interface ParseOptions {
  *
  * # Errors
  *
- * Returns error if the URL is invalid, the request fails, or parsing fails catastrophically
+ * The Promise rejects if the URL is invalid, the request fails, or parsing fails
+ * catastrophically. Every fetch failure is an `Error` with `name === 'FetchError'` and a
+ * `code`: `ERR_HTTP_STATUS` (with `status` and `url`), `ERR_BLOCKED_ADDRESS`,
+ * `ERR_TOO_MANY_REDIRECTS`, `ERR_BODY_TOO_LARGE` (with `limit`), `ERR_INVALID_HEADER`,
+ * `ERR_INVALID_URL`, `ERR_TRANSPORT` (with `isTimeout`) or `ERR_FETCH` for any other.
  *
  * # Examples
  *
@@ -691,17 +970,17 @@ export interface ParseOptions {
  * }
  * ```
  */
-export declare function parseUrl(url: string, etag?: string | undefined | null, modified?: string | undefined | null, userAgent?: string | undefined | null): ParsedFeed
+export declare function parseUrl(url: string, etag?: string | undefined | null, modified?: string | undefined | null, userAgent?: string | undefined | null): Promise<ParsedFeed>
 
 /**
  * Parse feed from URL with custom options
  *
  * Like `parseUrl` but allows specifying custom options for `DoS` protection,
- * HTML sanitization, and relative URI resolution.
+ * HTML sanitization, and relative URI resolution. Returns a `Promise`.
  *
  * # Errors
  *
- * Returns error if the URL is invalid, the request fails, or parsing fails catastrophically
+ * The Promise rejects like `parseUrl`'s, and also for an invalid `limits` value.
  *
  * # Examples
  *
@@ -713,11 +992,11 @@ export declare function parseUrl(url: string, etag?: string | undefined | null, 
  *   null, // etag
  *   null, // modified
  *   null, // user_agent
- *   { maxSize: 10485760 } // 10MB
+ *   { limits: { maxFeedSizeBytes: 10485760 } } // 10MB
  * );
  * ```
  */
-export declare function parseUrlWithOptions(url: string, etag?: string | undefined | null, modified?: string | undefined | null, userAgent?: string | undefined | null, options?: ParseOptions | undefined | null): ParsedFeed
+export declare function parseUrlWithOptions(url: string, etag?: string | undefined | null, modified?: string | undefined | null, userAgent?: string | undefined | null, options?: ParseOptions | undefined | null): Promise<ParsedFeed>
 
 /**
  * Parse an RSS/Atom/JSON Feed with custom options
