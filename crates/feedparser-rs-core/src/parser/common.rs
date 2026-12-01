@@ -18,7 +18,7 @@ use crate::{
     util::text::truncate_to_length,
 };
 use quick_xml::events::{BytesRef, BytesStart, Event};
-use std::{collections::HashMap, io::Write as _};
+use std::{collections::HashMap, ops::Range};
 
 pub use crate::types::{FromAttributes, LimitedCollectionExt};
 
@@ -1149,123 +1149,155 @@ fn find_gml_envelope_corners(
 
 /// Read xhtml content from the current element, per RFC 4287 §3.1.1.3.
 ///
-/// The outer `<div xmlns="http://www.w3.org/1999/xhtml">` wrapper is stripped;
-/// its inner XML content is serialized back to a string preserving all markup.
-/// On any parse error, returns whatever content was collected so far (bozo pattern).
-/// A missing wrapper is recorded on `reader`, which marks the feed as bozo.
-/// When another element stands in its place, the construct is kept from that
-/// element on.
+/// The element is consumed up to its own end tag. The `<div>` wrapper is stripped
+/// and the markup inside it is serialized back to a string. When the content is not
+/// exactly one `<div>` (text or elements before or after it, or another element in
+/// its place), everything is kept, wrapper included. That, and an absent wrapper,
+/// are recorded on `reader`, which marks the feed as bozo. An XML error is recorded
+/// too and whatever was collected so far is returned.
 ///
 /// # Errors
 ///
-/// Returns `Err` if the content exceeds `limits.max_text_length`, or if what
-/// follows an empty wrapper nests beyond `limits.max_nesting_depth`.
+/// Returns `Err` if the content exceeds `limits.max_text_length`.
 pub fn read_xhtml_content(
     reader: &mut XmlReader<'_>,
     buf: &mut Vec<u8>,
     limits: &ParserLimits,
 ) -> Result<String> {
-    // Consume the wrapper's own start tag; any other first element is kept as content.
-    let opening = loop {
+    let mut writer = quick_xml::Writer::new(Vec::with_capacity(TEXT_BUFFER_CAPACITY));
+    let mut wrapper = XhtmlWrapper::Pending;
+    let mut depth: usize = 0;
+
+    loop {
+        buf.clear();
         match reader.read_event_into(buf) {
-            Ok(Event::Start(e)) if e.local_name().as_ref() == "div" => break None,
-            Ok(Event::Empty(e)) if e.local_name().as_ref() == "div" => {
-                buf.clear();
-                skip_element(reader, buf, limits, 0)?;
-                return Ok(String::new());
-            }
-            Ok(Event::Start(e)) => break Some(Event::Start(e.into_owned())),
-            Ok(Event::Empty(e)) => break Some(Event::Empty(e.into_owned())),
-            Ok(Event::End(_) | Event::Eof) => {
-                reader.record_missing_xhtml_div();
-                return Ok(String::new());
-            }
+            Ok(Event::End(_)) if depth == 0 => break,
+            Ok(Event::Eof) => break,
             Err(e) => {
                 reader.record_xml_error(&e);
-                return Ok(String::new());
+                if matches!(wrapper, XhtmlWrapper::Pending) {
+                    return Ok(String::new());
+                }
+                break;
             }
-            _ => {}
+            Ok(event) => {
+                let before = writer.get_ref().len();
+                let top_level = depth == 0;
+                match event {
+                    Event::Start(_) => depth += 1,
+                    Event::End(_) => depth -= 1,
+                    _ => {}
+                }
+                let closes_top_level = matches!(event, Event::End(_)) && depth == 0;
+                if top_level {
+                    wrapper.see_top_level(&event);
+                }
+                write_xhtml_event(&mut writer, event);
+                wrapper.mark(before, writer.get_ref().len(), closes_top_level);
+            }
         }
-        buf.clear();
-    };
-    if opening.is_some() {
-        reader.record_missing_xhtml_div();
     }
-    buf.clear();
 
-    serialize_inner_xml(reader, buf, limits, opening)
+    finish_xhtml(
+        reader,
+        writer.into_inner(),
+        &wrapper,
+        limits.max_text_length,
+    )
 }
 
-/// Serialize inner XML content of the current element to a string.
-///
-/// Reads events until the matching closing tag (depth 0) and writes each event
-/// as raw XML, preceded by `opening` if the caller already consumed it.
-/// On error, returns whatever was collected so far.
-fn serialize_inner_xml(
-    reader: &mut XmlReader<'_>,
-    buf: &mut Vec<u8>,
-    limits: &ParserLimits,
-    opening: Option<Event<'static>>,
-) -> Result<String> {
-    let mut output: Vec<u8> = Vec::with_capacity(TEXT_BUFFER_CAPACITY);
-    let max_len = limits.max_text_length;
-    {
-        let mut writer = quick_xml::Writer::new(&mut output);
-        let mut depth = usize::from(matches!(opening, Some(Event::Start(_))));
-        if let Some(event) = opening {
-            let _ = writer.write_event(event);
-        }
+/// Progress in finding the single `<div>` that wraps an xhtml construct.
+enum XhtmlWrapper {
+    /// Nothing but whitespace and comments so far.
+    Pending,
+    /// The wrapper's start tag is about to be written.
+    Opening,
+    /// Inside the wrapper, whose content starts at this output offset.
+    Open(usize),
+    /// A self-closed wrapper is about to be written.
+    SelfClosed,
+    /// The wrapper's content spans this output range.
+    Closed(Range<usize>),
+    /// Something stands outside the wrapper, or there is none.
+    Broken,
+}
 
-        loop {
-            match reader.read_event_into(buf) {
-                Ok(Event::Start(e)) => {
-                    depth += 1;
-                    let _ = writer.write_event(Event::Start(e));
+impl XhtmlWrapper {
+    /// Updates the state for an event that is a direct child of the construct.
+    fn see_top_level(&mut self, event: &Event<'_>) {
+        let is_div = |e: &BytesStart<'_>| e.local_name().as_ref() == "div";
+        *self = match event {
+            Event::Comment(_) | Event::PI(_) | Event::Decl(_) | Event::DocType(_) => return,
+            Event::Text(text) if text.trim().is_empty() => return,
+            Event::GeneralRef(r) if decode_entity(r).is_some_and(char::is_whitespace) => return,
+            Event::CData(data) if data.as_ref().trim().is_empty() => return,
+            Event::Start(e) if matches!(self, Self::Pending) && is_div(e) => Self::Opening,
+            Event::Empty(e) if matches!(self, Self::Pending) && is_div(e) => Self::SelfClosed,
+            _ => Self::Broken,
+        };
+    }
+
+    /// Records output offsets once the event spanning `before..after` is written.
+    const fn mark(&mut self, before: usize, after: usize, closes_top_level: bool) {
+        *self = match *self {
+            Self::Opening => Self::Open(after),
+            Self::SelfClosed => Self::Closed(after..after),
+            Self::Open(start) if closes_top_level => Self::Closed(start..before),
+            _ => return,
+        };
+    }
+}
+
+/// Appends `event` to the serialized xhtml.
+fn write_xhtml_event(writer: &mut quick_xml::Writer<Vec<u8>>, event: Event<'_>) {
+    match event {
+        // #316: &apos; and &quot; must decode to literal characters.
+        // &amp;, &lt;, &gt; must remain escaped in HTML output.
+        // All other entity refs are re-emitted verbatim.
+        Event::GeneralRef(e) => {
+            let inner = writer.get_mut();
+            match e.as_ref() {
+                "apos" => inner.push(b'\''),
+                "quot" => inner.push(b'"'),
+                name => {
+                    inner.push(b'&');
+                    inner.extend_from_slice(name.as_bytes());
+                    inner.push(b';');
                 }
-                Ok(Event::End(e)) => {
-                    if depth == 0 {
-                        break;
-                    }
-                    depth -= 1;
-                    let _ = writer.write_event(Event::End(e));
-                }
-                Ok(Event::Text(e)) => {
-                    let _ = writer.write_event(Event::Text(e));
-                }
-                Ok(Event::GeneralRef(e)) => {
-                    // #316: &apos; and &quot; must decode to literal characters.
-                    // &amp;, &lt;, &gt; must remain escaped in HTML output.
-                    // All other entity refs are re-emitted verbatim.
-                    let inner = writer.get_mut();
-                    match e.as_ref() {
-                        "apos" => {
-                            let _ = inner.write_all(b"'");
-                        }
-                        "quot" => {
-                            let _ = inner.write_all(b"\"");
-                        }
-                        _ => {
-                            let _ = inner.write_all(b"&");
-                            let _ = inner.write_all(e.as_ref().as_bytes());
-                            let _ = inner.write_all(b";");
-                        }
-                    }
-                }
-                Ok(Event::CData(e)) => {
-                    let _ = writer.write_event(Event::CData(e));
-                }
-                Ok(Event::Empty(e)) => {
-                    let _ = writer.write_event(Event::Empty(e));
-                }
-                Ok(Event::Comment(e)) => {
-                    let _ = writer.write_event(Event::Comment(e));
-                }
-                Ok(Event::Eof) | Err(_) => break,
-                _ => {}
             }
-            buf.clear();
         }
-    } // writer dropped here, releasing borrow on output
+        Event::PI(_) | Event::Decl(_) | Event::DocType(_) => {}
+        // Writing into a `Vec` cannot fail.
+        other => {
+            let _ = writer.write_event(other);
+        }
+    }
+}
+
+/// Strips the wrapper, records a broken or absent one and bounds the result.
+fn finish_xhtml(
+    reader: &mut XmlReader<'_>,
+    mut output: Vec<u8>,
+    wrapper: &XhtmlWrapper,
+    max_len: usize,
+) -> Result<String> {
+    match wrapper {
+        XhtmlWrapper::Closed(inner) => {
+            output.truncate(inner.end);
+            output.drain(..inner.start);
+        }
+        // The document ended inside the wrapper.
+        XhtmlWrapper::Open(start) => {
+            output.drain(..*start);
+        }
+        XhtmlWrapper::Pending => {
+            reader.record_missing_xhtml_div();
+            output.clear();
+        }
+        XhtmlWrapper::Broken | XhtmlWrapper::Opening | XhtmlWrapper::SelfClosed => {
+            reader.record_missing_xhtml_div();
+        }
+    }
 
     if output.len() > max_len {
         return Err(FeedError::InvalidFormat(format!(

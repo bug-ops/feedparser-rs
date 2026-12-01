@@ -7,11 +7,11 @@ use crate::{
     error::{FeedError, Result},
     namespace::{content, dublin_core, georss, media_rss, slash, syndication, threading},
     types::{
-        Enclosure, Entry, FeedMeta, FeedVersion, Image, ItunesCategory, ItunesOwner, Link,
-        MediaCopyright, MediaCredit, MediaThumbnail, ParsedFeed, Person, PodcastAlternateEnclosure,
-        PodcastAlternateEnclosureSource, PodcastChapters, PodcastChat, PodcastEntryMeta,
-        PodcastFollow, PodcastFunding, PodcastIntegrity, PodcastLocation, PodcastMeta,
-        PodcastPerson, PodcastRemoteItem, PodcastSocialInteract, PodcastSoundbite,
+        Enclosure, Entry, FeedMeta, FeedVersion, Image, ItunesCategory, ItunesEntryMeta,
+        ItunesOwner, Link, MediaCopyright, MediaCredit, MediaThumbnail, ParsedFeed, Person,
+        PodcastAlternateEnclosure, PodcastAlternateEnclosureSource, PodcastChapters, PodcastChat,
+        PodcastEntryMeta, PodcastFollow, PodcastFunding, PodcastIntegrity, PodcastLocation,
+        PodcastMeta, PodcastPerson, PodcastRemoteItem, PodcastSocialInteract, PodcastSoundbite,
         PodcastTranscript, PodcastTxt, PodcastUpdateFrequency, PodcastValue, PodcastValueRecipient,
         PodcastValueTimeSplit, Source, Tag, TextConstruct, TextType, parse_explicit,
     },
@@ -762,10 +762,16 @@ fn parse_channel_text(ctx: &mut ChannelCtx, tag: &[u8], feed: &mut ParsedFeed) -
             }
         }
         b"ttl" => {
-            feed.feed.ttl = Some(read_text_str(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?);
+            let text = read_text_str(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?;
+            if !text.is_empty() {
+                feed.feed.ttl = Some(text);
+            }
         }
         b"docs" => {
-            feed.feed.docs = Some(read_text_str(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?);
+            let text = read_text_str(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?;
+            if !text.is_empty() {
+                feed.feed.docs = Some(text);
+            }
         }
         _ => return Ok(false),
     }
@@ -1035,12 +1041,10 @@ fn parse_itunes_category(
                                 && let Ok(value) =
                                     attr.normalized_value(quick_xml::XmlVersion::Implicit1_0)
                             {
-                                subcategory_text = Some(
-                                    value
-                                        .chars()
-                                        .take(ctx.xml.limits.max_attribute_length)
-                                        .collect(),
-                                );
+                                subcategory_text = Some(truncate_to_length(
+                                    &value,
+                                    ctx.xml.limits.max_attribute_length,
+                                ));
                                 break;
                             }
                         }
@@ -1058,12 +1062,10 @@ fn parse_itunes_category(
                             && let Ok(value) =
                                 attr.normalized_value(quick_xml::XmlVersion::Implicit1_0)
                         {
-                            subcategory_text = Some(
-                                value
-                                    .chars()
-                                    .take(ctx.xml.limits.max_attribute_length)
-                                    .collect(),
-                            );
+                            subcategory_text = Some(truncate_to_length(
+                                &value,
+                                ctx.xml.limits.max_attribute_length,
+                            ));
                             break;
                         }
                     }
@@ -1409,10 +1411,7 @@ fn parse_channel_namespace(
         if !is_empty {
             let dc_elem = dc_element.to_string();
             let (text, _) = read_dc_text(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, &dc_elem)?;
-            // An empty dc:language must not block the <rss xml:lang> default.
-            if dc_elem != "language" || !text.is_empty() {
-                dublin_core::handle_feed_element(&dc_elem, &text, &mut feed.feed, ctx.xml.limits);
-            }
+            dublin_core::handle_feed_element(&dc_elem, &text, &mut feed.feed, ctx.xml.limits);
         }
         Ok(true)
     } else if let Some(_content_element) = is_content_tag(tag) {
@@ -1458,7 +1457,10 @@ fn parse_channel_namespace(
         Ok(true)
     } else if tag.starts_with(b"creativeCommons:license") || tag == b"license" {
         if !is_empty {
-            feed.feed.license = Some(read_text_str(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?);
+            let text = read_text_str(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?;
+            if !text.is_empty() {
+                feed.feed.license = Some(text);
+            }
         }
         Ok(true)
     } else if is_thr_tag(tag).is_some() {
@@ -1923,7 +1925,7 @@ fn parse_item_meta(
 ///
 /// Returns `Ok(true)` if the tag was recognized and handled, `Ok(false)` if not recognized.
 #[inline]
-fn parse_item_itunes(
+pub(super) fn parse_item_itunes(
     ctx: &mut EntryCtx,
     tag: &[u8],
     attrs: &[(Vec<u8>, String)],
@@ -1966,16 +1968,12 @@ fn parse_item_itunes(
             itunes_entry_meta(entry).summary = Some(text);
         }
         Ok(true)
-    } else if is_itunes_tag(tag, b"duration", ctx.namespaces) {
-        let text = read_item_text(&mut ctx.xml, is_empty)?.0;
-        let itunes = itunes_entry_meta(entry);
-        if !text.is_empty() {
-            itunes.duration = Some(text);
-        }
-        Ok(true)
     } else if is_itunes_tag(tag, b"explicit", ctx.namespaces) {
-        let text = read_item_text(&mut ctx.xml, is_empty)?.0;
-        itunes_entry_meta(entry).explicit = parse_explicit(&text);
+        let (text, had_bozo) = read_item_text(&mut ctx.xml, is_empty)?;
+        ctx.bozo |= had_bozo;
+        if !text.is_empty() {
+            itunes_entry_meta(entry).explicit = parse_explicit(&text);
+        }
         Ok(true)
     } else if is_itunes_tag(tag, b"image", ctx.namespaces) {
         if let Some(value) = find_attribute(attrs, b"href") {
@@ -1986,29 +1984,40 @@ fn parse_item_itunes(
             skip_element(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, depth)?;
         }
         Ok(true)
-    } else if is_itunes_tag(tag, b"episode", ctx.namespaces) {
-        let text = read_item_text(&mut ctx.xml, is_empty)?.0;
-        let itunes = itunes_entry_meta(entry);
-        if !text.is_empty() {
-            itunes.episode = Some(text);
-        }
-        Ok(true)
-    } else if is_itunes_tag(tag, b"season", ctx.namespaces) {
-        let text = read_item_text(&mut ctx.xml, is_empty)?.0;
-        let itunes = itunes_entry_meta(entry);
-        if !text.is_empty() {
-            itunes.season = Some(text);
-        }
-        Ok(true)
-    } else if is_itunes_tag(tag, b"episodeType", ctx.namespaces) {
-        let text = read_item_text(&mut ctx.xml, is_empty)?.0;
-        if !text.is_empty() {
-            itunes_entry_meta(entry).episode_type = Some(text);
-        }
-        Ok(true)
     } else {
-        Ok(false)
+        parse_item_itunes_value(ctx, tag, entry, is_empty)
     }
+}
+
+/// Parse the item-level iTunes tags stored as written: duration, episode, season,
+/// episodeType.
+///
+/// Returns `Ok(true)` if the tag was recognized and handled, `Ok(false)` if not recognized.
+fn parse_item_itunes_value(
+    ctx: &mut EntryCtx,
+    tag: &[u8],
+    entry: &mut Entry,
+    is_empty: bool,
+) -> Result<bool> {
+    let field: fn(&mut ItunesEntryMeta) -> &mut Option<String> =
+        if is_itunes_tag(tag, b"duration", ctx.namespaces) {
+            |meta| &mut meta.duration
+        } else if is_itunes_tag(tag, b"episode", ctx.namespaces) {
+            |meta| &mut meta.episode
+        } else if is_itunes_tag(tag, b"season", ctx.namespaces) {
+            |meta| &mut meta.season
+        } else if is_itunes_tag(tag, b"episodeType", ctx.namespaces) {
+            |meta| &mut meta.episode_type
+        } else {
+            return Ok(false);
+        };
+    let (text, had_bozo) = read_item_text(&mut ctx.xml, is_empty)?;
+    ctx.bozo |= had_bozo;
+    // An empty element must not create the iTunes block either.
+    if !text.is_empty() {
+        *field(itunes_entry_meta(entry)) = Some(text);
+    }
+    Ok(true)
 }
 
 /// Parse Podcast 2.0 namespace tags at item level
@@ -4675,7 +4684,7 @@ mod tests {
             Some("3661")
         );
 
-        // Test empty duration produces None
+        // Test empty duration adds nothing, not even the iTunes block
         let xml4 = br#"<?xml version="1.0"?>
         <rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd">
             <channel>
@@ -4684,8 +4693,8 @@ mod tests {
         </rss>"#;
         let feed4 = parse_rss20(xml4).unwrap();
         assert!(
-            feed4.entries[0].itunes.as_ref().unwrap().duration.is_none(),
-            "Empty duration should result in None"
+            feed4.entries[0].itunes.is_none(),
+            "Empty duration should add nothing"
         );
     }
 

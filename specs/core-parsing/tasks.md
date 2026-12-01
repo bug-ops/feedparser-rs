@@ -46,6 +46,8 @@ related:
 - [x] T026: Empty elements in RSS 1.0 items, RSS channels and Atom entries (FR-019) (#603)
 - [x] T027: Empty RSS 2.0 item namespace elements and fallbacks (FR-019) (#604)
 - [x] T028: Empty `xml:lang` clears the inherited language on RSS items (FR-020) (#605)
+- [x] T032: Empty elements in Atom feeds, RSS 1.0 channels, RSS channel extras and iTunes values (FR-019) (#619)
+- [x] T033: Keep content around the xhtml `div` wrapper with `bozo` (FR-022) (#620)
 
 ## Open
 
@@ -54,8 +56,6 @@ related:
 - [ ] T029: RSS 1.0 `feed.language` from `dc:language` and root `xml:lang` (#612)
 - [ ] T030: Single depth decrement for over-limit items (#608)
 - [ ] T031: Remove redundant entity `bozo` plumbing (#609)
-- [ ] T032: Remaining empty-element cases (#619)
-- [ ] T033: Content around the xhtml `div` wrapper (#620)
 - [ ] T034: Separate the text of adjacent block elements in prose fields (#621)
 - [ ] T035: Remove the unused public `check_entry_limit` (#624)
 

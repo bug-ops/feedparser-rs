@@ -30,10 +30,11 @@ pub fn bytes_to_string(value: &[u8]) -> String {
     )
 }
 
-/// Truncates string to maximum length by character count
+/// Truncates a string to at most `max_len` bytes, cutting at a `char` boundary
 ///
-/// Uses efficient byte-length check before expensive char iteration.
-/// Prevents oversized attribute/text values that could cause memory issues.
+/// Enforces the byte limits of [`crate::ParserLimits`] on copied values, so
+/// multibyte text cannot exceed them. A character that does not fit entirely is
+/// left out, so the result may be shorter than `max_len` bytes.
 ///
 /// # Examples
 ///
@@ -42,16 +43,16 @@ pub fn bytes_to_string(value: &[u8]) -> String {
 ///
 /// assert_eq!(truncate_to_length("hello world", 5), "hello");
 /// assert_eq!(truncate_to_length("hi", 100), "hi");
-/// assert_eq!(truncate_to_length("", 10), "");
+/// assert_eq!(truncate_to_length("ééé", 5), "éé");
 /// ```
 #[inline]
 #[must_use]
+#[expect(
+    clippy::string_slice,
+    reason = "`floor_char_boundary` always returns a char boundary"
+)]
 pub fn truncate_to_length(s: &str, max_len: usize) -> String {
-    if s.len() <= max_len {
-        s.to_string()
-    } else {
-        s.chars().take(max_len).collect()
-    }
+    s[..s.floor_char_boundary(max_len)].to_owned()
 }
 
 /// Parses an RSS person string into a structured `Person`.

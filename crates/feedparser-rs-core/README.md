@@ -194,6 +194,10 @@ let feed = parse_with_limits(xml.as_bytes(), limits)?;
 
 Input larger than `max_feed_size_bytes` returns an error before decoding. Most collections, such as links, authors, tags, content blocks and enclosures, are truncated at a `ParserLimits` count, in XML and JSON Feed alike.
 
+Text length limits (`max_text_length`, `max_attribute_length`) count bytes, not characters. Truncation cuts at a character boundary, so multibyte text never exceeds the limit.
+
+`max_json_extension_memory_bytes` bounds the estimated memory that all captured JSON Feed extensions of one document retain: 32 MB by default, 4 MB with `ParserLimits::strict()`, 256 MB with `ParserLimits::permissive()`. Values are admitted in document order, and a value that does not fit in the remaining budget is dropped without setting `bozo`. A single value can need about twice `max_text_length`, so raise both limits together.
+
 > [!NOTE]
 > Default limits are generous for typical feeds. Use `ParserLimits::strict()` for untrusted input.
 

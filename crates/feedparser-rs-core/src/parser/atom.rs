@@ -28,7 +28,7 @@ use super::common::{
     text_construct_from_content,
 };
 use super::context::{EntryCtx, XmlCtx, XmlReader};
-use super::rss::{handle_channel_podcast, handle_item_podcast};
+use super::rss::{handle_channel_podcast, handle_item_podcast, parse_item_itunes};
 
 /// Feed-tier parse context: XML plumbing plus the read-only xml:base/xml:lang
 /// inherited from the `<feed>` root element.
@@ -455,6 +455,15 @@ fn parse_feed_namespace(
     Ok(())
 }
 
+/// Stores a date and its source string, unless an empty element would discard an earlier one.
+fn set_date(date: &mut Option<Timestamp>, source: &mut Option<String>, text: String) {
+    if keeps_earlier_value(&text, source.as_deref()) {
+        return;
+    }
+    *date = parse_date(&text);
+    *source = Some(text);
+}
+
 /// Parse core text-valued feed elements: title, subtitle/tagline, id, updated/modified,
 /// published/issued, rights/copyright, generator, icon, logo.
 fn parse_feed_core_text(
@@ -466,11 +475,15 @@ fn parse_feed_core_text(
     match element.name().as_ref().as_bytes() {
         b"title" => {
             let text = parse_text_construct(&mut ctx.xml, element, ctx.lang, ctx.base)?;
-            feed.feed.set_title(text);
+            if !keeps_earlier_value(&text.value, feed.feed.title.as_deref()) {
+                feed.feed.set_title(text);
+            }
         }
         b"subtitle" | b"tagline" => {
             let text = parse_text_construct(&mut ctx.xml, element, ctx.lang, ctx.base)?;
-            feed.feed.set_subtitle(text);
+            if !keeps_earlier_value(&text.value, feed.feed.subtitle.as_deref()) {
+                feed.feed.set_subtitle(text);
+            }
         }
         b"id" => {
             let (text, bozo) = read_text(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?;
@@ -478,33 +491,41 @@ fn parse_feed_core_text(
                 feed.bozo = true;
                 feed.bozo_exception = Some("Unresolvable entity in feed id".to_string());
             }
-            feed.feed.id = Some(text);
+            if !text.is_empty() {
+                feed.feed.id = Some(text);
+            }
         }
         b"updated" | b"modified" => {
             let text = read_text_str(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?;
-            feed.feed.updated = parse_date(&text);
-            feed.feed.updated_str = Some(text);
+            set_date(&mut feed.feed.updated, &mut feed.feed.updated_str, text);
         }
         b"published" | b"issued" => {
             let text = read_text_str(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?;
-            feed.feed.published = parse_date(&text);
-            feed.feed.published_str = Some(text);
+            set_date(&mut feed.feed.published, &mut feed.feed.published_str, text);
         }
         b"generator" => {
             let generator = parse_generator(ctx.xml.reader, ctx.xml.buf, element, ctx.xml.limits)?;
-            feed.feed.set_generator(generator);
+            if !keeps_earlier_value(&generator.name, feed.feed.generator.as_deref()) {
+                feed.feed.set_generator(generator);
+            }
         }
         b"icon" => {
             let url = read_text_str(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?;
-            feed.feed.icon = Some(ctx.base.resolve_safe(&url));
+            if !url.is_empty() {
+                feed.feed.icon = Some(ctx.base.resolve_safe(&url));
+            }
         }
         b"logo" => {
             let url = read_text_str(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?;
-            feed.feed.logo = Some(ctx.base.resolve_safe(&url));
+            if !url.is_empty() {
+                feed.feed.logo = Some(ctx.base.resolve_safe(&url));
+            }
         }
         b"rights" | b"copyright" => {
             let text = parse_text_construct(&mut ctx.xml, element, ctx.lang, ctx.base)?;
-            feed.feed.set_rights(text);
+            if !keeps_earlier_value(&text.value, feed.feed.rights.as_deref()) {
+                feed.feed.set_rights(text);
+            }
         }
         _ => {}
     }
@@ -1124,32 +1145,34 @@ fn parse_entry_core_text(
         b"id" => {
             let (text, had_bozo) = read_text(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?;
             ctx.bozo |= had_bozo;
-            if !keeps_earlier_value(&text, entry.id.as_deref()) {
+            // An empty id would also be promoted to an empty permalink.
+            if !text.is_empty() {
                 entry.id = Some(text.into());
             }
         }
         b"updated" | b"modified" => {
             let text = read_text_str(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?;
-            entry.updated = parse_date(&text);
-            entry.updated_str = Some(text);
+            set_date(&mut entry.updated, &mut entry.updated_str, text);
         }
         b"published" | b"issued" => {
             let text = read_text_str(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?;
-            entry.published = parse_date(&text);
-            entry.published_str = Some(text);
+            set_date(&mut entry.published, &mut entry.published_str, text);
         }
         b"created" => {
             let text = read_text_str(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?;
-            entry.created = parse_date(&text);
-            entry.created_str = Some(text);
+            set_date(&mut entry.created, &mut entry.created_str, text);
         }
         b"subtitle" | b"tagline" => {
             let text = parse_text_construct(&mut ctx.xml, element, ctx.lang, ctx.base)?;
-            entry.set_subtitle(text);
+            if !keeps_earlier_value(&text.value, entry.subtitle.as_deref()) {
+                entry.set_subtitle(text);
+            }
         }
         b"rights" | b"copyright" => {
             let text = parse_text_construct(&mut ctx.xml, element, ctx.lang, ctx.base)?;
-            entry.set_rights(text);
+            if !keeps_earlier_value(&text.value, entry.rights.as_deref()) {
+                entry.set_rights(text);
+            }
         }
         b"summary" => {
             let text = parse_text_construct(&mut ctx.xml, element, ctx.lang, ctx.base)?;
@@ -1307,14 +1330,16 @@ fn parse_entry_ns_text(
         if !is_empty {
             let (text, had_bozo) = read_prose(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?;
             ctx.bozo |= had_bozo;
-            content::handle_entry_element(
-                &content_elem,
-                &text,
-                entry,
-                ctx.lang,
-                ctx.base.base(),
-                ctx.xml.limits,
-            );
+            if !text.is_empty() {
+                content::handle_entry_element(
+                    &content_elem,
+                    &text,
+                    entry,
+                    ctx.lang,
+                    ctx.base.base(),
+                    ctx.xml.limits,
+                );
+            }
         }
         Ok(true)
     } else {
@@ -1580,59 +1605,9 @@ fn parse_entry_itunes(
             skip_element(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, depth)?;
         }
         Ok(true)
-    } else if is_itunes_tag(tag, b"title", ctx.namespaces) && !is_empty {
-        let (text, had_bozo) = read_prose(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?;
-        ctx.bozo |= had_bozo;
-        itunes_entry_meta(entry).title = Some(text);
-        Ok(true)
-    } else if is_itunes_tag(tag, b"author", ctx.namespaces) && !is_empty {
-        let (text, had_bozo) = read_text(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?;
-        ctx.bozo |= had_bozo;
-        if entry.author.is_none() {
-            entry.set_author(Person::from_name(&text));
-            entry
-                .authors
-                .try_push_limited(Person::from_name(&text), ctx.xml.limits.max_authors);
-        }
-        itunes_entry_meta(entry).author = Some(text);
-        Ok(true)
-    } else if is_itunes_tag(tag, b"subtitle", ctx.namespaces) && !is_empty {
-        let (text, had_bozo) = read_prose(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?;
-        ctx.bozo |= had_bozo;
-        itunes_entry_meta(entry).subtitle = Some(text);
-        Ok(true)
-    } else if is_itunes_tag(tag, b"summary", ctx.namespaces) && !is_empty {
-        let (text, had_bozo) = read_prose(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?;
-        ctx.bozo |= had_bozo;
-        itunes_entry_meta(entry).summary = Some(text);
-        Ok(true)
-    } else if is_itunes_tag(tag, b"duration", ctx.namespaces) && !is_empty {
-        let (text, had_bozo) = read_text(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?;
-        ctx.bozo |= had_bozo;
-        itunes_entry_meta(entry).duration = if text.is_empty() { None } else { Some(text) };
-        Ok(true)
-    } else if is_itunes_tag(tag, b"explicit", ctx.namespaces) && !is_empty {
-        let (text, had_bozo) = read_text(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?;
-        ctx.bozo |= had_bozo;
-        itunes_entry_meta(entry).explicit = parse_explicit(&text);
-        Ok(true)
-    } else if is_itunes_tag(tag, b"episode", ctx.namespaces) && !is_empty {
-        let (text, had_bozo) = read_text(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?;
-        ctx.bozo |= had_bozo;
-        itunes_entry_meta(entry).episode = text.trim().parse().ok();
-        Ok(true)
-    } else if is_itunes_tag(tag, b"season", ctx.namespaces) && !is_empty {
-        let (text, had_bozo) = read_text(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?;
-        ctx.bozo |= had_bozo;
-        itunes_entry_meta(entry).season = text.trim().parse().ok();
-        Ok(true)
-    } else if is_itunes_tag(tag, b"episodeType", ctx.namespaces) && !is_empty {
-        let (text, had_bozo) = read_text(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?;
-        ctx.bozo |= had_bozo;
-        itunes_entry_meta(entry).episode_type = Some(text);
-        Ok(true)
     } else {
-        Ok(false)
+        // Only `itunes:image` reads attributes, and it is handled above.
+        parse_item_itunes(ctx, tag, &[], entry, depth, is_empty)
     }
 }
 
@@ -1720,7 +1695,7 @@ fn promote_entry_id_to_link(entry: &mut Entry) {
 fn promote_entry_published_to_updated(entry: &mut Entry) {
     if entry.updated.is_none() {
         entry.updated = entry.published;
-        if entry.updated_str.is_none() {
+        if entry.published_str.is_some() && entry.updated_str.as_deref().is_none_or(str::is_empty) {
             entry.updated_str.clone_from(&entry.published_str);
         }
     }

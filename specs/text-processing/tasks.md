@@ -26,11 +26,11 @@ related:
 - [x] T008: Date benchmark and pattern cleanup (#535)
 - [x] T009: Read the label only from a real XML declaration (FR-001) (#563)
 - [x] T010: Bound base URL and language length (FR-005, FR-009)
+- [x] T012: Byte-accurate `truncate_to_length` (FR-006) (#618)
 
 ## Open
 
 - [ ] T011: Sniff UTF-32 without a byte order mark (#590)
-- [ ] T012: Byte-accurate `truncate_to_length` (#618)
 
 ## See Also
 

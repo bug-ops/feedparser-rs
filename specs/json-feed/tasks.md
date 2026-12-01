@@ -26,10 +26,11 @@ related:
 
 - [x] T008: Bound extension values while reading them (FR-007, NFR-PERF-001) (#606)
 - [x] T009: Apply `max_text_length` to every copied string (FR-012) (#607)
+- [x] T010: Per-document memory budget and weighted object nodes for kept extension values (FR-007) (#617)
+- [x] T012: Byte-accurate truncation of JSON strings (FR-012) (#618)
 
 ## Open
 
-- [ ] T010: Per-document budget for kept extension values (#617)
 - [ ] T011: Capture extensions inside authors, attachments and hubs (#623)
 
 ## See Also
