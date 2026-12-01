@@ -25,5 +25,7 @@ def test_image_is_in_the_entry_key_set():
 
 
 def test_entry_without_image_has_none():
-    r = feedparser_rs.parse('<rss version="2.0"><channel><item><title>t</title></item></channel></rss>')
+    r = feedparser_rs.parse(
+        '<rss version="2.0"><channel><item><title>t</title></item></channel></rss>'
+    )
     assert r.entries[0].get("image") is None

@@ -61,9 +61,7 @@ def test_omitted_limits_equal_the_defaults_without_an_object():
 
 def test_text_length_limit_reaches_the_parser():
     xml = "<rss version='2.0'><channel><title>" + "a" * 100 + "</title></channel></rss>"
-    d = feedparser_rs.parse_with_limits(
-        xml, limits=feedparser_rs.ParserLimits(max_text_length=10)
-    )
+    d = feedparser_rs.parse_with_limits(xml, limits=feedparser_rs.ParserLimits(max_text_length=10))
     assert len(d.feed.title) <= 10
 
 

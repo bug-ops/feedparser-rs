@@ -8,7 +8,10 @@ import pytest
 
 BIG_XML = (
     "<rss version='2.0'><channel><title>t</title>"
-    + "".join(f"<item><title>item {i}</title><description>{'x' * 300}</description></item>" for i in range(2500))
+    + "".join(
+        f"<item><title>item {i}</title><description>{'x' * 300}</description></item>"
+        for i in range(2500)
+    )
     + "</channel></rss>"
 )
 

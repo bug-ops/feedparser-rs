@@ -217,8 +217,8 @@ d = feedparser_rs.parse_with_limits(feed_data, limits=limits)
 `ParserLimits` takes keyword arguments only: `ParserLimits(100)` raises `TypeError`. Omitted limits keep the defaults, and each limit is readable as an attribute (`limits.max_entries`). Two presets cover common cases:
 
 ```python
-untrusted = feedparser_rs.ParserLimits.strict()      # for untrusted feeds
-trusted = feedparser_rs.ParserLimits.permissive()    # for trusted, very large feeds
+untrusted = feedparser_rs.ParserLimits.strict()  # for untrusted feeds
+trusted = feedparser_rs.ParserLimits.permissive()  # for trusted, very large feeds
 ```
 
 Input larger than `max_feed_size_bytes` raises `ValueError` before parsing. Most collections, such as links, authors and tags, are truncated at a count limit, in XML and JSON Feed alike.

@@ -31,7 +31,9 @@ def test_every_subclass_is_exported_and_derives_from_fetch_error(name):
     "call",
     [
         lambda: feedparser_rs.parse_url("http://127.0.0.1/feed.xml"),
-        lambda: feedparser_rs.parse_url_with_limits("http://10.0.0.1/", limits=feedparser_rs.ParserLimits()),
+        lambda: feedparser_rs.parse_url_with_limits(
+            "http://10.0.0.1/", limits=feedparser_rs.ParserLimits()
+        ),
     ],
 )
 def test_blocked_address_raises_the_blocked_address_class(call):
