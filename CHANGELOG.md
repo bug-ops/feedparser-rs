@@ -19,9 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-- Release workflow jobs get write and OIDC permissions only where needed, and npm is pinned (#610, #611)
-- **Breaking**: JSON Feed extension values over a node cap derived from `max_text_length` are dropped, and extension caps apply while reading (#606)
-- JSON Feed item ids, URLs, dates, tags and `feed_url` respect `max_text_length` (#607)
+- Release workflow jobs get write and OIDC permissions only where needed, and npm is pinned (#610, #611, #627)
+- **Breaking**: JSON Feed extension values over a node cap derived from `max_text_length` are dropped, and extension caps apply while reading (#606, #627)
+- JSON Feed item ids, URLs, dates, tags and `feed_url` respect `max_text_length` (#607, #627)
 - Release jobs no longer restore dependency caches, and Dependabot waits 7 days before version updates (#595, #614)
 - **Breaking**: HTTP response bodies are capped, by default at 100 MB or at `max_feed_size_bytes` for `parse_url*` (#553, #597)
 - **Breaking**: namespace handlers take `&ParserLimits`, and per-collection limits apply in the JSON Feed parser and namespace handlers (#554, #597)
@@ -57,13 +57,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Text after a child element is no longer dropped from RSS and Atom prose fields such as titles, descriptions and content (#600)
-- Unresolved entities in skipped elements and xhtml constructs without a `<div>` wrapper set `bozo`; content under another wrapper is kept (#601, #602)
-- Several empty RSS and Atom elements (titles, ids, summaries, links, RSS item namespace elements) no longer overwrite values, add empty data or block fallbacks (#603, #604)
-- Empty `xml:lang` on RSS items clears the inherited language (#605)
-- `<geo:Point>` yields both coordinates regardless of the order of its children (#600)
-- An empty RSS permalink `<guid>` reports `guidislink` as false and yields no empty link (#604)
-- Inline markup nested beyond `max_nesting_depth` is dropped with `bozo` (#600)
+- Text after a child element is no longer dropped from RSS and Atom prose fields such as titles, descriptions and content (#600, #627)
+- Unresolved entities in skipped elements and xhtml constructs without a `<div>` wrapper set `bozo`; content under another wrapper is kept (#601, #602, #627)
+- Several empty RSS and Atom elements (titles, ids, summaries, links, RSS item namespace elements) no longer overwrite values, add empty data or block fallbacks (#603, #604, #627)
+- Empty `xml:lang` on RSS items clears the inherited language (#605, #627)
+- `<geo:Point>` yields both coordinates regardless of the order of its children (#600, #627)
+- An empty RSS permalink `<guid>` reports `guidislink` as false and yields no empty link (#604, #627)
+- Inline markup nested beyond `max_nesting_depth` is dropped with `bozo` (#600, #627)
 - Unresolved entities in text read by the RSS and Atom parsers, including xhtml, set `bozo` (#588, #614)
 - `xml:lang` on the `<rss>` root is honoured (#587, #614)
 - An empty RSS 2.0 `<language>` or `<dc:language>` is ignored, so `feed.language` is `None` instead of an empty string (#587, #614)
