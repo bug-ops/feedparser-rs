@@ -1,6 +1,6 @@
 //! Atom 1.0 parser implementation
 
-use std::collections::HashMap;
+use std::{borrow::Cow, collections::HashMap};
 
 use jiff::Timestamp;
 
@@ -10,26 +10,27 @@ use crate::{
     namespace::{content, dublin_core, georss, media_rss, slash, threading},
     types::{
         Content, Enclosure, Entry, FeedMeta, FeedVersion, Generator, Image, ItunesCategory,
-        ItunesFeedMeta, ItunesOwner, Link, MediaContent, MediaCopyright, MediaCredit,
-        MediaThumbnail, MimeType, ParsedFeed, Person, Source, Tag, TextConstruct, TextType,
-        parse_explicit,
+        ItunesOwner, Link, MediaContent, MediaCopyright, MediaCredit, MediaThumbnail, MimeType,
+        ParsedFeed, Person, Source, Tag, TextConstruct, TextType, parse_explicit,
     },
     util::{base_url::BaseUrlContext, parse_date, text::truncate_to_length},
 };
 use quick_xml::{
     Reader,
-    events::{BytesStart, Event},
+    events::{BytesStart, Event, attributes::Attribute},
 };
 
 use super::common::{
-    EVENT_BUFFER_CAPACITY, FromAttributes, LimitedCollectionExt, check_depth, extract_namespaces,
-    extract_xml_base, extract_xml_lang, init_feed, is_content_tag, is_dc_tag, is_geo_tag,
-    is_georss_tag, is_itunes_tag, is_media_tag, is_slash_tag, is_thr_tag, is_wfw_tag,
-    itunes_entry_meta, itunes_feed_meta, open_tag, parse_georss_where, read_text, read_text_str,
+    EVENT_BUFFER_CAPACITY, FromAttributes, LimitedCollectionExt, MAX_INHERITED_AUTHOR_BYTES,
+    MAX_LANGUAGE_TAG_LEN, check_depth, extract_namespaces, extract_xml_base, extract_xml_lang,
+    inheritable_author_bytes, init_feed, is_content_tag, is_dc_tag, is_geo_tag, is_georss_tag,
+    is_itunes_tag, is_media_tag, is_slash_tag, is_thr_tag, is_wfw_tag, itunes_entry_meta,
+    itunes_feed_meta, open_tag, parse_georss_where, read_text, read_text_str,
     read_xhtml_content_str, skip_element, skip_to_end, skip_to_end_qualified,
     text_construct_from_content,
 };
 use super::context::{EntryCtx, XmlCtx};
+use super::rss::{handle_channel_podcast, handle_item_podcast};
 
 /// Feed-tier parse context: XML plumbing plus the read-only xml:base/xml:lang
 /// inherited from the `<feed>` root element.
@@ -106,7 +107,7 @@ pub fn parse_atom10_with_options(
 
     let mut reader = Reader::from_reader(data);
 
-    let mut feed = init_feed(FeedVersion::Atom10, limits.max_entries);
+    let mut feed = init_feed(FeedVersion::Atom10);
     let mut buf = Vec::with_capacity(EVENT_BUFFER_CAPACITY);
     let mut depth: usize = 1;
     let mut base_ctx = BaseUrlContext::new().with_resolve(resolve_relative_uris);
@@ -177,20 +178,29 @@ pub fn parse_atom10_with_options(
         buf.clear();
     }
 
-    // RFC 4287 §4.1.2: entries with no authors inherit feed-level authors.
-    if !feed.feed.authors.is_empty() {
-        let feed_authors = feed.feed.authors.clone();
-        for entry in &mut feed.entries {
-            if entry.authors.is_empty() {
-                entry.authors.clone_from(&feed_authors);
-                if entry.author.is_none() {
-                    entry.author.clone_from(&feed.feed.author);
-                }
+    inherit_feed_authors(&mut feed);
+
+    Ok(feed)
+}
+
+/// RFC 4287 §4.1.2: entries with no authors inherit feed-level authors, unless that
+/// data exceeds [`MAX_INHERITED_AUTHOR_BYTES`].
+fn inherit_feed_authors(feed: &mut ParsedFeed) {
+    let meta = &feed.feed;
+    if meta.authors.is_empty()
+        || inheritable_author_bytes(&meta.authors, meta.author.as_deref())
+            > MAX_INHERITED_AUTHOR_BYTES
+    {
+        return;
+    }
+    for entry in &mut feed.entries {
+        if entry.authors.is_empty() {
+            entry.authors.clone_from(&meta.authors);
+            if entry.author.is_none() {
+                entry.author.clone_from(&meta.author);
             }
         }
     }
-
-    Ok(feed)
 }
 
 /// Apply iTunes subtitle/summary promotions to feed-level fields.
@@ -434,6 +444,9 @@ fn parse_feed_namespace(
     }
     if !handled {
         handled = parse_feed_geo(ctx, tag, feed, *depth, is_empty)?;
+    }
+    if !handled {
+        handled = handle_channel_podcast(&mut ctx.xml, element, feed, *depth, is_empty)?;
     }
 
     if !handled && !is_empty {
@@ -697,7 +710,7 @@ fn parse_feed_ns_text(
         let dc_elem = dc_element.to_string();
         if !is_empty {
             let text = read_text_str(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?;
-            dublin_core::handle_feed_element(&dc_elem, &text, &mut feed.feed);
+            dublin_core::handle_feed_element(&dc_elem, &text, &mut feed.feed, ctx.xml.limits);
         }
         Ok(true)
     } else if is_content_tag(tag).is_some() {
@@ -881,6 +894,7 @@ fn parse_feed_itunes_text(
             .split(',')
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
+            .take(ctx.xml.limits.max_tags)
             .collect();
         Ok(true)
     } else if is_itunes_tag(tag, b"type", &feed.namespaces) && !is_empty {
@@ -1056,6 +1070,9 @@ fn parse_entry_namespace(
     }
     if !handled {
         handled = parse_entry_geo(ctx, tag, entry, *depth, is_empty)?;
+    }
+    if !handled {
+        handled = handle_item_podcast(ctx, element, entry, *depth, is_empty)?;
     }
 
     if !handled && !is_empty {
@@ -1243,7 +1260,7 @@ fn parse_entry_ns_text(
         if !is_empty {
             let (text, had_bozo) = read_text(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?;
             ctx.bozo |= had_bozo;
-            dublin_core::handle_entry_element(&dc_elem, &text, entry);
+            dublin_core::handle_entry_element(&dc_elem, &text, entry, ctx.xml.limits);
         }
         Ok(true)
     } else if let Some(content_element) = is_content_tag(tag) {
@@ -1251,7 +1268,14 @@ fn parse_entry_ns_text(
         if !is_empty {
             let (text, had_bozo) = read_text(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?;
             ctx.bozo |= had_bozo;
-            content::handle_entry_element(&content_elem, &text, entry, ctx.lang, ctx.base.base());
+            content::handle_entry_element(
+                &content_elem,
+                &text,
+                entry,
+                ctx.lang,
+                ctx.base.base(),
+                ctx.xml.limits,
+            );
         }
         Ok(true)
     } else {
@@ -1425,19 +1449,12 @@ fn parse_entry_media_text(
                 }
             }
         }
-        "keywords" => {
-            if !is_empty {
-                let (text, had_bozo) = read_text(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?;
-                ctx.bozo |= had_bozo;
-                media_rss::handle_entry_element("keywords", &text, entry);
-            }
-        }
         _ => {
             let media_elem = media_element.to_string();
             if !is_empty {
                 let (text, had_bozo) = read_text(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?;
                 ctx.bozo |= had_bozo;
-                media_rss::handle_entry_element(&media_elem, &text, entry);
+                media_rss::handle_entry_element(&media_elem, &text, entry, ctx.xml.limits);
             }
         }
     }
@@ -1670,6 +1687,14 @@ fn promote_entry_published_to_updated(entry: &mut Entry) {
     }
 }
 
+/// Value of an element's `xml:lang`, absent when longer than [`MAX_LANGUAGE_TAG_LEN`].
+fn capped_lang(attr: &Attribute<'_>) -> Option<String> {
+    attr.normalized_value(quick_xml::XmlVersion::Implicit1_0)
+        .ok()
+        .filter(|value| value.len() <= MAX_LANGUAGE_TAG_LEN)
+        .map(Cow::into_owned)
+}
+
 /// Parse Atom text construct (title, summary, rights, etc.)
 ///
 /// Called from both the feed tier (`FeedCtx` has no `namespaces`) and the entry
@@ -1703,11 +1728,7 @@ fn parse_text_construct(
                     elem_base = base_ctx.child_with_base(&v).base().map(ToString::to_string);
                 }
             }
-            "xml:lang" | "lang" => {
-                if let Ok(v) = attr.normalized_value(quick_xml::XmlVersion::Implicit1_0) {
-                    elem_lang = Some(v.to_string());
-                }
-            }
+            "xml:lang" | "lang" => elem_lang = capped_lang(&attr).or(elem_lang),
             _ => {}
         }
     }
@@ -1835,11 +1856,7 @@ fn parse_content(ctx: &mut EntryCtx, e: &quick_xml::events::BytesStart) -> Resul
                     elem_base = ctx.base.child_with_base(&v).base().map(ToString::to_string);
                 }
             }
-            "xml:lang" | "lang" => {
-                if let Ok(v) = attr.normalized_value(quick_xml::XmlVersion::Implicit1_0) {
-                    elem_lang = Some(v.to_string());
-                }
-            }
+            "xml:lang" | "lang" => elem_lang = capped_lang(&attr).or(elem_lang),
             _ => {}
         }
     }
@@ -2083,11 +2100,7 @@ fn parse_content_empty(
                     elem_base = base_ctx.child_with_base(&v).base().map(ToString::to_string);
                 }
             }
-            "xml:lang" | "lang" => {
-                if let Ok(v) = attr.normalized_value(quick_xml::XmlVersion::Implicit1_0) {
-                    elem_lang = Some(v.to_string());
-                }
-            }
+            "xml:lang" | "lang" => elem_lang = capped_lang(&attr).or(elem_lang),
             _ => {}
         }
     }
@@ -2145,7 +2158,7 @@ impl SourceFields {
                 self.first_link_href = Some(lnk.href.to_string());
             }
             self.has_explicit_link = true;
-            self.links.push(lnk);
+            self.links.try_push_limited(lnk, limits.max_links_per_entry);
         }
     }
 
@@ -2369,11 +2382,12 @@ fn parse_atom_itunes_category(
             ctx.xml.limits.max_tags,
         );
     }
-    let itunes = feed
-        .feed
-        .itunes
-        .get_or_insert_with(|| Box::new(ItunesFeedMeta::default()));
-    itunes.categories.push(ItunesCategory { text, subcategory });
+    itunes_feed_meta(&mut feed.feed)
+        .categories
+        .try_push_limited(
+            ItunesCategory { text, subcategory },
+            ctx.xml.limits.max_tags,
+        );
     Ok(())
 }
 

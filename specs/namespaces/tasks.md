@@ -21,10 +21,12 @@ related:
 - [x] T003: GeoRSS, GML, W3C Geo, Creative Commons (FR-002, FR-004)
 - [x] T004: Threading, Slash, WFW (FR-002)
 - [x] T005: URI-based prefix resolution for Dublin Core, Media RSS and iTunes (FR-003)
+- [x] T006: Apply collection limits in namespace handlers (FR-005) (#554)
 
 ## Open
 
-- [ ] T006: Apply collection limits in namespace handlers (#554)
+- [ ] T007: Count limit for GeoRSS and GML points (#596)
+- [ ] T008: `bozo` for unresolved entities in RSS media elements (#588)
 
 ## See Also
 

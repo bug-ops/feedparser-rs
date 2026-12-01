@@ -14,7 +14,7 @@ High-performance RSS/Atom/JSON Feed parser for Python with feedparser-compatible
 - **Tolerant parsing**: Bozo flag for graceful handling of malformed feeds
 - **Sanitized by default**: HTML-bearing fields are sanitized against XSS unless explicitly disabled via `sanitize_html=False`
 - **Multi-format**: RSS 0.9x/1.0/2.0, Atom 0.3/1.0, JSON Feed 1.0/1.1
-- **Podcast support**: iTunes and Podcast 2.0 namespace extensions
+- **Podcast support**: iTunes and Podcast 2.0 namespace extensions (Podcast 2.0 in RSS 2.0, RSS 1.0 and Atom)
 - **JSON Feed extensions**: `_`-prefixed custom objects (e.g. `_cast`) captured as `feed.json_extensions`/`entry.json_extensions` dicts
 - **feedparser-compatible**: Dict-style access, field aliases, same API patterns
 - **DoS protection**: Built-in resource limits
@@ -53,6 +53,10 @@ for entry in d.entries:
     print(entry.published_parsed)  # time.struct_time
 ```
 
+`d.version` is one of these for RSS: `rss090` (including Netscape RDF feeds), `rss091n`, `rss091u`, `rss092`, `rss093`, `rss094`, `rss20` (also for any `2.x` or a missing `version` attribute) and `rss` (any other `version` value); RSS 1.0 reports `rss10`.
+
+A `str` is already decoded, so it is not decoded again: a declared encoding is ignored and `d.encoding` is `utf-8`. A `str` with lone surrogates raises `UnicodeEncodeError`.
+
 > **Note:** Date fields like `published_parsed` return `time.struct_time` for feedparser compatibility.
 
 **Note:** The `published`, `updated` and `created` strings hold the raw value from the feed. `expired`, `dc_date` and `thr_updated` are normalized to RFC 3339 in UTC. `entry["created"]` and `entry.get("created")` return the same string as `entry.created`, including dates that cannot be parsed. Use `created_parsed` for the parsed value.
@@ -80,13 +84,15 @@ d = feedparser_rs.parse_with_limits("https://example.com/feed.xml", limits=limit
 
 > **Tip:** URL fetching supports automatic compression (gzip, deflate, brotli) and follows redirects.
 
+The decompressed response body is capped at 100 MB, or at `max_feed_size_bytes` of the limits you pass. A larger body raises `RuntimeError`.
+
 ### Character Encoding
 
-The parser picks the encoding in this order:
+For `bytes` input and URL fetches, the parser picks the encoding in this order:
 
 1. Byte order mark
 2. `charset` of the HTTP `Content-Type` header (URL fetches only; ignored for JSON bodies)
-3. XML declaration
+3. XML declaration at the start of the document (leading ASCII whitespace is allowed)
 4. UTF-8
 
 Unknown labels, and labels that map to the WHATWG `replacement` encoding (such as `iso-2022-kr`), are skipped.
@@ -103,7 +109,7 @@ When the label is rejected, or decoding with it fails, the parser tries in turn:
 
 If neither works, invalid sequences become U+FFFD, decoded with the chosen encoding, or with UTF-8 if the label was rejected.
 
-Documents with a UTF-16 BOM, and genuine BOM-less UTF-16 (NUL-interleaved), are decoded as UTF-16.
+Documents with a UTF-16 BOM, and genuine BOM-less UTF-16 (NUL-interleaved), are decoded as UTF-16. Documents with a UTF-32 BOM are decoded as UTF-32 and report `utf-32le` or `utf-32be`; invalid units become U+FFFD.
 
 Decoding with a fallback or replacing a byte sets `d.bozo`, and `d.bozo_exception` describes the problem (unless the parser already recorded another one).
 
@@ -175,6 +181,8 @@ limits = feedparser_rs.ParserLimits(
 
 d = feedparser_rs.parse_with_limits(feed_data, limits=limits)
 ```
+
+Input larger than `max_feed_size_bytes` raises `ValueError` before parsing. Most collections, such as links, authors and tags, are truncated at a count limit, in XML and JSON Feed alike.
 
 ### Format Detection
 

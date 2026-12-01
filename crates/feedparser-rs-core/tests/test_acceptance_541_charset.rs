@@ -100,10 +100,10 @@ fn test_parse_unknown_label_falls_back_to_utf8() -> Result<()> {
 #[test]
 fn test_parse_utf32_bom_reports_encoding_actually_used() -> Result<()> {
     let le = parse(b"\xFF\xFE\x00\x00<\x00\x00\x00")?;
-    assert_eq!(le.encoding, "utf-16le");
+    assert_eq!(le.encoding, "utf-32le");
 
     let be = parse(b"\x00\x00\xFE\xFF\x00\x00\x00<")?;
-    assert_eq!(be.encoding, "utf-8");
+    assert_eq!(be.encoding, "utf-32be");
     assert!(be.bozo);
     Ok(())
 }

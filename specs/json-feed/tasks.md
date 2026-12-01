@@ -19,11 +19,13 @@ related:
 - [x] T001: JSON Feed 1.0/1.1 field mapping (FR-001 to FR-005, FR-008)
 - [x] T002: Extension object capture and bounds (FR-006, FR-007) (#487)
 - [x] T003: Expose `json_extensions` in Python and Node.js (#487)
+- [x] T004: Detect JSON Feed from the whole document (FR-009) (#552, #580)
+- [x] T005: Enforce per-collection limits (FR-010) (#554)
+- [x] T006: Bound language length and inherited authors (FR-002, FR-004)
 
 ## Open
 
-- [ ] T004: Detect large non-ASCII JSON Feeds reliably (#552)
-- [ ] T005: Enforce per-collection limits (#554)
+- [ ] T007: Parse without a full document tree (#594)
 
 ## See Also
 

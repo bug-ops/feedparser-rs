@@ -11,6 +11,12 @@ pub enum FeedVersion {
     Rss091Userland,
     /// RSS 0.92
     Rss092,
+    /// RSS 0.93
+    Rss093,
+    /// RSS 0.94
+    Rss094,
+    /// RSS with a version attribute that names no known release
+    RssUnknown,
     /// RSS 1.0 (RDF)
     Rss10,
     /// RSS 2.0
@@ -46,6 +52,9 @@ impl FeedVersion {
             Self::Rss091Netscape => "rss091n",
             Self::Rss091Userland => "rss091u",
             Self::Rss092 => "rss092",
+            Self::Rss093 => "rss093",
+            Self::Rss094 => "rss094",
+            Self::RssUnknown => "rss",
             Self::Rss10 => "rss10",
             Self::Rss20 => "rss20",
             Self::Atom03 => "atom03",

@@ -25,7 +25,7 @@ PyO3 `cdylib` built with maturin; native module `feedparser_rs._feedparser_rs` r
 
 | Item | Preconditions | Postconditions | Undefined behaviour |
 |------|---------------|----------------|---------------------|
-| `parse`, `parse_with_limits` | `source` is `str` or `bytes` | `FeedParserDict` or an exception per FR-006 | none |
+| `parse`, `parse_with_limits` | `source` is `str`, `bytes` or another byte buffer | `FeedParserDict` or an exception per FR-006 and FR-008; `UnicodeEncodeError` for lone surrogates | none |
 | `parse_url`, `parse_url_with_limits` | `url` is `str` | Same | none |
 | `detect_format(source)` | `str` or `bytes` | Version string, empty if unknown | none |
 

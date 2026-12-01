@@ -12,7 +12,7 @@ use crate::{
     },
     types::{
         Entry, FeedMeta, FeedVersion, ItunesEntryMeta, ItunesFeedMeta, MediaContent,
-        MediaThumbnail, ParsedFeed, PodcastMeta,
+        MediaThumbnail, ParsedFeed, Person, PodcastMeta,
     },
     util::text::truncate_to_length,
 };
@@ -80,12 +80,36 @@ pub fn new_text_buffer() -> String {
     String::with_capacity(TEXT_BUFFER_CAPACITY)
 }
 
+/// Longest `xml:lang` or JSON Feed `language` value that is read; longer ones are
+/// treated as absent. RFC 5646 asks implementations to support 35 characters.
+pub const MAX_LANGUAGE_TAG_LEN: usize = 64;
+
+/// Largest feed-level author data that entries without authors inherit.
+pub const MAX_INHERITED_AUTHOR_BYTES: usize = 2048;
+
+/// Bytes that copying the feed-level authors into one entry would duplicate.
+pub fn inheritable_author_bytes(authors: &[Person], author: Option<&str>) -> usize {
+    let people: usize = authors
+        .iter()
+        .flat_map(|person| {
+            [
+                person.name.as_deref(),
+                person.email.as_deref(),
+                person.uri.as_deref(),
+                person.avatar.as_deref(),
+            ]
+        })
+        .flatten()
+        .map(str::len)
+        .sum();
+    people + author.map_or(0, str::len)
+}
+
 /// Initialize a `ParsedFeed` with common setup for any format
 #[inline]
-pub fn init_feed(version: FeedVersion, max_entries: usize) -> ParsedFeed {
-    let mut feed = ParsedFeed::with_capacity(max_entries);
+pub fn init_feed(version: FeedVersion) -> ParsedFeed {
+    let mut feed = ParsedFeed::new();
     feed.version = version;
-    feed.encoding = String::from("utf-8");
     feed
 }
 
@@ -349,6 +373,22 @@ pub fn is_thr_tag(name: &[u8]) -> Option<&str> {
     extract_ns_local_name(name, b"thr:")
 }
 
+/// Check if element is a Podcast 2.0 namespaced tag.
+///
+/// Recognises the canonical `podcast:` prefix and any custom prefix declared with
+/// `xmlns:X="https://podcastindex.org/namespace/1.0"`.
+///
+/// # Examples
+///
+/// ```ignore
+/// assert_eq!(is_podcast_tag(b"podcast:guid", &namespaces), Some("guid"));
+/// assert_eq!(is_podcast_tag(b"pc:guid", &namespaces_with_podcast_uri), Some("guid"));
+/// ```
+#[inline]
+pub fn is_podcast_tag<'a>(name: &'a [u8], namespaces: &HashMap<String, String>) -> Option<&'a str> {
+    match_ns_tag_by_uri(name, b"podcast:", ns_uris::PODCAST, namespaces)
+}
+
 /// Check if element matches an iTunes namespace tag.
 ///
 /// Resolves the canonical `itunes:` prefix and any custom prefix declared with
@@ -375,6 +415,41 @@ pub fn is_itunes_tag(name: &[u8], tag: &[u8], namespaces: &HashMap<String, Strin
         return name == tag;
     }
     false
+}
+
+/// Error message for malformed XML attributes
+pub const MALFORMED_ATTRIBUTES_ERROR: &str = "Malformed XML attributes";
+
+/// Extract attributes as owned key-value pairs
+/// Returns (attributes, `has_errors`) tuple where `has_errors` indicates
+/// if any attribute parsing errors occurred (for bozo flag)
+///
+/// Note: Keys are cloned to `Vec<u8>` because `quick_xml::Attribute` owns the key
+/// data only for the lifetime of the event, but we need to store attributes across
+/// multiple parsing calls in `parse_enclosure` and other functions.
+///
+/// Pre-allocates space for 4 attributes (typical for enclosures: url, type, length, maybe one more)
+#[inline]
+pub fn collect_attributes(e: &BytesStart<'_>) -> (Vec<(Vec<u8>, String)>, bool) {
+    let mut has_errors = false;
+    let mut attrs = Vec::with_capacity(4);
+
+    for result in e.attributes() {
+        match result {
+            Ok(attr) => {
+                if let Ok(v) = attr.normalized_value(quick_xml::XmlVersion::Implicit1_0) {
+                    attrs.push((attr.key.as_ref().as_bytes().to_vec(), v.to_string()));
+                } else {
+                    has_errors = true;
+                }
+            }
+            Err(_) => {
+                has_errors = true;
+            }
+        }
+    }
+
+    (attrs, has_errors)
 }
 
 /// Extract xml:base attribute from element
@@ -434,7 +509,8 @@ pub fn extract_xml_base(
 /// # Returns
 ///
 /// * `Some(String)` - The xml:lang value if found and within length limit
-/// * `None` - If attribute not found or exceeds length limit
+/// * `None` - If attribute not found, or longer than `max_attr_length` or
+///   [`MAX_LANGUAGE_TAG_LEN`]
 ///
 /// # Examples
 ///
@@ -457,7 +533,7 @@ pub fn extract_xml_lang(
             let key = attr.key.as_ref();
             key == "xml:lang" || key == "lang"
         })
-        .filter(|attr| attr.value.len() <= max_attr_length)
+        .filter(|attr| attr.value.len() <= max_attr_length.min(MAX_LANGUAGE_TAG_LEN))
         .and_then(|attr| {
             attr.normalized_value(quick_xml::XmlVersion::Implicit1_0)
                 .ok()
@@ -1730,7 +1806,7 @@ mod tests {
     fn parse_namespaces_from_element(xml: &[u8], limits: &ParserLimits) -> ParsedFeed {
         let mut reader = Reader::from_reader(xml);
         let mut buf = Vec::new();
-        let mut feed = init_feed(crate::types::FeedVersion::Rss20, limits.max_entries);
+        let mut feed = init_feed(crate::types::FeedVersion::Rss20);
         loop {
             match reader.read_event_into(&mut buf) {
                 Ok(Event::Start(e) | Event::Empty(e)) => {

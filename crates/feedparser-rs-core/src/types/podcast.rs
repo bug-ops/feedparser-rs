@@ -549,7 +549,8 @@ pub struct PodcastAlternateEnclosureSource {
 pub struct PodcastIntegrity {
     /// Integrity type (type attribute): "sri" or "pgp-signature"
     pub type_: String,
-    /// Integrity value (text content)
+    /// Integrity value: the element text, else the `value` attribute used by the
+    /// self-closing form of the Podcast 2.0 spec.
     pub value: String,
 }
 

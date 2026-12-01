@@ -9,17 +9,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `parse_str_with_options` for already decoded text, used by the Python and Node.js bindings (#564)
+- UTF-32LE/BE decoding for BOM-marked documents (#556)
+- Podcast 2.0 elements in Atom and RSS 1.0 feeds (#557)
+- `FeedHttpClient::with_max_body_size` (#553)
 - Specification set for all crates in the root `specs/` folder, now the only location for specifications ([#560](https://github.com/bug-ops/feedparser-rs/pull/560))
 - `cargo-fuzz` targets for parsing, limits, format and date detection, encoding and sanitization, with a CI workflow (#529, #579)
 - `parse_date` benchmarks (#535, #579)
 
 ### Security
 
+- **Breaking**: HTTP response bodies are capped, by default at 100 MB or at `max_feed_size_bytes` for `parse_url*` (#553)
+- **Breaking**: namespace handlers take `&ParserLimits`, and per-collection limits apply in the JSON Feed parser and namespace handlers (#554)
+- All GitHub Actions are pinned to commit SHAs, and `fuzz/Cargo.lock` is checked by dependabot and `cargo deny` (#561, #578)
 - Migrated from unmaintained `chrono` (`0.4.45`, [RUSTSEC-2026-0543](https://rustsec.org/advisories/RUSTSEC-2026-0543)) to `jiff` `1.0.3` (`default-features = false`) across `feedparser-rs`, `feedparser-rs-node`, and `feedparser-rs-py`, removing the temporary `RUSTSEC-2026-0543` ignore entry from `deny.toml` (#532).
 - Updated locked `glob` to 13.0.7 in the Node bindings dev tree (GHSA-3g3m-2fjr-6pw4) (#550)
 
 ### Changed
 
+- **Breaking**: new `FeedVersion` variants `Rss093`, `Rss094` and `RssUnknown`; RSS 0.9 RDF feeds report `rss090` (#551, #581)
+- **Breaking**: `compat::is_valid_version` accepts exactly the versions the parser emits and rejects `rss091` (#558)
+- **Breaking**: input over `max_feed_size_bytes` returns an error before decoding, including input of unknown format; Python raises before parsing (#577)
+- **Breaking**: the declared encoding is read only from an XML declaration at the start of the document (#563)
+- **Breaking (Python)**: a `str` with lone surrogates raises `UnicodeEncodeError` instead of `TypeError` (#564)
+- **Breaking**: `detect_format` reads the whole JSON input instead of its first MiB and no longer validates it: truncated or malformed JSON with a valid `version` is reported as `json10` or `json11` (#552, #580)
+- Parsing no longer preallocates room for `max_entries` entries (#574)
+- **Breaking**: data inherited by entries is bounded: language tags to 64 bytes, base URLs to 512 bytes (including `BaseUrlContext::update_base` and `child_with_base`), feed authors to 2 KiB
+- **Breaking**: `skipDays` keeps only weekday names, in canonical capitalization
+- Pull request CI jobs no longer save Rust caches (#573)
 - **Breaking**: MSRV raised to 1.100.0 (#542, #579)
 - **Breaking**: removed `FeedHttpResponse::encoding` and `FeedHttpResponse::extract_charset_from_content_type`; use `util::encoding::extract_charset_from_content_type`, which now matches the parameter name case-insensitively (#541, #579)
 - **Breaking**: `parse_url` decodes with the HTTP `Content-Type` charset (ignored for JSON bodies and unusable labels), and `feed.encoding` reports the encoding actually used (#541, #579)
@@ -34,6 +51,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- RSS documents with an unlisted `version` attribute are parsed (#551)
+- Large JSON Feeds are recognized regardless of where the UTF-8 cut or the `version` member falls (#552, #580)
+- Python and Node.js string input is no longer decoded a second time (#564)
+- Podcast 2.0 namespace is recognized under any prefix bound to its URI (#557)
+- `cargo make bench` and `bench-compare` use the existing package name (#575)
+- Self-closing elements no longer consume the following elements in RSS 2.0 items and RSS 1.0 channels (#582, #583)
+- An RSS 2.0 channel `<image>` without `<url>` no longer discards the rest of the feed (#584)
+- `itunes.categories` and `itunes.keywords` are capped by `max_tags` (#554)
+- Self-closing `podcast:integrity` is read from its attributes and no longer truncates the rest of the feed (#557)
 - Panic on non-ASCII `etag`, `modified` and `Content-Type` values (#540, #579)
 - Invalid byte sequences are no longer replaced without setting `bozo` (#555, #579)
 - Moved Node.js dependency overrides to `pnpm-workspace.yaml` so newer pnpm versions keep them in the lockfile (#537)

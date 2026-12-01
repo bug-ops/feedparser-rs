@@ -42,8 +42,8 @@
 //!
 //! | Format | Versions | Detection |
 //! |--------|----------|-----------|
-//! | RSS | 0.90, 0.91, 0.92, 2.0 | `<rss>` element |
-//! | RSS 1.0 | RDF-based | `<rdf:RDF>` with RSS namespace |
+//! | RSS | 0.90 - 0.94, 2.x | `<rss>` element |
+//! | RSS 1.0, 0.90 | RDF-based | `<rdf:RDF>` root |
 //! | Atom | 0.3, 1.0 | `<feed>` with Atom namespace |
 //! | JSON Feed | 1.0, 1.1 | `version` field starting with `https://jsonfeed.org` |
 //!
@@ -239,6 +239,7 @@ pub use http::{FeedHttpClient, FeedHttpResponse};
 /// - Network error occurs
 /// - URL is invalid
 /// - HTTP status is 4xx or 5xx (except 304)
+/// - The decompressed body exceeds `max_feed_size_bytes` (100 MB by default)
 ///
 /// # Examples
 ///
@@ -320,7 +321,8 @@ pub fn parse_url_with_limits(
 /// Parse feed from URL with full control over parser behavior
 ///
 /// Like `parse_url` but allows specifying HTML sanitization, relative URI
-/// resolution, and resource limits via [`ParseOptions`].
+/// resolution, and resource limits via [`ParseOptions`]. The download stops once the
+/// decompressed body exceeds `options.limits.max_feed_size_bytes`.
 ///
 /// The `charset` of the response `Content-Type` takes part in decoding: it ranks
 /// below a byte order mark and above the XML declaration, is ignored for JSON
@@ -356,13 +358,24 @@ pub fn parse_url_with_options(
     user_agent: Option<&str>,
     options: &ParseOptions,
 ) -> Result<ParsedFeed> {
-    use http::FeedHttpClient;
+    let client = http::FeedHttpClient::new()?;
+    fetch_and_parse(client, url, etag, modified, user_agent, options)
+}
 
-    let mut client = FeedHttpClient::new()?;
+/// Fetches through `client`, bounding the download like the parser input, and parses.
+#[cfg(feature = "http")]
+fn fetch_and_parse(
+    client: FeedHttpClient,
+    url: &str,
+    etag: Option<&str>,
+    modified: Option<&str>,
+    user_agent: Option<&str>,
+    options: &ParseOptions,
+) -> Result<ParsedFeed> {
+    let mut client = client.with_max_body_size(options.limits.max_feed_size_bytes);
     if let Some(agent) = user_agent {
         client = client.with_user_agent(agent.to_string());
     }
-
     let response = client.get(url, etag, modified, None)?;
 
     if response.status == 304 {

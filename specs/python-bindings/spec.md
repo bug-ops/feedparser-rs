@@ -44,7 +44,8 @@ WHEN the module is imported THE SYSTEM SHALL export `parse`, `parse_with_limits`
 WHEN `parse(source, /, etag, modified, user_agent, sanitize_html=True, resolve_relative_uris=True)`
 receives a `str` starting with `http://` or `https://` THE SYSTEM SHALL fetch it; any other `str`
 or `bytes` is parsed as content; other types raise `TypeError`. `etag`, `modified` and
-`user_agent` apply only to URLs. `parse_with_limits` also accepts `limits`.
+`user_agent` apply only to URLs. `parse_with_limits` also accepts `limits`. `str` content is
+parsed as already decoded text ([[core-parsing/spec]] FR-016).
 
 **Priority**: must
 
@@ -86,6 +87,15 @@ WHEN `json_extensions` is read THE SYSTEM SHALL return native Python values.
 
 **Priority**: should
 
+### FR-008
+
+WHEN a non-URL source exceeds `max_feed_size_bytes` THE SYSTEM SHALL raise `ValueError`
+("...exceeds maximum...") before copying it: a `str` longer in code points than the limit, or any
+other sized object whose `len()` exceeds it. `str` and `bytes` are borrowed, and the core checks
+their byte length. URL strings are not subject to this check.
+
+**Priority**: must
+
 ## 4. Non-Functional Requirements
 
 ### NFR-USE-001
@@ -111,13 +121,15 @@ Wrapper classes mirroring the core types (`src/types/`).
 | Scenario | Behaviour |
 |----------|-----------|
 | String that looks like a URL | Fetched, never parsed as content |
-| `str` content whose XML declaration names another encoding | Its UTF-8 bytes are decoded again: possible mojibake, or correct text with `bozo=true` (#564) |
+| `str` content whose XML declaration names another encoding | The label is ignored; `encoding` is `utf-8` |
+| `str` content with lone surrogates | `UnicodeEncodeError` |
 | Unknown key | `KeyError`; unknown attribute `AttributeError`; `get` returns the default |
 | JSON integer outside signed 64-bit range | Converted to `float` |
 
 ## 7. Success Criteria
 
-`pytest` suite in `crates/feedparser-rs-py/tests/` passes in CI.
+`pytest` suite in `crates/feedparser-rs-py/tests/`, including `test_acceptance_str_input.py`, passes
+in CI.
 
 ## 8. Agent Boundaries
 
@@ -135,7 +147,6 @@ Wrapper classes mirroring the core types (`src/types/`).
 - `parse_url` accepts no `limits`; use `parse_url_with_limits`.
 - No stub file lists signatures. [NEEDS CLARIFICATION: the exact attribute set of each wrapper is
   not enumerated here; the source is authoritative.]
-- `str` input is re-decoded using the XML declaration (#564).
 - The crate does not build without the `http` feature (#565).
 - `geo_location_to_py_dict` is duplicated (#566).
 - The library name collides with the core crate in workspace documentation (#570).

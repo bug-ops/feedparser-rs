@@ -1,17 +1,130 @@
 //! Feed format detection from XML/JSON content
 
-use crate::types::FeedVersion;
-use quick_xml::{Reader, events::Event};
+use std::borrow::Cow;
+use std::fmt;
 
-/// H1: Maximum size for JSON detection to prevent memory exhaustion
-/// We only need to read the "version" field which is at the start
-const MAX_JSON_DETECTION_SIZE: usize = 1024 * 1024; // 1MB
+use crate::types::FeedVersion;
+use quick_xml::{Reader, events::BytesStart, events::Event};
+use serde::Deserialize;
+use serde::de::{Deserializer as _, IgnoredAny, MapAccess, Visitor};
+
+/// Default namespace of an RSS 0.90 `rdf:RDF` document.
+const NETSCAPE_RSS090_NS: &str = "http://my.netscape.com/rdf/simple/0.9/";
+
+/// Versions an `<rss>` root can declare.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum RssDialect {
+    V090,
+    V091Netscape,
+    V091Userland,
+    V092,
+    V093,
+    V094,
+    V20,
+    Unknown,
+}
+
+impl RssDialect {
+    pub(super) const fn version(self) -> FeedVersion {
+        match self {
+            Self::V090 => FeedVersion::Rss090,
+            Self::V091Netscape => FeedVersion::Rss091Netscape,
+            Self::V091Userland => FeedVersion::Rss091Userland,
+            Self::V092 => FeedVersion::Rss092,
+            Self::V093 => FeedVersion::Rss093,
+            Self::V094 => FeedVersion::Rss094,
+            Self::V20 => FeedVersion::Rss20,
+            Self::Unknown => FeedVersion::RssUnknown,
+        }
+    }
+}
+
+/// Versions an `rdf:RDF` root can carry.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum RdfDialect {
+    V090,
+    V10,
+}
+
+impl RdfDialect {
+    pub(super) const fn version(self) -> FeedVersion {
+        match self {
+            Self::V090 => FeedVersion::Rss090,
+            Self::V10 => FeedVersion::Rss10,
+        }
+    }
+}
+
+/// Versions an Atom `<feed>` root can declare.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum AtomDialect {
+    V03,
+    V10,
+}
+
+impl AtomDialect {
+    const fn version(self) -> FeedVersion {
+        match self {
+            Self::V03 => FeedVersion::Atom03,
+            Self::V10 => FeedVersion::Atom10,
+        }
+    }
+}
+
+/// Versions a JSON Feed `version` URL can name.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum JsonFeedDialect {
+    V10,
+    V11,
+}
+
+impl JsonFeedDialect {
+    fn from_url(url: &str) -> Option<Self> {
+        match url {
+            "https://jsonfeed.org/version/1" => Some(Self::V10),
+            "https://jsonfeed.org/version/1.1" => Some(Self::V11),
+            _ => None,
+        }
+    }
+
+    const fn version(self) -> FeedVersion {
+        match self {
+            Self::V10 => FeedVersion::JsonFeed10,
+            Self::V11 => FeedVersion::JsonFeed11,
+        }
+    }
+}
+
+/// Which parser a document is routed to, with the version its root announces.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Detected {
+    Rss(RssDialect),
+    Rdf(RdfDialect),
+    Atom(AtomDialect),
+    JsonFeed(JsonFeedDialect),
+    Unrecognized,
+}
+
+impl Detected {
+    pub(super) const fn version(self) -> FeedVersion {
+        match self {
+            Self::Rss(dialect) => dialect.version(),
+            Self::Rdf(dialect) => dialect.version(),
+            Self::Atom(dialect) => dialect.version(),
+            Self::JsonFeed(dialect) => dialect.version(),
+            Self::Unrecognized => FeedVersion::Unknown,
+        }
+    }
+}
 
 /// Auto-detect feed format from raw data
 ///
 /// Examines the input data to determine the feed format by analyzing:
-/// 1. Whether it's JSON (starts with `{`) → JSON Feed
+/// 1. Whether it's JSON (starts with `{`) → JSON Feed, from the top-level `version`
 /// 2. Root XML element name and attributes → RSS or Atom
+///
+/// Detection only routes; it does not validate. Truncated or malformed input that
+/// announces a known version is reported as that version, and parsing it sets `bozo`.
 ///
 /// # Arguments
 ///
@@ -34,57 +147,60 @@ const MAX_JSON_DETECTION_SIZE: usize = 1024 * 1024; // 1MB
 /// ```
 #[must_use]
 pub fn detect_format(data: &[u8]) -> FeedVersion {
-    // Check for JSON Feed (starts with '{')
-    let first_non_whitespace = data.iter().find(|&&b| !b.is_ascii_whitespace()).copied();
-
-    if first_non_whitespace == Some(b'{') {
-        return detect_json_feed_version(data);
-    }
-
-    // Parse XML to find root element
-    detect_xml_format(data)
+    detect(data).version()
 }
 
-/// Detect JSON Feed version from JSON data
-///
-/// H1: Uses size limit to prevent memory exhaustion from large JSON files.
-fn detect_json_feed_version(data: &[u8]) -> FeedVersion {
-    // H1: Check size limit before parsing to prevent memory exhaustion
-    if data.len() > MAX_JSON_DETECTION_SIZE {
-        // For detection, we only need to find the "version" field
-        // If file is too large, try to parse just the first chunk
-        let truncated = &data[..MAX_JSON_DETECTION_SIZE];
-        // Try to find version in truncated data using simple search
-        // This is a fallback - if we can't detect, return Unknown
-        return detect_json_version_from_partial(truncated);
-    }
-
-    // Try to parse as JSON and check version field
-    if let Ok(json) = serde_json::from_slice::<serde_json::Value>(data)
-        && let Some(version) = json.get("version").and_then(|v| v.as_str())
-    {
-        return match version {
-            "https://jsonfeed.org/version/1" => FeedVersion::JsonFeed10,
-            "https://jsonfeed.org/version/1.1" => FeedVersion::JsonFeed11,
-            _ => FeedVersion::Unknown,
-        };
-    }
-    FeedVersion::Unknown
-}
-
-/// Fallback detection for large JSON files using string search
-fn detect_json_version_from_partial(data: &[u8]) -> FeedVersion {
-    // Simple byte search for version field patterns
-    // This is a heuristic fallback for oversized JSON
-    let data_str = std::str::from_utf8(data).unwrap_or("");
-
-    if data_str.contains("https://jsonfeed.org/version/1.1") {
-        FeedVersion::JsonFeed11
-    } else if data_str.contains("https://jsonfeed.org/version/1") {
-        FeedVersion::JsonFeed10
+/// [`detect_format`] keeping the root kind, so the caller can pick a parser.
+pub(super) fn detect(data: &[u8]) -> Detected {
+    if data.trim_ascii_start().starts_with(b"{") {
+        detect_json_feed(data)
     } else {
-        FeedVersion::Unknown
+        detect_xml(data)
     }
+}
+
+#[derive(Deserialize)]
+#[serde(field_identifier, rename_all = "lowercase")]
+enum TopLevelKey {
+    Version,
+    #[serde(other)]
+    Other,
+}
+
+/// Records each top-level `version` as it is read, so a later syntax error keeps it.
+struct VersionProbe<'a>(&'a mut Option<JsonFeedDialect>);
+
+impl<'de> Visitor<'de> for VersionProbe<'_> {
+    type Value = ();
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("a JSON object")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
+        while let Some(key) = map.next_key::<TopLevelKey>()? {
+            match key {
+                TopLevelKey::Version => {
+                    *self.0 = map
+                        .next_value::<Option<String>>()?
+                        .as_deref()
+                        .and_then(JsonFeedDialect::from_url);
+                }
+                TopLevelKey::Other => {
+                    map.next_value::<IgnoredAny>()?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Streams over the whole document without building a DOM.
+fn detect_json_feed(data: &[u8]) -> Detected {
+    let mut dialect = None;
+    // The probe's result is dropped on purpose: `dialect` holds all that routing needs.
+    drop(serde_json::Deserializer::from_slice(data).deserialize_map(VersionProbe(&mut dialect)));
+    dialect.map_or(Detected::Unrecognized, Detected::JsonFeed)
 }
 
 /// Returns true if the data contains the Netscape RSS 0.91 DOCTYPE declaration.
@@ -99,10 +215,8 @@ fn has_netscape_rss091_doctype(data: &[u8]) -> bool {
         .any(|w| w == b"Netscape Communications")
 }
 
-/// Detect XML-based feed format (RSS or Atom)
-fn detect_xml_format(data: &[u8]) -> FeedVersion {
-    let has_netscape_doctype = has_netscape_rss091_doctype(data);
-
+/// Routes an XML document by its root element.
+fn detect_xml(data: &[u8]) -> Detected {
     let mut reader = Reader::from_reader(data);
     reader.config_mut().trim_text(true);
 
@@ -112,67 +226,61 @@ fn detect_xml_format(data: &[u8]) -> FeedVersion {
     loop {
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(e) | Event::Empty(e)) => {
-                let name = e.local_name();
-
-                match name.as_ref() {
-                    "rss" => {
-                        // Check version attribute
-                        for attr in e.attributes().flatten() {
-                            if attr.key.as_ref() == "version" {
-                                return match attr.value.as_ref() {
-                                    "0.90" => FeedVersion::Rss090,
-                                    "0.91" => {
-                                        if has_netscape_doctype {
-                                            FeedVersion::Rss091Netscape
-                                        } else {
-                                            FeedVersion::Rss091Userland
-                                        }
-                                    }
-                                    "0.92" => FeedVersion::Rss092,
-                                    "2.0" => FeedVersion::Rss20,
-                                    _ => FeedVersion::Unknown,
-                                };
-                            }
-                        }
-                        // No version attribute, assume 2.0
-                        return FeedVersion::Rss20;
-                    }
-                    "rdf:RDF" | "RDF" => {
-                        // RSS 1.0 uses RDF
-                        return FeedVersion::Rss10;
-                    }
-                    "feed" => {
-                        // Atom - check xmlns attribute
-                        for attr in e.attributes().flatten() {
-                            if attr.key.as_ref() == "xmlns" {
-                                let ns = attr.value.as_ref();
-                                if ns == "http://www.w3.org/2005/Atom" {
-                                    return FeedVersion::Atom10;
-                                } else if ns == "http://purl.org/atom/ns#" {
-                                    return FeedVersion::Atom03;
-                                }
-                            }
-                        }
-                        // No xmlns or unknown, assume Atom 1.0
-                        return FeedVersion::Atom10;
-                    }
-                    _ => {
-                        // Unknown root element
-                        return FeedVersion::Unknown;
-                    }
-                }
+                return match e.local_name().as_ref() {
+                    "rss" => Detected::Rss(rss_dialect(&e, data)),
+                    "rdf:RDF" | "RDF" => Detected::Rdf(rdf_dialect(&e)),
+                    "feed" => Detected::Atom(atom_dialect(&e)),
+                    _ => Detected::Unrecognized,
+                };
             }
-            Ok(Event::Eof) => break,
-            Err(_) => {
-                // XML parsing error, can't detect
-                break;
-            }
+            Ok(Event::Eof) | Err(_) => return Detected::Unrecognized,
             _ => {}
         }
         buf.clear();
     }
+}
 
-    FeedVersion::Unknown
+fn attribute<'a>(element: &'a BytesStart<'_>, key: &str) -> Option<Cow<'a, str>> {
+    element
+        .attributes()
+        .flatten()
+        .find(|attr| attr.key.as_ref() == key)
+        .map(|attr| attr.value)
+}
+
+fn rss_dialect(root: &BytesStart<'_>, data: &[u8]) -> RssDialect {
+    let Some(version) = attribute(root, "version") else {
+        return RssDialect::V20;
+    };
+    match version.as_ref() {
+        "0.90" => RssDialect::V090,
+        "0.91" if has_netscape_rss091_doctype(data) => RssDialect::V091Netscape,
+        "0.91" => RssDialect::V091Userland,
+        "0.92" => RssDialect::V092,
+        "0.93" => RssDialect::V093,
+        "0.94" => RssDialect::V094,
+        other if other.starts_with("2.") => RssDialect::V20,
+        _ => RssDialect::Unknown,
+    }
+}
+
+fn rdf_dialect(root: &BytesStart<'_>) -> RdfDialect {
+    if attribute(root, "xmlns").is_some_and(|ns| ns.eq_ignore_ascii_case(NETSCAPE_RSS090_NS)) {
+        RdfDialect::V090
+    } else {
+        RdfDialect::V10
+    }
+}
+
+fn atom_dialect(root: &BytesStart<'_>) -> AtomDialect {
+    let is_atom03 = root.attributes().flatten().any(|attr| {
+        attr.key.as_ref() == "xmlns" && attr.value.as_ref() == "http://purl.org/atom/ns#"
+    });
+    if is_atom03 {
+        AtomDialect::V03
+    } else {
+        AtomDialect::V10
+    }
 }
 
 #[cfg(test)]
@@ -291,26 +399,53 @@ mod tests {
     }
 
     #[test]
-    fn test_detect_json_version_from_partial() {
-        // Test the fallback detection using string search
-        use super::detect_json_version_from_partial;
+    fn test_detect_json_last_top_level_version_wins() {
+        let url = "https://jsonfeed.org/version/1.1";
+        for (json, expected) in [
+            (
+                format!(r#"{{"version":"x","version":"{url}"}}"#),
+                FeedVersion::JsonFeed11,
+            ),
+            (
+                format!(r#"{{"version":"{url}","version":null}}"#),
+                FeedVersion::Unknown,
+            ),
+            (
+                format!(r#"{{"nested":{{"version":"{url}"}}}}"#),
+                FeedVersion::Unknown,
+            ),
+            (r#"{"version":1}"#.to_string(), FeedVersion::Unknown),
+        ] {
+            assert_eq!(detect_format(json.as_bytes()), expected, "{json}");
+        }
+    }
 
-        let json_11 = br#"{"version": "https://jsonfeed.org/version/1.1", "title": "Test"}"#;
-        assert_eq!(
-            detect_json_version_from_partial(json_11),
-            FeedVersion::JsonFeed11
+    #[test]
+    fn test_detect_json_deep_nesting_does_not_overflow() {
+        let json = format!(
+            r#"{{"a":{}{},"version":"https://jsonfeed.org/version/1.1"}}"#,
+            "[".repeat(100_000),
+            "]".repeat(100_000)
         );
+        assert_eq!(detect_format(json.as_bytes()), FeedVersion::JsonFeed11);
+    }
 
-        let json_10 = br#"{"version": "https://jsonfeed.org/version/1", "title": "Test"}"#;
-        assert_eq!(
-            detect_json_version_from_partial(json_10),
-            FeedVersion::JsonFeed10
-        );
+    #[test]
+    fn test_json_the_parser_rejects_after_version_is_routed_and_bozo() -> crate::Result<()> {
+        let nested = format!("{}{}", "[".repeat(200), "]".repeat(200));
+        for value in [nested.as_str(), "1e999", r#""\q""#] {
+            let json = format!(r#"{{"version":"https://jsonfeed.org/version/1.1","_x":{value}}}"#);
+            assert_eq!(
+                detect_format(json.as_bytes()),
+                FeedVersion::JsonFeed11,
+                "{value}"
+            );
 
-        let unknown = br#"{"title": "No version field"}"#;
-        assert_eq!(
-            detect_json_version_from_partial(unknown),
-            FeedVersion::Unknown
-        );
+            let feed = crate::parse(json.as_bytes())?;
+            assert!(feed.bozo, "{value}");
+            let message = feed.bozo_exception.unwrap_or_default();
+            assert!(message.contains("JSON parse error"), "{value}: {message}");
+        }
+        Ok(())
     }
 }

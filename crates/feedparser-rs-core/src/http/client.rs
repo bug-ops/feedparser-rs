@@ -2,12 +2,14 @@ use super::resolver::SsrfSafeResolver;
 use super::response::FeedHttpResponse;
 use super::validation::validate_url;
 use crate::error::{FeedError, Result};
+use crate::limits::ParserLimits;
 use reqwest::blocking::{Client, Response};
 use reqwest::header::{
     ACCEPT, ACCEPT_ENCODING, HeaderMap, HeaderName, HeaderValue, IF_MODIFIED_SINCE, IF_NONE_MATCH,
     USER_AGENT,
 };
 use std::collections::HashMap;
+use std::io::Read;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -27,6 +29,7 @@ pub struct FeedHttpClient {
     client: Client,
     user_agent: String,
     timeout: Duration,
+    max_body_size: usize,
 }
 
 impl FeedHttpClient {
@@ -43,6 +46,8 @@ impl FeedHttpClient {
     ///   the proxy itself, not by the DNS-rebinding-safe resolver above,
     ///   which would silently defeat that protection
     /// - Custom User-Agent
+    /// - Response bodies capped at [`ParserLimits::max_feed_size_bytes`]'s default
+    ///   (see [`Self::with_max_body_size`])
     ///
     /// # Errors
     ///
@@ -68,6 +73,7 @@ impl FeedHttpClient {
                 env!("CARGO_PKG_VERSION")
             ),
             timeout: DEFAULT_TIMEOUT,
+            max_body_size: ParserLimits::default().max_feed_size_bytes,
         })
     }
 
@@ -170,6 +176,33 @@ impl FeedHttpClient {
         self
     }
 
+    /// Caps the size of the response body read by [`Self::get`].
+    ///
+    /// The limit applies to the decompressed bytes, so a small compressed response
+    /// cannot expand without bound. At most `max_bytes + 1` bytes are read; a longer
+    /// body makes [`Self::get`] return `FeedError::Http`, except for a 4xx or 5xx
+    /// response, whose body is truncated to the limit so that the status survives.
+    /// `usize::MAX` removes the bound.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use feedparser_rs::FeedHttpClient;
+    ///
+    /// let client = FeedHttpClient::new()?.with_max_body_size(1024 * 1024);
+    /// # Ok::<(), feedparser_rs::FeedError>(())
+    /// ```
+    #[must_use]
+    pub const fn with_max_body_size(mut self, max_bytes: usize) -> Self {
+        self.max_body_size = max_bytes;
+        self
+    }
+
+    #[cfg(test)]
+    pub(crate) const fn max_body_size(&self) -> usize {
+        self.max_body_size
+    }
+
     /// Insert header with consistent error handling
     ///
     /// Helper method to reduce boilerplate in header insertion.
@@ -202,7 +235,9 @@ impl FeedHttpClient {
     ///
     /// # Errors
     ///
-    /// Returns `FeedError::Http` if the request fails or headers are invalid.
+    /// Returns `FeedError::Http` if the request fails, headers are invalid, or the
+    /// body of a response below status 400 exceeds the limit set by
+    /// [`Self::with_max_body_size`].
     pub fn get(
         &self,
         url: &str,
@@ -262,7 +297,7 @@ impl FeedHttpClient {
             message: format!("HTTP request failed: {}", Self::describe_request_error(&e)),
         })?;
 
-        Self::build_response(response, url_str)
+        self.build_response(response)
     }
 
     /// Builds the GET request for `url_str` with `headers`, applying the
@@ -294,7 +329,7 @@ impl FeedHttpClient {
     }
 
     /// Converts `reqwest` Response to `FeedHttpResponse`
-    fn build_response(response: Response, _original_url: &str) -> Result<FeedHttpResponse> {
+    fn build_response(&self, response: Response) -> Result<FeedHttpResponse> {
         let status = response.status().as_u16();
         let url = response.url().to_string();
 
@@ -316,12 +351,7 @@ impl FeedHttpClient {
             // Not Modified - no body
             Vec::new()
         } else {
-            response
-                .bytes()
-                .map_err(|e| FeedError::Http {
-                    message: format!("Failed to read response body: {e}"),
-                })?
-                .to_vec()
+            self.read_body(status, response)?
         };
 
         Ok(FeedHttpResponse {
@@ -334,6 +364,28 @@ impl FeedHttpClient {
             content_type,
         })
     }
+
+    /// Reads `body` up to one byte past the limit, enough to tell that it is too long.
+    fn read_body(&self, status: u16, body: impl Read) -> Result<Vec<u8>> {
+        let max = self.max_body_size;
+        let read_limit = u64::try_from(max).unwrap_or(u64::MAX).saturating_add(1);
+
+        let mut bytes = Vec::new();
+        body.take(read_limit)
+            .read_to_end(&mut bytes)
+            .map_err(|e| FeedError::Http {
+                message: format!("Failed to read response body: {e}"),
+            })?;
+
+        if status >= 400 {
+            bytes.truncate(max);
+        } else if bytes.len() > max {
+            return Err(FeedError::Http {
+                message: format!("Response body exceeds the limit of {max} bytes"),
+            });
+        }
+        Ok(bytes)
+    }
 }
 
 /// Longest prefix of `s` that is at most `max` bytes and ends on a char boundary.
@@ -344,6 +396,8 @@ fn truncate_at_char_boundary(s: &str, max: usize) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use flate2::{Compression, write::GzEncoder};
+    use std::io::Write as _;
 
     #[test]
     fn test_truncate_at_char_boundary() {
@@ -352,6 +406,76 @@ mod tests {
         assert_eq!(truncate_at_char_boundary("abcd", 3), "abc");
         assert_eq!(truncate_at_char_boundary("aéé", 4), "aé");
         assert_eq!(truncate_at_char_boundary("é", 1), "");
+    }
+
+    /// Serves `body` from a local server and reads it through `client`, bypassing
+    /// `get` whose SSRF checks reject loopback addresses.
+    #[expect(
+        clippy::significant_drop_tightening,
+        reason = "the mockito server must outlive the request under test"
+    )]
+    fn fetch_local(
+        client: &FeedHttpClient,
+        body: &[u8],
+        content_encoding: Option<&str>,
+    ) -> Result<FeedHttpResponse> {
+        let mut server = mockito::Server::new();
+        let mut mock = server.mock("GET", "/feed").with_body(body);
+        if let Some(encoding) = content_encoding {
+            mock = mock.with_header("content-encoding", encoding);
+        }
+        let _mock = mock.create();
+
+        let response = client
+            .client
+            .get(format!("{}/feed", server.url()))
+            .send()
+            .unwrap();
+        client.build_response(response)
+    }
+
+    fn assert_too_large(result: Result<FeedHttpResponse>, max: usize) {
+        let message = result.map(|response| response.body.len()).unwrap_err();
+        assert!(
+            message
+                .to_string()
+                .contains(&format!("Response body exceeds the limit of {max} bytes")),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn test_body_limit_applies_to_decompressed_bytes() {
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::best());
+        encoder.write_all(&vec![b'a'; 1024 * 1024]).unwrap();
+        let bomb = encoder.finish().unwrap();
+        assert!(bomb.len() < 4096);
+
+        let client = FeedHttpClient::new().unwrap().with_max_body_size(4096);
+        assert_too_large(fetch_local(&client, &bomb, Some("gzip")), 4096);
+    }
+
+    #[test]
+    fn test_body_limit_boundaries() {
+        let client = |max| FeedHttpClient::new().unwrap().with_max_body_size(max);
+
+        let exact = fetch_local(&client(4), b"abcd", None).unwrap();
+        assert_eq!(exact.body, b"abcd");
+        assert_too_large(fetch_local(&client(3), b"abcd", None), 3);
+        assert_too_large(fetch_local(&client(0), b"a", None), 0);
+        assert!(fetch_local(&client(0), b"", None).is_ok());
+
+        let unbounded = fetch_local(&client(usize::MAX), b"abcd", None).unwrap();
+        assert_eq!(unbounded.body, b"abcd");
+    }
+
+    #[test]
+    fn test_body_limit_default_matches_parser_limits() {
+        let client = FeedHttpClient::new().unwrap();
+        assert_eq!(
+            client.max_body_size(),
+            ParserLimits::default().max_feed_size_bytes
+        );
     }
 
     #[test]
@@ -572,6 +696,97 @@ mod tests {
         assert_eq!(request.timeout(), Some(&timeout));
     }
 
+    /// A client that reaches the local server at `addr` as `public.test`, so `get`
+    /// runs end to end, including `validate_url`, which rejects loopback addresses.
+    fn local_client(addr: std::net::SocketAddr, timeout: Duration) -> FeedHttpClient {
+        let client = Client::builder()
+            .dns_resolver(Arc::new(SsrfSafeResolver))
+            .resolve("public.test", addr)
+            .build()
+            .unwrap();
+
+        FeedHttpClient {
+            client,
+            user_agent: "test-agent".to_string(),
+            timeout,
+            max_body_size: usize::MAX,
+        }
+    }
+
+    #[expect(
+        clippy::significant_drop_tightening,
+        reason = "the mockito server must outlive the request under test"
+    )]
+    #[test]
+    fn test_url_parsing_bounds_download_by_feed_size_limit() {
+        let mut server = mockito::Server::new();
+        let addr = server.socket_address();
+        let mock = server
+            .mock("GET", "/big")
+            .with_body("a".repeat(100))
+            .create();
+        let options = crate::ParseOptions {
+            limits: ParserLimits {
+                max_feed_size_bytes: 10,
+                ..ParserLimits::default()
+            },
+            ..crate::ParseOptions::default()
+        };
+
+        // The client starts unbounded, so only the options can cap the download.
+        let client = local_client(addr, Duration::from_secs(5));
+        let url = format!("http://public.test:{}/big", addr.port());
+        let message = crate::fetch_and_parse(client, &url, None, None, None, &options)
+            .map(|feed| feed.version)
+            .unwrap_err()
+            .to_string();
+
+        assert!(
+            message.contains("Response body exceeds the limit of 10 bytes"),
+            "{message}"
+        );
+        mock.assert();
+    }
+
+    #[expect(
+        clippy::significant_drop_tightening,
+        reason = "the mockito server must outlive the request under test"
+    )]
+    #[test]
+    fn test_error_status_survives_oversized_body() {
+        let mut server = mockito::Server::new();
+        let addr = server.socket_address();
+        let mock = server
+            .mock("GET", "/missing")
+            .with_status(404)
+            .with_body("a".repeat(100))
+            .expect(2)
+            .create();
+        let url = format!("http://public.test:{}/missing", addr.port());
+        let client = || local_client(addr, Duration::from_secs(5));
+
+        let response = client()
+            .with_max_body_size(10)
+            .get(&url, None, None, None)
+            .unwrap();
+        assert_eq!(response.status, 404);
+        assert_eq!(response.body, b"aaaaaaaaaa");
+
+        let options = crate::ParseOptions {
+            limits: ParserLimits {
+                max_feed_size_bytes: 10,
+                ..ParserLimits::default()
+            },
+            ..crate::ParseOptions::default()
+        };
+        let message = crate::fetch_and_parse(client(), &url, None, None, None, &options)
+            .map(|feed| feed.version)
+            .unwrap_err()
+            .to_string();
+        assert!(message.contains("HTTP 404"), "{message}");
+        mock.assert();
+    }
+
     // === Timeout enforcement tests (regression for #451) ===
 
     #[expect(
@@ -591,21 +806,7 @@ mod tests {
             })
             .create();
 
-        // Uses the "public.test" + `.resolve()` trick from the redirect
-        // tests above to drive `FeedHttpClient::get` end-to-end (including
-        // `validate_url`, which would reject the mock server's real
-        // loopback address) while actually connecting to the mock.
-        let raw_client = Client::builder()
-            .dns_resolver(Arc::new(SsrfSafeResolver))
-            .resolve("public.test", addr)
-            .build()
-            .unwrap();
-
-        let client = FeedHttpClient {
-            client: raw_client,
-            user_agent: "test-agent".to_string(),
-            timeout: Duration::from_millis(100),
-        };
+        let client = local_client(addr, Duration::from_millis(100));
 
         let url = format!("http://public.test:{}/slow", addr.port());
         let started = std::time::Instant::now();
@@ -640,17 +841,7 @@ mod tests {
             .with_body("ok")
             .create();
 
-        let raw_client = Client::builder()
-            .dns_resolver(Arc::new(SsrfSafeResolver))
-            .resolve("public.test", addr)
-            .build()
-            .unwrap();
-
-        let client = FeedHttpClient {
-            client: raw_client,
-            user_agent: "test-agent".to_string(),
-            timeout: Duration::from_secs(5),
-        };
+        let client = local_client(addr, Duration::from_secs(5));
 
         let url = format!("http://public.test:{}/fast", addr.port());
         let response = client

@@ -16,7 +16,8 @@ related:
 ## 1. Architecture
 
 All Podcast 2.0 parsing is in `parser/rss.rs` (`parse_channel_podcast*`, `parse_item_podcast*`
-and element helpers); `parse_podcast_value_content` serves channel and item `value`. iTunes
+and element helpers); Atom and RSS 1.0 enter through `handle_channel_podcast` and
+`handle_item_podcast`, and tags are matched by `is_podcast_tag` in `parser/common.rs`; `parse_podcast_value_content` serves channel and item `value`. iTunes
 parsing exists in `parser/rss.rs` and `parser/atom.rs`; promotion into common fields runs after
 the feed or entry is read.
 
@@ -41,4 +42,3 @@ non-podcast feeds small. Bindings mirror the types (`py/src/types/podcast.rs`, N
 | Risk | Impact | Mitigation |
 |------|--------|------------|
 | Namespace specification keeps adding tags | Silent gaps | Periodic parity scan |
-| Prefix matching with `starts_with` | A longer element name sharing a prefix is treated as the known one | Prefer exact matches in new code |

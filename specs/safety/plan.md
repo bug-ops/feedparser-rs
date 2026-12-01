@@ -15,7 +15,8 @@ related:
 
 ## 1. Architecture
 
-- `options.rs`, `limits.rs`: configuration.
+- `options.rs`, `limits.rs`: configuration. Fixed limits for inherited values are crate-private
+  constants in `parser/common.rs` and `util/base_url.rs`.
 - `util/sanitize.rs`: `ammonia` builder and `sanitize_feed`, run once after parsing.
 - `util/ssrf.rs`: URL, IP and domain rules, shared by `util/base_url.rs`, `http/validation.rs`
   and `http/resolver.rs`.

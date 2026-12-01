@@ -50,7 +50,8 @@ WHEN iTunes elements appear in RSS 2.0 or Atom THE SYSTEM SHALL populate `Itunes
 (author, owner, categories with subcategory, explicit, image, keywords, type, complete,
 new-feed-url, subtitle, summary, block) and `ItunesEntryMeta` (title, author, duration,
 explicit, image, episode, season, episodeType, subtitle, summary). RSS 1.0 parses no iTunes
-elements.
+elements. `categories` and `keywords` hold at most `max_tags` items; extra ones are dropped without
+`bozo`.
 
 **Priority**: must
 
@@ -72,7 +73,7 @@ overrides `image`, and the author falls back to `itunes:owner` name, then `itune
 
 ### FR-004
 
-WHEN parsing an RSS 2.0 channel THE SYSTEM SHALL populate `PodcastMeta` from `guid`, `funding`,
+WHEN parsing an RSS 2.0 or RSS 1.0 channel or an Atom feed THE SYSTEM SHALL populate `PodcastMeta` from `guid`, `funding`,
 `person`, `value`, `medium`, `locked` (with `owner`), `location`, `podroll`/`remoteItem`, `txt`,
 `updateFrequency`, `follow`, `chat` and `podping`.
 
@@ -80,10 +81,11 @@ WHEN parsing an RSS 2.0 channel THE SYSTEM SHALL populate `PodcastMeta` from `gu
 
 ### FR-005
 
-WHEN parsing an RSS 2.0 item THE SYSTEM SHALL populate `PodcastEntryMeta` (and
-`podcast_transcripts`, `podcast_persons`) from `transcript`, `person` (default role `host`),
-`chapters`, `soundbite`, `medium`, `season`, `episode`, `alternateEnclosure` (with `source` and
-`integrity`), `value`, `location`, `socialInteract`, `txt`, `follow` and `chat`.
+WHEN parsing an RSS 2.0 or RSS 1.0 item or an Atom entry THE SYSTEM SHALL populate
+`PodcastEntryMeta` (and `podcast_transcripts`, `podcast_persons`) from `transcript`, `person`
+(default role `host`), `chapters`, `soundbite`, `medium`, `season`, `episode`,
+`alternateEnclosure` (with `source` and `integrity`), `value`, `location`, `socialInteract`, `txt`,
+`follow` and `chat`. The `integrity` value is the element text, else the `value` attribute.
 
 **Priority**: must
 
@@ -119,6 +121,23 @@ SHALL ignore further elements without `bozo`.
 
 **Priority**: must
 
+### FR-010
+
+WHEN matching Podcast namespace elements THE SYSTEM SHALL accept the `podcast:` prefix whatever it
+is bound to, and any other prefix only when it is bound to
+`https://podcastindex.org/namespace/1.0`. Local names match exactly. Children of `podroll`,
+`alternateEnclosure`, `value` and `valueTimeSplit` carry their container's prefix. Self-closing
+elements are handled and consume no following sibling.
+
+**Priority**: must
+
+### FR-011
+
+WHEN a Podcast element in Atom or RSS 1.0 has malformed attributes THE SYSTEM SHALL set `bozo`
+("Malformed XML attributes"), keeping an earlier reason.
+
+**Priority**: should
+
 ## 4. Non-Functional Requirements
 
 ### NFR-REL-001
@@ -136,12 +155,15 @@ time_splits }`, `PodcastValueTimeSplit`, `PodcastChat { server, protocol, accoun
 |----------|-----------|
 | Self-closing `<podcast:valueTimeSplit .../>` | Skipped even with `startTime` and `duration` |
 | Split with start and end tags but no children | Kept with empty recipients |
-| Feed binds the namespace to another prefix | Ignored (#557) |
-| `podcast:` elements in Atom or RSS 1.0 | Ignored (#557) |
+| Feed binds the namespace to another prefix | Recognized (FR-010) |
+| Non-canonical prefix bound to another URI | Ignored |
+| Longer name sharing a known prefix, such as `podcast:guidance` | Not read as `guid` |
+| Self-closing `podcast:person` | Ignored |
 
 ## 7. Success Criteria
 
-`test_podcast_namespace.rs`, parser unit tests and the binding tests pass.
+`test_podcast_namespace.rs`, `test_acceptance_podcast_ns.rs`, `test_podcast_stream_position.rs`,
+`test_itunes_category_limit.rs`, parser unit tests and the binding tests pass.
 
 ## 8. Agent Boundaries
 
@@ -157,7 +179,7 @@ time_splits }`, `PodcastValueTimeSplit`, `PodcastChat { server, protocol, accoun
 
 ## 9. Known Discrepancies and Open Items
 
-- The former draft 001 assumed namespace-URI detection; the code matches the literal prefix.
+- `parse_itunes_category` exceeds the 100-line function limit (#592).
 - The draft required a childless split to be kept; the self-closing form is dropped.
 - The draft's open questions are resolved: `f64` fields; limits `max_podcast_chat` and
   `max_podcast_value_time_splits`; both recipients and `remoteItem` parsed. Item-level

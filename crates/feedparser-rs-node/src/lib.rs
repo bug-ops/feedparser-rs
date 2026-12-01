@@ -259,12 +259,12 @@ pub fn parse_with_options(
         ));
     }
 
-    let bytes: &[u8] = match &source {
-        Either::A(buf) => buf.as_ref(),
-        Either::B(s) => s.as_bytes(),
-    };
-
-    let parsed = core::parse_with_options(bytes, &core_options).map_err(convert_feed_error)?;
+    // A string is already decoded, so its declared encoding must not be applied.
+    let parsed = match &source {
+        Either::A(buf) => core::parse_with_options(buf.as_ref(), &core_options),
+        Either::B(s) => core::parse_str_with_options(s, &core_options),
+    }
+    .map_err(convert_feed_error)?;
 
     Ok(ParsedFeed::from(parsed))
 }

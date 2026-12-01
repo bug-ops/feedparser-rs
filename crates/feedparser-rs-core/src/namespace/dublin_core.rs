@@ -16,8 +16,8 @@
 /// - `dc:title` → title (fallback if RSS/Atom title not present)
 /// - `dc:language` → language
 /// - `dc:identifier` → id (fallback)
-use crate::types::{Entry, FeedMeta, Person, Tag};
-use crate::util::date::parse_date;
+use crate::types::{Entry, FeedMeta, LimitedCollectionExt, Person, Tag};
+use crate::{ParserLimits, util::date::parse_date};
 
 /// Dublin Core namespace URI
 pub const DC_NAMESPACE: &str = "http://purl.org/dc/elements/1.1/";
@@ -29,7 +29,8 @@ pub const DC_NAMESPACE: &str = "http://purl.org/dc/elements/1.1/";
 /// * `element` - Local name of the element (without namespace prefix)
 /// * `text` - Text content of the element
 /// * `feed` - Feed metadata to update
-pub fn handle_feed_element(element: &str, text: &str, feed: &mut FeedMeta) {
+/// * `limits` - Collection caps; items beyond them are dropped silently
+pub fn handle_feed_element(element: &str, text: &str, feed: &mut FeedMeta, limits: &ParserLimits) {
     match element {
         "creator" => {
             // dc:creator → author (always overrides)
@@ -37,7 +38,8 @@ pub fn handle_feed_element(element: &str, text: &str, feed: &mut FeedMeta) {
             // Store in dc_creator field
             feed.dc_creator = Some(text.into());
             // Also add to authors list
-            feed.authors.push(Person::from_name(text));
+            feed.authors
+                .try_push_limited(Person::from_name(text), limits.max_authors);
         }
         "date" => {
             if let Some(dt) = parse_date(text) {
@@ -52,7 +54,7 @@ pub fn handle_feed_element(element: &str, text: &str, feed: &mut FeedMeta) {
         }
         "subject" => {
             // dc:subject → tags
-            feed.tags.push(Tag::new(text));
+            feed.tags.try_push_limited(Tag::new(text), limits.max_tags);
         }
         "description" if feed.subtitle.is_none() => {
             feed.subtitle = Some(text.to_string());
@@ -80,7 +82,8 @@ pub fn handle_feed_element(element: &str, text: &str, feed: &mut FeedMeta) {
         }
         "contributor" => {
             // dc:contributor → contributors
-            feed.contributors.push(Person::from_name(text));
+            feed.contributors
+                .try_push_limited(Person::from_name(text), limits.max_contributors);
         }
         _ => {
             // Ignore unknown DC elements (source, type, format, coverage, etc.)
@@ -95,12 +98,15 @@ pub fn handle_feed_element(element: &str, text: &str, feed: &mut FeedMeta) {
 /// * `element` - Local name of the element (without namespace prefix)
 /// * `text` - Text content of the element
 /// * `entry` - Entry to update
-pub fn handle_entry_element(element: &str, text: &str, entry: &mut Entry) {
+/// * `limits` - Collection caps; items beyond them are dropped silently
+pub fn handle_entry_element(element: &str, text: &str, entry: &mut Entry, limits: &ParserLimits) {
     match element {
         "creator" => {
             // dc:creator takes precedence over <author>; reconciled at </item>
             entry.dc_creator = Some(text.into());
-            entry.authors.push(Person::from_name(text));
+            entry
+                .authors
+                .try_push_limited(Person::from_name(text), limits.max_authors);
         }
         "date" => {
             if let Some(dt) = parse_date(text) {
@@ -115,8 +121,10 @@ pub fn handle_entry_element(element: &str, text: &str, entry: &mut Entry) {
             }
         }
         "subject" => {
-            entry.dc_subject.push(text.to_string());
-            entry.tags.push(Tag::new(text));
+            entry
+                .dc_subject
+                .try_push_limited(text.to_string(), limits.max_tags);
+            entry.tags.try_push_limited(Tag::new(text), limits.max_tags);
         }
         "description" if entry.summary.is_none() => {
             entry.summary = Some(text.to_string());
@@ -128,7 +136,9 @@ pub fn handle_entry_element(element: &str, text: &str, entry: &mut Entry) {
             entry.id = Some(text.into());
         }
         "contributor" => {
-            entry.contributors.push(Person::from_name(text));
+            entry
+                .contributors
+                .try_push_limited(Person::from_name(text), limits.max_contributors);
         }
         "rights" => {
             if entry.rights.is_none() {
@@ -149,7 +159,7 @@ mod tests {
     #[test]
     fn test_dc_creator_feed() {
         let mut feed = FeedMeta::default();
-        handle_feed_element("creator", "John Doe", &mut feed);
+        handle_feed_element("creator", "John Doe", &mut feed, &ParserLimits::default());
 
         assert_eq!(feed.author.as_deref(), Some("John Doe"));
         assert_eq!(feed.authors.len(), 1);
@@ -159,8 +169,8 @@ mod tests {
     #[test]
     fn test_dc_multiple_creators() {
         let mut feed = FeedMeta::default();
-        handle_feed_element("creator", "Alice", &mut feed);
-        handle_feed_element("creator", "Bob", &mut feed);
+        handle_feed_element("creator", "Alice", &mut feed, &ParserLimits::default());
+        handle_feed_element("creator", "Bob", &mut feed, &ParserLimits::default());
 
         // Last dc:creator wins (always overrides)
         assert_eq!(feed.author.as_deref(), Some("Bob"));
@@ -171,7 +181,12 @@ mod tests {
     #[test]
     fn test_dc_date() {
         let mut feed = FeedMeta::default();
-        handle_feed_element("date", "2024-01-15T10:30:00Z", &mut feed);
+        handle_feed_element(
+            "date",
+            "2024-01-15T10:30:00Z",
+            &mut feed,
+            &ParserLimits::default(),
+        );
 
         assert!(feed.updated.is_some());
     }
@@ -179,8 +194,13 @@ mod tests {
     #[test]
     fn test_dc_subject() {
         let mut feed = FeedMeta::default();
-        handle_feed_element("subject", "Technology", &mut feed);
-        handle_feed_element("subject", "Programming", &mut feed);
+        handle_feed_element("subject", "Technology", &mut feed, &ParserLimits::default());
+        handle_feed_element(
+            "subject",
+            "Programming",
+            &mut feed,
+            &ParserLimits::default(),
+        );
 
         assert_eq!(feed.tags.len(), 2);
         assert_eq!(feed.tags[0].term, "Technology");
@@ -190,7 +210,12 @@ mod tests {
     #[test]
     fn test_dc_description() {
         let mut feed = FeedMeta::default();
-        handle_feed_element("description", "Test description", &mut feed);
+        handle_feed_element(
+            "description",
+            "Test description",
+            &mut feed,
+            &ParserLimits::default(),
+        );
 
         assert_eq!(feed.subtitle.as_deref(), Some("Test description"));
     }
@@ -198,13 +223,13 @@ mod tests {
     #[test]
     fn test_dc_fallback_title() {
         let mut feed = FeedMeta::default();
-        handle_feed_element("title", "DC Title", &mut feed);
+        handle_feed_element("title", "DC Title", &mut feed, &ParserLimits::default());
 
         assert_eq!(feed.title.as_deref(), Some("DC Title"));
 
         // Set RSS title - should not be overwritten by DC
         feed.title = Some("RSS Title".to_string());
-        handle_feed_element("title", "DC Title 2", &mut feed);
+        handle_feed_element("title", "DC Title 2", &mut feed, &ParserLimits::default());
 
         assert_eq!(feed.title.as_deref(), Some("RSS Title"));
     }
@@ -213,9 +238,14 @@ mod tests {
     fn test_entry_dc_elements() {
         let mut entry = Entry::default();
 
-        handle_entry_element("creator", "Jane Doe", &mut entry);
-        handle_entry_element("subject", "Tech", &mut entry);
-        handle_entry_element("description", "Entry summary", &mut entry);
+        handle_entry_element("creator", "Jane Doe", &mut entry, &ParserLimits::default());
+        handle_entry_element("subject", "Tech", &mut entry, &ParserLimits::default());
+        handle_entry_element(
+            "description",
+            "Entry summary",
+            &mut entry,
+            &ParserLimits::default(),
+        );
 
         // dc:creator is stored in dc_creator; entry.author is reconciled at </item> in rss.rs
         assert_eq!(entry.dc_creator.as_deref(), Some("Jane Doe"));
@@ -226,7 +256,12 @@ mod tests {
     #[test]
     fn test_entry_updated_and_published_from_dc_date() {
         let mut entry = Entry::default();
-        handle_entry_element("date", "2024-01-15T10:30:00Z", &mut entry);
+        handle_entry_element(
+            "date",
+            "2024-01-15T10:30:00Z",
+            &mut entry,
+            &ParserLimits::default(),
+        );
 
         assert!(entry.updated.is_some());
         assert!(entry.published.is_some());
@@ -235,7 +270,12 @@ mod tests {
     #[test]
     fn test_entry_dc_rights_sets_both_fields() {
         let mut entry = Entry::default();
-        handle_entry_element("rights", "Copyright 2024 Example", &mut entry);
+        handle_entry_element(
+            "rights",
+            "Copyright 2024 Example",
+            &mut entry,
+            &ParserLimits::default(),
+        );
 
         assert_eq!(entry.rights.as_deref(), Some("Copyright 2024 Example"));
         assert_eq!(entry.dc_rights.as_deref(), Some("Copyright 2024 Example"));
@@ -247,7 +287,7 @@ mod tests {
             rights: Some("Atom rights".to_string()),
             ..Default::default()
         };
-        handle_entry_element("rights", "DC rights", &mut entry);
+        handle_entry_element("rights", "DC rights", &mut entry, &ParserLimits::default());
 
         // dc:rights should not overwrite rights already set (e.g. by Atom <rights>)
         assert_eq!(entry.rights.as_deref(), Some("Atom rights"));

@@ -20,10 +20,7 @@ related:
 - [x] T002: Redirect and DNS rebinding protection (FR-004, FR-005) (#436)
 - [x] T004: Fix header value slicing panic (FR-006) (#540)
 - [x] T005: Use the header charset for decoding (FR-002) (#541)
-
-## Open
-
-- [ ] T003: Bound the response body (#553)
+- [x] T003: Bound the response body (FR-007, NFR-SEC-002) (#553)
 
 ## See Also
 

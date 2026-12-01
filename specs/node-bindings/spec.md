@@ -40,7 +40,8 @@ WHEN the package is loaded THE SYSTEM SHALL export `parse`, `parseWithOptions`, 
 ### FR-002
 
 WHEN `parse*` receives a `Buffer` or `string` THE SYSTEM SHALL parse it as content; URLs are
-fetched only by `parseUrl*`.
+fetched only by `parseUrl*`. A `string` is parsed as already decoded text
+([[core-parsing/spec]] FR-016).
 
 **Priority**: must
 
@@ -54,7 +55,8 @@ defaults.
 
 ### FR-004
 
-WHEN input is larger than `maxSize` THE SYSTEM SHALL throw before copying it.
+WHEN input is larger than `maxSize` THE SYSTEM SHALL throw before copying it. In
+`parseUrlWithOptions`, `maxSize` bounds the download ([[http-fetching/spec]] FR-007).
 
 **Priority**: must
 
@@ -98,13 +100,13 @@ Committed `index.js` and `index.d.ts` match the generated output (checked in CI)
 | Scenario | Behaviour |
 |----------|-----------|
 | URL string passed to `parse` | Treated as feed content |
-| `string` content whose XML declaration names another encoding | Its UTF-8 bytes are decoded again: possible mojibake, or correct text with `bozo=true` (#564) |
-| `maxSize` with `parseUrlWithOptions` | Applied after download (#553) |
+| `string` content whose XML declaration names another encoding | The label is ignored; `encoding` is `utf-8` |
+| `maxSize` with `parseUrlWithOptions` | The download fails once the body exceeds it |
 | Parsing large input | Synchronous; blocks the event loop |
 
 ## 7. Success Criteria
 
-`node --test` suites in `__test__/` pass in CI; the crate's Rust unit tests also run in the
+`node --test` suites in `__test__/` (including `str-input.spec.mjs`) pass in CI; the crate's Rust unit tests also run in the
 Ubuntu, Node.js 22 leg of `test-node`, including on Node-only pull requests.
 
 ## 8. Agent Boundaries
@@ -121,7 +123,6 @@ Ubuntu, Node.js 22 leg of `test-node`, including on Node-only pull requests.
 ## 9. Known Discrepancies and Open Items
 
 - Only `maxSize` is configurable among limits.
-- `string` input is re-decoded using the XML declaration (#564).
 - The crate does not compile with `--no-default-features` (#568).
 - [NEEDS CLARIFICATION: the exact field set of each interface is not enumerated here;
   `index.d.ts` is authoritative.]

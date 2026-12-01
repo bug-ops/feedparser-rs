@@ -85,8 +85,10 @@ THE SYSTEM SHALL escape the whole field as plain text instead of parsing it.
 ### FR-006
 
 WHEN parsing THE SYSTEM SHALL apply the `ParserLimits` profile selected (table below).
-Collections over a limit are truncated; entry and size overflow behave as in
-[[core-parsing/spec]].
+Collections over a limit are truncated without `bozo`; entry and size overflow behave as in
+[[core-parsing/spec]]. Namespace handlers and the JSON Feed parser apply the per-collection limit
+(`dc_subject`, `itunes.categories` and `itunes.keywords` use `max_tags`; Atom `source` links use
+`max_links_per_entry`). GeoRSS and GML line and polygon points have no count limit (#596).
 
 | Field | default | strict | permissive |
 |-------|---------|--------|------------|
@@ -134,6 +136,22 @@ WHEN `resolve_safe` handles a feed link THE SYSTEM SHALL return the original tex
 
 **Priority**: should
 
+### FR-010
+
+WHEN a feed-level value would be copied into entries or text constructs THE SYSTEM SHALL apply these
+fixed limits, without `bozo`, whatever `ParserLimits` profile is selected:
+
+| Value | Limit | Over the limit |
+|-------|-------|----------------|
+| `xml:lang`, JSON Feed `language` | 64 bytes | Treated as absent |
+| Base URL | 512 bytes | Previous base stays in effect ([[text-processing/spec]] FR-005) |
+| Feed authors (name, email, URI and avatar; in Atom also `author`) | 2048 bytes in total | No entry inherits authors, `author` or `author_detail`; the feed keeps them |
+
+Entries with their own authors are unaffected. `skipdays` is limited to the seven weekday names
+([[core-parsing/spec]] FR-007).
+
+**Priority**: must
+
 ## 4. Non-Functional Requirements
 
 ### NFR-SEC-001
@@ -142,7 +160,8 @@ DTD entities are never expanded.
 
 ### NFR-SEC-002
 
-`cargo deny check` passes in CI.
+`cargo deny check` passes in CI for the workspace and for `fuzz/Cargo.toml`; Dependabot covers
+both. `libfuzzer-sys` has a crate-specific NCSA licence exception.
 
 ### NFR-REL-001
 
@@ -169,7 +188,9 @@ requests matching its path filter and for 900 seconds weekly. It is not a requir
 ## 7. Success Criteria
 
 `test_sanitize_wiring.rs`, `test_parser_limits.rs`, `test_url_security.rs`,
-`test_adversarial_input.rs` pass; the fuzz targets run without crashes.
+`test_adversarial_input.rs`, `test_acceptance_collection_limits.rs`,
+`test_itunes_category_limit.rs`, `test_element_lang_cap.rs` and
+`test_acceptance_inheritance_bounds.rs` pass; the fuzz targets run without crashes.
 
 ## 8. Agent Boundaries
 
@@ -185,14 +206,12 @@ requests matching its path filter and for 900 seconds weekly. It is not a requir
 
 ## 9. Known Discrepancies and Open Items
 
-- FR-006 is not met for several collections (#554).
+- GeoRSS and GML line and polygon points have no count limit (#596).
 - 6to4 `2002::/16` embedded IPv4 is not unwrapped (documented in `util/ssrf.rs`).
 - `.github/copilot-instructions.md` lists other limit values and a shorter tag list (#559).
 - Former draft 002: shipped by #438 as option A (wired). `resolve_relative_uris` was wired too.
   Deviations from the draft: sanitization is one post-parse pass; JSON plain-text fields are
   treated as HTML; a nesting guard was added.
-- Input is decoded before the `max_feed_size_bytes` check (#577).
-- `fuzz/Cargo.lock` is not covered by Dependabot or `cargo deny` (#578).
 - No property-based tests (#576).
 - One scoped `unsafe` block remains in `NamespacePrefix::prefix` (#571).
 
