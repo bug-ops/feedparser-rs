@@ -50,6 +50,5 @@ def test_other_thread_progresses_during_an_in_memory_parse():
 
 
 def test_url_path_still_raises_without_hanging_for_a_blocked_address():
-    with Ticker():
-        with pytest.raises(RuntimeError):
-            feedparser_rs.parse_url("http://127.0.0.1/")
+    with Ticker(), pytest.raises(RuntimeError):
+        feedparser_rs.parse_url("http://127.0.0.1/")

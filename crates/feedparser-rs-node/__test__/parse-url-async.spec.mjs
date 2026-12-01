@@ -17,7 +17,9 @@ describe('parseUrl is asynchronous', () => {
   });
 
   it('parseUrlWithOptions returns a Promise too', async () => {
-    const pending = parseUrlWithOptions('http://127.0.0.1/', null, null, null, { limits: { maxEntries: 5 } });
+    const pending = parseUrlWithOptions('http://127.0.0.1/', null, null, null, {
+      limits: { maxEntries: 5 },
+    });
     assert.ok(pending instanceof Promise);
     await assert.rejects(pending);
   });

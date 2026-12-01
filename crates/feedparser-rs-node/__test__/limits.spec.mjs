@@ -17,7 +17,9 @@ describe('ParseOptions.limits', () => {
   });
 
   it('applies maxFeedSizeBytes', () => {
-    assert.throws(() => parseWithOptions(rss('a'.repeat(100)), { limits: { maxFeedSizeBytes: 10 } }));
+    assert.throws(() =>
+      parseWithOptions(rss('a'.repeat(100)), { limits: { maxFeedSizeBytes: 10 } }),
+    );
   });
 
   it('accepts 2**32 on 64-bit platforms', { skip: process.arch.endsWith('32') }, () => {
@@ -34,7 +36,8 @@ describe('ParseOptions.limits', () => {
     it(`rejects a ${label} limit with InvalidArg naming the field`, () => {
       assert.throws(
         () => parseWithOptions(rss('t'), { limits: { maxEntries: value } }),
-        (err) => err instanceof Error && err.code === 'InvalidArg' && /maxEntries/.test(err.message),
+        (err) =>
+          err instanceof Error && err.code === 'InvalidArg' && /maxEntries/.test(err.message),
       );
     });
   }

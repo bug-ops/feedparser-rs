@@ -20,7 +20,8 @@ def test_atom_entry_image_attribute_and_key():
 
 
 def test_image_is_in_the_entry_key_set():
-    assert "image" in feedparser_rs.parse(RSS).entries[0].keys()
+    keys = feedparser_rs.parse(RSS).entries[0].keys()
+    assert "image" in keys
 
 
 def test_entry_without_image_has_none():
