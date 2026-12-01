@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Specification set for all crates in the root `specs/` folder, now the only location for specifications
+- Specification set for all crates in the root `specs/` folder, now the only location for specifications ([#560](https://github.com/bug-ops/feedparser-rs/pull/560))
 
 ### Security
 
