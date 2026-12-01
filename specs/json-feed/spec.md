@@ -62,7 +62,7 @@ to a `self` link; `description` to `subtitle`; `icon`; `favicon` to `logo`; `aut
 
 WHEN parsing items THE SYSTEM SHALL map: `id`; `url` to `link`; `external_url` to
 `external_url` and a `related` link; `title`; `content_html` and `content_text` to content
-blocks typed `text/html` and `text/plain`; `summary`; `image` to an `enclosure` link;
+blocks typed `text/html` and `text/plain`; `summary`; `image` to an `enclosure` link (`image/*`) and, when non-blank (trimmed), to `Entry.image` (#635);
 `banner_image` to a `banner` link; `date_published`, `date_modified` (parsed and raw);
 `attachments` to enclosures; `tags`; `authors`/`author`; `language`.
 

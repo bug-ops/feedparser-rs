@@ -543,6 +543,28 @@ impl PyImage {
         format!("Image(href='{}')", self.inner.url)
     }
 
+    /// Equal to a `dict` holding the same non-empty fields, like feedparser's image dicts.
+    fn __eq__(&self, other: &Bound<'_, PyAny>) -> PyResult<bool> {
+        let expected = PyDict::new(other.py());
+        let href: &str = &self.inner.url;
+        expected.set_item("href", href)?;
+        for (name, value) in [
+            ("title", self.inner.title.as_deref()),
+            ("link", self.inner.link.as_deref()),
+            ("description", self.inner.description.as_deref()),
+        ] {
+            if let Some(value) = value {
+                expected.set_item(name, value)?;
+            }
+        }
+        for (name, value) in [("width", self.inner.width), ("height", self.inner.height)] {
+            if let Some(value) = value {
+                expected.set_item(name, value)?;
+            }
+        }
+        other.eq(expected)
+    }
+
     fn __getitem__(&self, key: &str) -> PyResult<Option<String>> {
         match key {
             "href" | "url" => Ok(Some(self.inner.url.to_string())),

@@ -3,16 +3,14 @@
 use feedparser_rs::{ParsedFeed, ParserLimits, Result, parse, parse_with_limits};
 
 fn capped() -> ParserLimits {
-    ParserLimits {
-        max_authors: 1,
-        max_contributors: 1,
-        max_tags: 1,
-        max_content_blocks: 1,
-        max_enclosures: 1,
-        max_links_per_feed: 1,
-        max_links_per_entry: 1,
-        ..ParserLimits::default()
-    }
+    ParserLimits::default()
+        .with_max_authors(1)
+        .with_max_contributors(1)
+        .with_max_tags(1)
+        .with_max_content_blocks(1)
+        .with_max_enclosures(1)
+        .with_max_links_per_feed(1)
+        .with_max_links_per_entry(1)
 }
 
 fn parse_capped(data: &str) -> Result<ParsedFeed> {

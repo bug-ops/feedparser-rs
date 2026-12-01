@@ -46,7 +46,8 @@ graph TD
 ```
 crates/feedparser-rs-core/src/
   lib.rs  error.rs  limits.rs  options.rs
-  parser/{mod,detect,common,context,namespace_detection,rss,rss10,atom,json}.rs
+  parser/{mod,detect,common,context,namespace_detection,rss,rss10,atom,json,itunes,media}.rs
+  http/error.rs
   parser/json/{project,extensions}.rs
   types/{mod,feed,entry,common,generics,podcast,thread,version}.rs
   compat/mod.rs

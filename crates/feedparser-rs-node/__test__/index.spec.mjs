@@ -313,7 +313,7 @@ describe('feedparser-rs', () => {
       `;
 
       // 1MB limit should be enough
-      const feed = parseWithOptions(xml, { maxSize: 1024 * 1024 });
+      const feed = parseWithOptions(xml, { limits: { maxFeedSizeBytes: 1024 * 1024 } });
 
       assert.strictEqual(feed.version, 'rss20');
       assert.strictEqual(feed.feed.title, 'Test Feed');
@@ -331,7 +331,7 @@ describe('feedparser-rs', () => {
 
       // Very small limit (10 bytes)
       assert.throws(() => {
-        parseWithOptions(xml, { maxSize: 10 });
+        parseWithOptions(xml, { limits: { maxFeedSizeBytes: 10 } });
       }, /exceeds maximum/);
     });
 
@@ -437,7 +437,7 @@ describe('feedparser-rs', () => {
       // Very small limit (10 bytes) triggers InvalidFormat error
       assert.throws(
         () => {
-          parseWithOptions(xml, { maxSize: 10 });
+          parseWithOptions(xml, { limits: { maxFeedSizeBytes: 10 } });
         },
         (err) => {
           assert.strictEqual(err.code, 'InvalidArg');
@@ -446,18 +446,23 @@ describe('feedparser-rs', () => {
       );
     });
 
-    it('should throw with GenericFailure code for SSRF loopback rejection', () => {
-      // 127.0.0.1 is rejected by SSRF protection before any socket is opened
-      // This tests the GenericFailure path (Http error) from SSRF validation
+    it('should throw InvalidArg for the removed maxSize option', () => {
       assert.throws(
-        () => {
-          parseUrl('http://127.0.0.1:1/feed.xml');
-        },
+        () => parseWithOptions('<rss version="2.0"><channel></channel></rss>', { maxSize: 10 }),
         (err) => {
-          assert.strictEqual(err.code, 'GenericFailure');
+          assert.strictEqual(err.code, 'InvalidArg');
+          assert.match(err.message, /maxSize was removed; use limits\.maxFeedSizeBytes/);
           return true;
         },
       );
+    });
+
+    it('should reject with ERR_BLOCKED_ADDRESS for SSRF loopback rejection', async () => {
+      // 127.0.0.1 is rejected by SSRF protection before any socket is opened
+      await assert.rejects(parseUrl('http://127.0.0.1:1/feed.xml'), (err) => {
+        assert.strictEqual(err.code, 'ERR_BLOCKED_ADDRESS');
+        return true;
+      });
     });
   });
 

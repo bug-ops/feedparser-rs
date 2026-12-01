@@ -28,6 +28,9 @@ related:
 - [x] T010: Bound base URL and language length (FR-005, FR-009)
 - [x] T012: Byte-accurate `truncate_to_length` (FR-006) (#618)
 
+- [x] T013: Truncate over-length XML text instead of dropping the field (FR-006)
+- [x] T014: Keep CDATA and self-closed elements in xhtml content (FR-010) (#640)
+
 ## Open
 
 - [ ] T011: Sniff UTF-32 without a byte order mark (#590)

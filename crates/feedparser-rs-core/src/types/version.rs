@@ -2,6 +2,7 @@ use std::fmt;
 
 /// Feed format version
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum FeedVersion {
     /// RSS 0.90
     Rss090,

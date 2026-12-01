@@ -28,6 +28,7 @@ related:
 - [x] T009: Apply `max_text_length` to every copied string (FR-012) (#607)
 - [x] T010: Per-document memory budget and weighted object nodes for kept extension values (FR-007) (#617)
 - [x] T012: Byte-accurate truncation of JSON strings (FR-012) (#618)
+- [x] T013: Item `image` to `Entry.image` (FR-003) (#635)
 
 ## Open
 

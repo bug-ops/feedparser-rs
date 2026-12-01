@@ -77,6 +77,7 @@ field_keys! {
             Comments => "comments",
             Source => "source",
             Itunes => "itunes",
+            Image => "image",
             PodcastTranscripts => "podcast_transcripts",
             PodcastPersons => "podcast_persons",
             License => "license",

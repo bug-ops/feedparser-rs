@@ -14,8 +14,16 @@ For full documentation, see: https://github.com/bug-ops/feedparser-rs
 """
 
 from ._feedparser_rs import (
+    BlockedAddressError,
+    BodyTooLargeError,
     FeedParserDict,
+    FetchError,
+    HTTPStatusError,
+    InvalidHeaderError,
+    InvalidURLError,
     ParserLimits,
+    TooManyRedirectsError,
+    TransportError,
     __version__,
     detect_format,
     parse,
@@ -25,8 +33,16 @@ from ._feedparser_rs import (
 )
 
 __all__ = [
+    "BlockedAddressError",
+    "BodyTooLargeError",
     "FeedParserDict",
+    "FetchError",
+    "HTTPStatusError",
+    "InvalidHeaderError",
+    "InvalidURLError",
     "ParserLimits",
+    "TooManyRedirectsError",
+    "TransportError",
     "__version__",
     "detect_format",
     "parse",

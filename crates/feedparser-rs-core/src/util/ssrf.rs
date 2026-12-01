@@ -7,10 +7,8 @@
 //! compiled, letting [`crate::util::base_url`] reuse it even when the
 //! `reqwest`-based HTTP client is disabled.
 
-use crate::error::{FeedError, Result};
-#[cfg(feature = "http")]
-use std::net::IpAddr;
-use std::net::{Ipv4Addr, Ipv6Addr};
+use std::fmt;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use url::Url;
 
 /// Localhost variations that should be blocked.
@@ -41,6 +39,104 @@ const METADATA_DOMAINS: &[&str] = &[
     "metadata.azure.com",
 ];
 
+/// The SSRF rule that matched a rejected address (opaque).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SsrfRule {
+    label: &'static str,
+    range: Option<&'static str>,
+}
+
+/// Why SSRF protection rejected a URL, redirect hop or resolved address.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum SsrfRejection {
+    /// Scheme other than `http`/`https`.
+    UnsupportedScheme {
+        /// The rejected scheme.
+        scheme: String,
+    },
+    /// URL without a host.
+    MissingHost,
+    /// Reserved IP literal or resolved address.
+    ReservedIp {
+        /// The rejected address.
+        ip: IpAddr,
+        /// The rule that matched.
+        rule: SsrfRule,
+    },
+    /// Blocked host name.
+    BlockedHost {
+        /// The rejected host.
+        host: String,
+        /// The rule that matched.
+        rule: SsrfRule,
+    },
+    /// DNS resolution produced no public address (possible DNS rebinding).
+    #[cfg(feature = "http")]
+    NoPublicAddress {
+        /// The host that was resolved.
+        host: String,
+    },
+}
+
+impl fmt::Display for SsrfRejection {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnsupportedScheme { scheme } => write!(
+                f,
+                "Unsupported URL scheme '{scheme}': only 'http' and 'https' are allowed"
+            ),
+            Self::MissingHost => f.write_str("URL must have a host"),
+            Self::ReservedIp { ip, rule } => {
+                write!(f, "{} not allowed: {ip}", rule.label)?;
+                rule.range.map_or(Ok(()), |range| write!(f, " ({range})"))
+            }
+            Self::BlockedHost { host, rule } => write!(f, "{} not allowed: {host}", rule.label),
+            #[cfg(feature = "http")]
+            Self::NoPublicAddress { host } => write!(
+                f,
+                "DNS resolution for '{host}' returned no public IP addresses \
+                 (possible DNS rebinding attempt)"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for SsrfRejection {}
+
+/// Why [`validate_url`] rejected a URL.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UrlRejection {
+    /// The string is not a parseable URL.
+    Invalid(url::ParseError),
+    /// The URL parsed but its target is not allowed.
+    Blocked(SsrfRejection),
+}
+
+impl From<SsrfRejection> for UrlRejection {
+    fn from(rejection: SsrfRejection) -> Self {
+        Self::Blocked(rejection)
+    }
+}
+
+fn reserved(
+    ip: impl Into<IpAddr>,
+    label: &'static str,
+    range: Option<&'static str>,
+) -> SsrfRejection {
+    SsrfRejection::ReservedIp {
+        ip: ip.into(),
+        rule: SsrfRule { label, range },
+    }
+}
+
+fn blocked_host(host: &str, label: &'static str) -> SsrfRejection {
+    SsrfRejection::BlockedHost {
+        host: host.to_string(),
+        rule: SsrfRule { label, range: None },
+    }
+}
+
 /// Validates a URL to prevent Server-Side Request Forgery (SSRF) attacks.
 ///
 /// This is the canonical check reused by [`crate::http::validation::validate_url`]
@@ -50,27 +146,23 @@ const METADATA_DOMAINS: &[&str] = &[
 ///
 /// # Errors
 ///
-/// Returns `FeedError::Http` if the URL is malformed, uses an unsupported
-/// scheme, or resolves to a private/loopback/link-local/metadata host.
-pub fn validate_url(url_str: &str) -> Result<Url> {
-    let url = Url::parse(url_str).map_err(|e| FeedError::Http {
-        message: format!("Invalid URL: {e}"),
-    })?;
+/// Returns [`UrlRejection::Invalid`] if the URL is malformed and
+/// [`UrlRejection::Blocked`] if it uses an unsupported scheme or resolves to a
+/// private/loopback/link-local/metadata host.
+pub fn validate_url(url_str: &str) -> Result<Url, UrlRejection> {
+    let url = Url::parse(url_str).map_err(UrlRejection::Invalid)?;
 
     match url.scheme() {
         "http" | "https" => {}
         scheme => {
-            return Err(FeedError::Http {
-                message: format!(
-                    "Unsupported URL scheme '{scheme}': only 'http' and 'https' are allowed"
-                ),
-            });
+            return Err(SsrfRejection::UnsupportedScheme {
+                scheme: scheme.to_string(),
+            }
+            .into());
         }
     }
 
-    let host = url.host().ok_or_else(|| FeedError::Http {
-        message: "URL must have a host".to_string(),
-    })?;
+    let host = url.host().ok_or(SsrfRejection::MissingHost)?;
 
     match host {
         url::Host::Ipv4(ip) => validate_ipv4(ip)?,
@@ -89,14 +181,14 @@ pub fn validate_url(url_str: &str) -> Result<Url> {
 ///
 /// # Errors
 ///
-/// Returns `FeedError::Http` if `ip` is a private, loopback, link-local, or
-/// otherwise disallowed address.
+/// Returns the matching [`SsrfRejection`] if `ip` is a private, loopback,
+/// link-local, or otherwise disallowed address.
 ///
 /// Gated behind the `http` feature: it is only consumed by
 /// `http::resolver::SsrfSafeResolver`, and would otherwise be dead code (and
 /// fail a `-D warnings` build) with `http` disabled.
 #[cfg(feature = "http")]
-pub fn validate_ip_addr(ip: IpAddr) -> Result<()> {
+pub fn validate_ip_addr(ip: IpAddr) -> Result<(), SsrfRejection> {
     match ip {
         IpAddr::V4(ip) => validate_ipv4(ip),
         IpAddr::V6(ip) => validate_ipv6(ip),
@@ -104,41 +196,29 @@ pub fn validate_ip_addr(ip: IpAddr) -> Result<()> {
 }
 
 /// Validates an IPv4 address to prevent SSRF.
-fn validate_ipv4(ip: Ipv4Addr) -> Result<()> {
+fn validate_ipv4(ip: Ipv4Addr) -> Result<(), SsrfRejection> {
     if ip.is_private() {
-        return Err(FeedError::Http {
-            message: format!("Private IP address not allowed: {ip} (RFC 1918)"),
-        });
+        return Err(reserved(ip, "Private IP address", Some("RFC 1918")));
     }
 
     if ip.is_loopback() {
-        return Err(FeedError::Http {
-            message: format!("Loopback address not allowed: {ip}"),
-        });
+        return Err(reserved(ip, "Loopback address", None));
     }
 
     if ip.is_link_local() {
-        return Err(FeedError::Http {
-            message: format!("Link-local address not allowed: {ip} (169.254.0.0/16)"),
-        });
+        return Err(reserved(ip, "Link-local address", Some("169.254.0.0/16")));
     }
 
     if ip.is_broadcast() {
-        return Err(FeedError::Http {
-            message: format!("Broadcast address not allowed: {ip}"),
-        });
+        return Err(reserved(ip, "Broadcast address", None));
     }
 
     if ip.is_documentation() {
-        return Err(FeedError::Http {
-            message: format!("Documentation IP not allowed: {ip} (RFC 5737)"),
-        });
+        return Err(reserved(ip, "Documentation IP", Some("RFC 5737")));
     }
 
     if ip.is_multicast() {
-        return Err(FeedError::Http {
-            message: format!("Multicast address not allowed: {ip} (224.0.0.0/4)"),
-        });
+        return Err(reserved(ip, "Multicast address", Some("224.0.0.0/4")));
     }
 
     validate_ipv4_special_purpose(ip, ip.octets())
@@ -148,79 +228,73 @@ fn validate_ipv4(ip: Ipv4Addr) -> Result<()> {
 /// built-in classifiers, plus cloud-metadata/CGN/this-network/AS112/AMT
 /// blocks. Split out of [`validate_ipv4`] to keep that function close to the
 /// project's function-length target.
-fn validate_ipv4_special_purpose(ip: Ipv4Addr, octets: [u8; 4]) -> Result<()> {
+fn validate_ipv4_special_purpose(ip: Ipv4Addr, octets: [u8; 4]) -> Result<(), SsrfRejection> {
     // Reserved for future use (RFC 1112), excluding 255.255.255.255 which
     // is already covered by the broadcast check in `validate_ipv4`.
     if octets[0] >= 240 {
-        return Err(FeedError::Http {
-            message: format!("Reserved address not allowed: {ip} (240.0.0.0/4)"),
-        });
+        return Err(reserved(ip, "Reserved address", Some("240.0.0.0/4")));
     }
 
     // IETF Protocol Assignments (RFC 6890)
     if octets[0] == 192 && octets[1] == 0 && octets[2] == 0 {
-        return Err(FeedError::Http {
-            message: format!("IETF protocol assignment address not allowed: {ip} (192.0.0.0/24)"),
-        });
+        return Err(reserved(
+            ip,
+            "IETF protocol assignment address",
+            Some("192.0.0.0/24"),
+        ));
     }
 
     // 6to4 relay anycast (RFC 3068); deprecated by RFC 7526 but still seen
     // in older configurations.
     if octets[0] == 192 && octets[1] == 88 && octets[2] == 99 {
-        return Err(FeedError::Http {
-            message: format!("6to4 relay anycast address not allowed: {ip} (192.88.99.0/24)"),
-        });
+        return Err(reserved(
+            ip,
+            "6to4 relay anycast address",
+            Some("192.88.99.0/24"),
+        ));
     }
 
     // Benchmarking (RFC 2544)
     if octets[0] == 198 && (octets[1] & 0xFE) == 18 {
-        return Err(FeedError::Http {
-            message: format!("Benchmarking address not allowed: {ip} (198.18.0.0/15)"),
-        });
+        return Err(reserved(ip, "Benchmarking address", Some("198.18.0.0/15")));
     }
 
     // Block cloud metadata endpoints specifically
     if octets[0] == 169 && octets[1] == 254 && octets[2] == 169 && octets[3] == 254 {
-        return Err(FeedError::Http {
-            message: "AWS metadata endpoint blocked: 169.254.169.254".to_string(),
-        });
+        return Err(reserved(ip, "AWS metadata endpoint", None));
     }
 
     // Block carrier-grade NAT (100.64.0.0/10)
     if octets[0] == 100 && (octets[1] & 0xC0) == 64 {
-        return Err(FeedError::Http {
-            message: format!("Carrier-grade NAT address not allowed: {ip} (100.64.0.0/10)"),
-        });
+        return Err(reserved(
+            ip,
+            "Carrier-grade NAT address",
+            Some("100.64.0.0/10"),
+        ));
     }
 
     // AS112-v4 (RFC 7535)
     if octets[0] == 192 && octets[1] == 31 && octets[2] == 196 {
-        return Err(FeedError::Http {
-            message: format!("AS112-v4 address not allowed: {ip} (192.31.196.0/24)"),
-        });
+        return Err(reserved(ip, "AS112-v4 address", Some("192.31.196.0/24")));
     }
 
     // AMT (RFC 7450)
     if octets[0] == 192 && octets[1] == 52 && octets[2] == 193 {
-        return Err(FeedError::Http {
-            message: format!("AMT address not allowed: {ip} (192.52.193.0/24)"),
-        });
+        return Err(reserved(ip, "AMT address", Some("192.52.193.0/24")));
     }
 
     // Direct Delegation AS112 Service (RFC 7534)
     if octets[0] == 192 && octets[1] == 175 && octets[2] == 48 {
-        return Err(FeedError::Http {
-            message: format!(
-                "Direct Delegation AS112 Service address not allowed: {ip} (192.175.48.0/24)"
-            ),
-        });
+        return Err(reserved(
+            ip,
+            "Direct Delegation AS112 Service address",
+            Some("192.175.48.0/24"),
+        ));
     }
 
     // Block 0.0.0.0/8
     if octets[0] == 0 {
-        return Err(FeedError::Http {
-            message: format!("0.0.0.0/8 range not allowed: {ip}"),
-        });
+        return Err(reserved(ip, "0.0.0.0/8 range", None));
     }
 
     Ok(())
@@ -246,7 +320,7 @@ const fn embedded_ipv4(segments: [u16; 8]) -> Ipv4Addr {
 }
 
 /// Validates an IPv6 address to prevent SSRF.
-fn validate_ipv6(ip: Ipv6Addr) -> Result<()> {
+fn validate_ipv6(ip: Ipv6Addr) -> Result<(), SsrfRejection> {
     // IPv4-mapped addresses (::ffff:0:0/96) embed an IPv4 address that the
     // OS resolves to on the wire; e.g. `::ffff:127.0.0.1` is loopback but
     // none of the native IPv6 checks below recognize it as such, so it must
@@ -284,37 +358,27 @@ fn validate_ipv6(ip: Ipv6Addr) -> Result<()> {
     // NAT64 is standard on modern IPv6-only cloud subnets).
 
     if ip.is_loopback() {
-        return Err(FeedError::Http {
-            message: format!("IPv6 loopback address not allowed: {ip}"),
-        });
+        return Err(reserved(ip, "IPv6 loopback address", None));
     }
 
     if ip.is_unspecified() {
-        return Err(FeedError::Http {
-            message: format!("IPv6 unspecified address not allowed: {ip}"),
-        });
+        return Err(reserved(ip, "IPv6 unspecified address", None));
     }
 
     if ip.is_unicast_link_local() {
-        return Err(FeedError::Http {
-            message: format!("IPv6 link-local address not allowed: {ip} (fe80::/10)"),
-        });
+        return Err(reserved(ip, "IPv6 link-local address", Some("fe80::/10")));
     }
 
     // Check for Unique Local Addresses (ULA) - fc00::/7
     if (segments[0] & 0xFE00) == 0xFC00 {
-        return Err(FeedError::Http {
-            message: format!("IPv6 unique local address not allowed: {ip} (fc00::/7)"),
-        });
+        return Err(reserved(ip, "IPv6 unique local address", Some("fc00::/7")));
     }
 
     validate_ipv6_special_purpose(ip, segments)?;
     validate_ipv6_special_purpose_extended(ip, segments)?;
 
     if ip.is_multicast() {
-        return Err(FeedError::Http {
-            message: format!("IPv6 multicast address not allowed: {ip} (ff00::/8)"),
-        });
+        return Err(reserved(ip, "IPv6 multicast address", Some("ff00::/8")));
     }
 
     Ok(())
@@ -328,60 +392,64 @@ fn validate_ipv6(ip: Ipv6Addr) -> Result<()> {
 /// RFC 9780 dummy prefix, the RFC 8215 NAT64 local-use prefix, and the AS112
 /// service range. Split out of [`validate_ipv6`] to keep that function under
 /// the project's function-length limit.
-fn validate_ipv6_special_purpose(ip: Ipv6Addr, segments: [u16; 8]) -> Result<()> {
+fn validate_ipv6_special_purpose(ip: Ipv6Addr, segments: [u16; 8]) -> Result<(), SsrfRejection> {
     // IETF Protocol Assignments (RFC 6890), 2001::/23: blocks the whole
     // block in one check rather than allowlisting sub-ranges by omission,
     // so a future IANA registration inside it can't silently become
     // reachable (see #474).
     if segments[0] == 0x2001 && (segments[1] & 0xFE00) == 0 {
-        return Err(FeedError::Http {
-            message: format!(
-                "IPv6 IETF Protocol Assignments address not allowed: {ip} (2001::/23, RFC 6890)"
-            ),
-        });
+        return Err(reserved(
+            ip,
+            "IPv6 IETF Protocol Assignments address",
+            Some("2001::/23, RFC 6890"),
+        ));
     }
 
     // Documentation range (RFC 3849): a separate top-level IANA allocation,
     // not a sub-range of 2001::/23 above (2001:0db8 falls outside the
     // block's segments[1] mask).
     if segments[0] == 0x2001 && segments[1] == 0x0db8 {
-        return Err(FeedError::Http {
-            message: format!("IPv6 documentation address not allowed: {ip} (2001:db8::/32)"),
-        });
+        return Err(reserved(
+            ip,
+            "IPv6 documentation address",
+            Some("2001:db8::/32"),
+        ));
     }
 
     // Discard-only prefix (RFC 6666)
     if segments[0] == 0x0100 && segments[1] == 0 && segments[2] == 0 && segments[3] == 0 {
-        return Err(FeedError::Http {
-            message: format!("IPv6 discard-only address not allowed: {ip} (100::/64)"),
-        });
+        return Err(reserved(ip, "IPv6 discard-only address", Some("100::/64")));
     }
 
     // Dummy IPv6 Prefix (RFC 9780), distinct from the discard-only prefix
     // above — the IANA registry lists these as two independent /64 entries,
     // not sub-ranges of a common parent block.
     if segments[0] == 0x0100 && segments[1] == 0 && segments[2] == 0 && segments[3] == 1 {
-        return Err(FeedError::Http {
-            message: format!("IPv6 dummy prefix address not allowed: {ip} (100:0:0:1::/64)"),
-        });
+        return Err(reserved(
+            ip,
+            "IPv6 dummy prefix address",
+            Some("100:0:0:1::/64"),
+        ));
     }
 
     // NAT64 local-use prefix (RFC 8215), distinct from the well-known
     // 64:ff9b::/96 prefix unwrapped to its embedded IPv4 address in
     // `validate_ipv6`.
     if segments[0] == 0x0064 && segments[1] == 0xff9b && segments[2] == 0x0001 {
-        return Err(FeedError::Http {
-            message: format!("IPv6 NAT64 local-use address not allowed: {ip} (64:ff9b:1::/48)"),
-        });
+        return Err(reserved(
+            ip,
+            "IPv6 NAT64 local-use address",
+            Some("64:ff9b:1::/48"),
+        ));
     }
 
     // Direct Delegation AS112 Service (RFC 7534)
     if segments[0] == 0x2620 && segments[1] == 0x004f && segments[2] == 0x8000 {
-        return Err(FeedError::Http {
-            message: format!(
-                "IPv6 Direct Delegation AS112 Service address not allowed: {ip} (2620:4f:8000::/48)"
-            ),
-        });
+        return Err(reserved(
+            ip,
+            "IPv6 Direct Delegation AS112 Service address",
+            Some("2620:4f:8000::/48"),
+        ));
     }
 
     Ok(())
@@ -394,26 +462,33 @@ fn validate_ipv6_special_purpose(ip: Ipv6Addr, segments: [u16; 8]) -> Result<()>
 ///
 /// `2002::/16` (6to4) is deliberately not blocked here either; see the
 /// comment in [`validate_ipv6`].
-fn validate_ipv6_special_purpose_extended(ip: Ipv6Addr, segments: [u16; 8]) -> Result<()> {
+fn validate_ipv6_special_purpose_extended(
+    ip: Ipv6Addr,
+    segments: [u16; 8],
+) -> Result<(), SsrfRejection> {
     // Documentation range (RFC 9637)
     if segments[0] == 0x3fff && (segments[1] & 0xF000) == 0 {
-        return Err(FeedError::Http {
-            message: format!("IPv6 documentation address not allowed: {ip} (3fff::/20)"),
-        });
+        return Err(reserved(
+            ip,
+            "IPv6 documentation address",
+            Some("3fff::/20"),
+        ));
     }
 
     // Segment Routing (SRv6) SIDs (RFC 9602)
     if segments[0] == 0x5f00 {
-        return Err(FeedError::Http {
-            message: format!("IPv6 segment routing address not allowed: {ip} (5f00::/16)"),
-        });
+        return Err(reserved(
+            ip,
+            "IPv6 segment routing address",
+            Some("5f00::/16"),
+        ));
     }
 
     Ok(())
 }
 
 /// Validates a domain name to prevent SSRF.
-fn validate_domain(domain: &str) -> Result<()> {
+fn validate_domain(domain: &str) -> Result<(), SsrfRejection> {
     let domain_lower = domain.to_lowercase();
     // One or more trailing root-label dots (RFC 1035 §3.1, e.g. `localhost.`,
     // `localhost..`) resolve identically to the un-dotted form via every
@@ -423,23 +498,17 @@ fn validate_domain(domain: &str) -> Result<()> {
     let normalized = domain_lower.trim_end_matches('.');
 
     if LOCALHOST_VARIANTS.contains(&normalized) {
-        return Err(FeedError::Http {
-            message: format!("Localhost domain not allowed: {domain}"),
-        });
+        return Err(blocked_host(domain, "Localhost domain"));
     }
 
     for tld in INTERNAL_TLDS {
         if normalized.ends_with(tld) {
-            return Err(FeedError::Http {
-                message: format!("Internal domain TLD not allowed: {domain}"),
-            });
+            return Err(blocked_host(domain, "Internal domain TLD"));
         }
     }
 
     if METADATA_DOMAINS.contains(&normalized) {
-        return Err(FeedError::Http {
-            message: format!("Cloud metadata domain not allowed: {domain}"),
-        });
+        return Err(blocked_host(domain, "Cloud metadata domain"));
     }
 
     Ok(())

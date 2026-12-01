@@ -84,7 +84,39 @@ d = feedparser_rs.parse_with_limits("https://example.com/feed.xml", limits=limit
 
 > **Tip:** URL fetching supports automatic compression (gzip, deflate, brotli) and follows redirects.
 
-The decompressed response body is capped at 100 MB, or at `max_feed_size_bytes` of the limits you pass. A larger body raises `RuntimeError`.
+The decompressed response body is capped at 100 MB, or at `max_feed_size_bytes` of the limits you pass. A larger body raises `BodyTooLargeError`.
+
+The GIL is released while a feed is fetched and parsed, so other Python threads keep running. Use a `ThreadPoolExecutor` to fetch several feeds in parallel.
+
+#### Handling fetch failures
+
+Every failed fetch raises a subclass of `FetchError`, which itself subclasses `RuntimeError`, so existing `except RuntimeError` handlers keep working:
+
+```python
+import feedparser_rs
+
+try:
+    d = feedparser_rs.parse_url("https://example.com/feed.xml")
+except feedparser_rs.HTTPStatusError as e:
+    print(f"Server answered {e.status} for {e.url}")
+except feedparser_rs.BodyTooLargeError as e:
+    print(f"Body exceeds {e.limit} bytes")
+except feedparser_rs.TransportError as e:
+    print("Timed out" if e.is_timeout else "Connection failed")
+except feedparser_rs.FetchError as e:
+    print(f"Fetch failed: {e}")
+```
+
+| Exception | Cause | Extra attributes |
+|-----------|-------|------------------|
+| `FetchError` | Base class; `status` and `url` are `None` unless the server answered with a failure status | `status`, `url` |
+| `HTTPStatusError` | 4xx or 5xx response | `status`, `url` |
+| `BlockedAddressError` | URL, redirect or resolved address rejected by SSRF protection | |
+| `TooManyRedirectsError` | Redirect limit exceeded | |
+| `BodyTooLargeError` | Body exceeded the size limit | `limit` (bytes) |
+| `InvalidHeaderError` | Invalid request header value | |
+| `InvalidURLError` | URL could not be parsed | |
+| `TransportError` | Connection, TLS or timeout failure | `is_timeout` |
 
 ### Character Encoding
 
@@ -182,6 +214,13 @@ limits = feedparser_rs.ParserLimits(
 d = feedparser_rs.parse_with_limits(feed_data, limits=limits)
 ```
 
+`ParserLimits` takes keyword arguments only: `ParserLimits(100)` raises `TypeError`. Omitted limits keep the defaults, and each limit is readable as an attribute (`limits.max_entries`). Two presets cover common cases:
+
+```python
+untrusted = feedparser_rs.ParserLimits.strict()      # for untrusted feeds
+trusted = feedparser_rs.ParserLimits.permissive()    # for trusted, very large feeds
+```
+
 Input larger than `max_feed_size_bytes` raises `ValueError` before parsing. Most collections, such as links, authors and tags, are truncated at a count limit, in XML and JSON Feed alike.
 
 ### Format Detection
@@ -237,7 +276,8 @@ for entry in d.entries:
   - `.etag` — ETag header (for conditional GET)
   - `.modified` — Last-Modified header (for conditional GET)
 
-- `ParserLimits` — Resource limits configuration
+- `ParserLimits` — Resource limits; keyword-only constructor, `ParserLimits.strict()` and `ParserLimits.permissive()` presets, read-only attribute per limit
+- `FetchError` — Base class of fetch failures (a `RuntimeError`); subclasses `HTTPStatusError`, `BlockedAddressError`, `TooManyRedirectsError`, `BodyTooLargeError`, `InvalidHeaderError`, `InvalidURLError`, `TransportError`
 
 ## Performance
 

@@ -8,10 +8,7 @@ const NS: &str = r#"xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" xm
 #[test]
 fn test_itunes_categories_respect_max_tags() -> Result<()> {
     let categories = r#"<itunes:category text="a"/><itunes:category text="b"><itunes:category text="s"/></itunes:category><itunes:category text="c"/>"#;
-    let limits = ParserLimits {
-        max_tags: 2,
-        ..ParserLimits::default()
-    };
+    let limits = ParserLimits::default().with_max_tags(2);
     for data in [
         format!(r#"<rss version="2.0" {NS}><channel>{categories}</channel></rss>"#),
         format!(r#"<feed xmlns="http://www.w3.org/2005/Atom" {NS}>{categories}</feed>"#),

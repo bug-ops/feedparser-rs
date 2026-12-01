@@ -49,6 +49,11 @@ related:
 - [x] T032: Empty elements in Atom feeds, RSS 1.0 channels, RSS channel extras and iTunes values (FR-019) (#619)
 - [x] T033: Keep content around the xhtml `div` wrapper with `bozo` (FR-022) (#620)
 
+- [x] T036: Empty elements no longer overwrite values (FR-019) (#639)
+- [x] T037: Resync on mismatched end tags and truncate over-length XML text (FR-023) (#641)
+- [x] T038: RSS 1.0 channel elements matched by qualified name (FR-024) (#642)
+- [x] T039: `non_exhaustive` sweep, opaque error payloads, semver CI job (FR-025) (#637)
+
 ## Open
 
 - [ ] T011: Align crate docs with detection behaviour (#559)

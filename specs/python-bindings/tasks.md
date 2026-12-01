@@ -25,6 +25,10 @@ related:
 - [x] T007: Add the Python 3.14 classifier (NFR-POR-001) (#549)
 - [x] T008: Do not re-decode `str` input (FR-002) (#564)
 - [x] T010: Check the source size before copying (FR-008) (#577)
+- [x] T011: Release the GIL around core calls (FR-009) (#630)
+- [x] T012: Full keyword-only `ParserLimits` (FR-003) (#633)
+- [x] T013: `FetchError` hierarchy (FR-006) (#634)
+- [x] T014: `entry.image` (FR-010) (#635)
 
 ## Open
 

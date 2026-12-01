@@ -1,4 +1,4 @@
-use crate::error::Result;
+use crate::http::FetchError;
 use crate::util::ssrf;
 use url::Url;
 
@@ -21,8 +21,8 @@ use url::Url;
 ///
 /// # Errors
 ///
-/// Returns `FeedError::Http` if:
-/// - The URL is malformed or invalid
+/// Returns [`FetchError::InvalidUrl`] if the URL is malformed, and
+/// [`FetchError::BlockedAddress`] if:
 /// - The URL scheme is not HTTP or HTTPS
 /// - The URL points to a private IP address, localhost, or internal domain
 /// - The URL points to a cloud metadata endpoint
@@ -42,8 +42,8 @@ use url::Url;
 /// assert!(validate_url("http://169.254.169.254/").is_err());
 /// assert!(validate_url("file:///etc/passwd").is_err());
 /// ```
-pub fn validate_url(url_str: &str) -> Result<Url> {
-    ssrf::validate_url(url_str)
+pub fn validate_url(url_str: &str) -> Result<Url, FetchError> {
+    ssrf::validate_url(url_str).map_err(FetchError::from)
 }
 
 #[cfg(test)]

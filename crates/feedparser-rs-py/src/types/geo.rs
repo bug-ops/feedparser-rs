@@ -26,6 +26,7 @@ impl PyGeoLocation {
             GeoType::Line => "line",
             GeoType::Polygon => "polygon",
             GeoType::Box => "box",
+            _ => "unknown",
         }
     }
 

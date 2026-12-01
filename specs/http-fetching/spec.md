@@ -56,8 +56,9 @@ never overwritten with the header label; a 304 result reports `utf-8`.
 
 ### FR-003
 
-WHEN the status is 400 or above `parse_url*` SHALL return `Err(FeedError::Http)` naming the status,
-also when the body is over the size limit.
+WHEN the status is 400 or above `parse_url*` SHALL return
+`Err(FeedError::Fetch(FetchError::Status { status, url }))` ("HTTP {status} for URL: {url}"), also
+when the body is over the size limit. `FeedHttpClient::get` still returns `Ok` for any status.
 
 **Priority**: must
 
@@ -87,11 +88,36 @@ bytes; `etag` and `modified` are cut back to a character boundary.
 
 WHEN a response body is read THE SYSTEM SHALL read at most one byte more than the limit, counted on
 decompressed bytes. For a status below 400 a longer body returns
-`Err(FeedError::Http)` "Response body exceeds the limit of {max} bytes"; for 400 and above the body
+`Err(FeedError::Fetch(FetchError::BodyTooLarge { limit }))` "Response body exceeds the limit of {limit} bytes"; for 400 and above the body
 is truncated to the limit so that the status survives. A body of exactly the limit is accepted.
 `parse_url*` use `limits.max_feed_size_bytes`; `FeedHttpClient` defaults to
 `ParserLimits::default().max_feed_size_bytes` (100 MiB) and `with_max_body_size` changes it
 (`usize::MAX` removes the bound).
+
+**Priority**: must
+
+### FR-008
+
+WHEN a fetch fails THE SYSTEM SHALL report a typed `FetchError` (`http::FetchError`, wrapped as
+`FeedError::Fetch`, which replaces `FeedError::Http`; `FeedError`'s Display is "HTTP error: {0}"):
+
+| Variant | Meaning |
+|---------|---------|
+| `Status { status: HttpStatus, url }` | Status of 400 or above (`HttpStatus` holds only such codes; `as_u16()`) |
+| `BlockedAddress { reason: SsrfRejection }` | URL, redirect hop or resolved address rejected ([[safety/spec]] FR-008) |
+| `TooManyRedirects` | More than `MAX_REDIRECTS` hops |
+| `BodyTooLarge { limit }` | FR-007 |
+| `InvalidHeader { name: HeaderField }` | A request header value was invalid |
+| `InvalidUrl(UrlParseError)` | The URL did not parse |
+| `Transport(TransportError)` | Anything else; `is_timeout()`, source chain kept |
+
+The redirect policy and the DNS resolver attach a typed `FetchError` to the `reqwest` error chain
+and `FetchError::from_request_error` returns the first one found, otherwise `Transport`.
+`FetchError`, `TransportError` and the opaque `UrlParseError` (crate root, `http` feature) are `Clone` and `FetchError` is
+`#[non_exhaustive]`. `http::validate_url` returns `Result<Url, FetchError>`. Display texts keep
+their earlier wording, except that the cloud-metadata rule reads "AWS metadata endpoint not
+allowed" and `BlockedAddress` shows only the SSRF text. Both bindings map the variants
+([[python-bindings/spec]] FR-006, [[node-bindings/spec]] FR-006) (#634). The public helper `feedparser_rs::http::error_chain(&dyn Error)` joins an error and its `source()` chain with ": "; both bindings use it to build the message of a fetch error.
 
 **Priority**: must
 
@@ -108,7 +134,8 @@ The downloaded body is bounded (FR-007).
 ## 5. Data Model
 
 `FeedHttpClient`, `FeedHttpResponse { status, url, headers, body, etag, last_modified,
-content_type }`. `content_type` is the single source of the header charset.
+content_type }` (`#[non_exhaustive]`, built with `FeedHttpResponse::new(status, url)`), `FetchError`, `HttpStatus`, `HeaderField`,
+`TransportError`. `content_type` is the single source of the header charset.
 
 ## 6. Edge Cases
 
@@ -119,11 +146,12 @@ content_type }`. `content_type` is the single source of the header charset.
 | Long non-ASCII `etag` or `modified` | Truncated at a character boundary, no panic |
 | `charset` on a JSON body, or an unknown or `replacement` label | Ignored |
 | Small compressed response expanding past the limit | Rejected per FR-007 |
+| 4xx or 5xx through `get` | `Ok` with the status; only `parse_url*` raises `Status` |
 | Limit of 0 | Any non-empty body is over the limit |
 
 ## 7. Success Criteria
 
-`http_integration.rs` and unit tests pass.
+`http_integration.rs`, `test_634_fetch_errors.rs` and unit tests pass.
 
 ## 8. Agent Boundaries
 

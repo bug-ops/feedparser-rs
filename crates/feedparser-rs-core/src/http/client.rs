@@ -1,7 +1,8 @@
+use super::error::{FetchError, HeaderField, TransportError};
 use super::resolver::SsrfSafeResolver;
 use super::response::FeedHttpResponse;
 use super::validation::validate_url;
-use crate::error::{FeedError, Result};
+use crate::error::Result;
 use crate::limits::ParserLimits;
 use reqwest::blocking::{Client, Response};
 use reqwest::header::{
@@ -51,7 +52,7 @@ impl FeedHttpClient {
     ///
     /// # Errors
     ///
-    /// Returns `FeedError::Http` if the underlying HTTP client cannot be created.
+    /// Returns `FeedError::Fetch` if the underlying HTTP client cannot be created.
     pub fn new() -> Result<Self> {
         let client = Client::builder()
             .timeout(DEFAULT_TIMEOUT)
@@ -62,9 +63,7 @@ impl FeedHttpClient {
             .dns_resolver(Arc::new(SsrfSafeResolver))
             .no_proxy()
             .build()
-            .map_err(|e| FeedError::Http {
-                message: format!("Failed to create HTTP client: {e}"),
-            })?;
+            .map_err(|e| FetchError::Transport(TransportError::new(e)))?;
 
         Ok(Self {
             client,
@@ -86,37 +85,18 @@ impl FeedHttpClient {
     ///
     /// # Errors
     ///
-    /// Returns `FeedError::Http` if the hop count exceeds `MAX_REDIRECTS`
-    /// or `next_url` fails SSRF validation.
-    fn should_follow_redirect(next_url: &str, previous_hops: usize) -> Result<()> {
+    /// Returns [`FetchError::TooManyRedirects`] if the hop count exceeds
+    /// `MAX_REDIRECTS`, or the SSRF rejection if `next_url` fails validation.
+    fn should_follow_redirect(
+        next_url: &str,
+        previous_hops: usize,
+    ) -> std::result::Result<(), FetchError> {
         if previous_hops > MAX_REDIRECTS {
-            return Err(FeedError::Http {
-                message: format!("Too many redirects (max {MAX_REDIRECTS})"),
-            });
+            return Err(FetchError::TooManyRedirects);
         }
 
         validate_url(next_url)?;
         Ok(())
-    }
-
-    /// Formats a `reqwest::Error` including its full `source()` chain.
-    ///
-    /// `reqwest::Error`'s `Display` only prints the outer error kind and URL —
-    /// it never walks the source chain. Without this, the SSRF rejection
-    /// reason attached via `redirect::Attempt::error` (see
-    /// [`Self::redirect_policy`]) or a resolver failure (see
-    /// `resolver::SsrfSafeResolver`) is silently dropped, and callers only
-    /// see a generic "error following redirect" / "error sending request".
-    fn describe_request_error(error: &reqwest::Error) -> String {
-        use std::fmt::Write as _;
-
-        let mut message = error.to_string();
-        let mut source = std::error::Error::source(error);
-        while let Some(err) = source {
-            let _ = write!(message, ": {err}");
-            source = err.source();
-        }
-        message
     }
 
     /// Builds a redirect policy that re-validates every hop against the SSRF
@@ -180,7 +160,7 @@ impl FeedHttpClient {
     ///
     /// The limit applies to the decompressed bytes, so a small compressed response
     /// cannot expand without bound. At most `max_bytes + 1` bytes are read; a longer
-    /// body makes [`Self::get`] return `FeedError::Http`, except for a 4xx or 5xx
+    /// body makes [`Self::get`] return [`FetchError::BodyTooLarge`], except for a 4xx or 5xx
     /// response, whose body is truncated to the limit so that the status survives.
     /// `usize::MAX` removes the bound.
     ///
@@ -211,13 +191,11 @@ impl FeedHttpClient {
         headers: &mut HeaderMap,
         name: HeaderName,
         value: &str,
-        field_name: &str,
-    ) -> Result<()> {
+        field: HeaderField,
+    ) -> std::result::Result<(), FetchError> {
         headers.insert(
             name,
-            HeaderValue::from_str(value).map_err(|e| FeedError::Http {
-                message: format!("Invalid {field_name}: {e}"),
-            })?,
+            HeaderValue::from_str(value).map_err(|_| FetchError::InvalidHeader { name: field })?,
         );
         Ok(())
     }
@@ -235,9 +213,13 @@ impl FeedHttpClient {
     ///
     /// # Errors
     ///
-    /// Returns `FeedError::Http` if the request fails, headers are invalid, or the
-    /// body of a response below status 400 exceeds the limit set by
-    /// [`Self::with_max_body_size`].
+    /// Returns `FeedError::Fetch` with [`FetchError::InvalidUrl`] or
+    /// [`FetchError::BlockedAddress`] for a rejected URL or redirect hop,
+    /// [`FetchError::TooManyRedirects`], [`FetchError::InvalidHeader`],
+    /// [`FetchError::BodyTooLarge`] for the body of a response below status 400
+    /// that exceeds the limit set by [`Self::with_max_body_size`], and
+    /// [`FetchError::Transport`] for any other failure. A 4xx or 5xx status is not
+    /// an error here: the response is returned with its status.
     pub fn get(
         &self,
         url: &str,
@@ -252,7 +234,12 @@ impl FeedHttpClient {
         let mut headers = HeaderMap::new();
 
         // Standard headers
-        Self::insert_header(&mut headers, USER_AGENT, &self.user_agent, "User-Agent")?;
+        Self::insert_header(
+            &mut headers,
+            USER_AGENT,
+            &self.user_agent,
+            HeaderField::UserAgent,
+        )?;
 
         headers.insert(
             ACCEPT,
@@ -271,7 +258,12 @@ impl FeedHttpClient {
             // Truncate ETag to 1KB to prevent oversized headers
             const MAX_ETAG_LEN: usize = 1024;
             let sanitized_etag = truncate_at_char_boundary(etag_val, MAX_ETAG_LEN);
-            Self::insert_header(&mut headers, IF_NONE_MATCH, sanitized_etag, "ETag")?;
+            Self::insert_header(
+                &mut headers,
+                IF_NONE_MATCH,
+                sanitized_etag,
+                HeaderField::IfNoneMatch,
+            )?;
         }
 
         if let Some(modified_val) = modified {
@@ -282,7 +274,7 @@ impl FeedHttpClient {
                 &mut headers,
                 IF_MODIFIED_SINCE,
                 sanitized_modified,
-                "Last-Modified",
+                HeaderField::IfModifiedSince,
             )?;
         }
 
@@ -293,9 +285,10 @@ impl FeedHttpClient {
 
         let request = self.build_request(url_str, headers)?;
 
-        let response = self.client.execute(request).map_err(|e| FeedError::Http {
-            message: format!("HTTP request failed: {}", Self::describe_request_error(&e)),
-        })?;
+        let response = self
+            .client
+            .execute(request)
+            .map_err(FetchError::from_request_error)?;
 
         self.build_response(response)
     }
@@ -309,23 +302,18 @@ impl FeedHttpClient {
     ///
     /// # Errors
     ///
-    /// Returns `FeedError::Http` if the request cannot be constructed.
+    /// Returns [`FetchError::Transport`] if the request cannot be constructed.
     fn build_request(
         &self,
         url_str: &str,
         headers: HeaderMap,
-    ) -> Result<reqwest::blocking::Request> {
+    ) -> std::result::Result<reqwest::blocking::Request, FetchError> {
         self.client
             .get(url_str)
             .headers(headers)
             .timeout(self.timeout)
             .build()
-            .map_err(|e| FeedError::Http {
-                message: format!(
-                    "Failed to build request: {}",
-                    Self::describe_request_error(&e)
-                ),
-            })
+            .map_err(FetchError::from_request_error)
     }
 
     /// Converts `reqwest` Response to `FeedHttpResponse`
@@ -373,16 +361,12 @@ impl FeedHttpClient {
         let mut bytes = Vec::new();
         body.take(read_limit)
             .read_to_end(&mut bytes)
-            .map_err(|e| FeedError::Http {
-                message: format!("Failed to read response body: {e}"),
-            })?;
+            .map_err(|e| FetchError::Transport(TransportError::new(e)))?;
 
         if status >= 400 {
             bytes.truncate(max);
         } else if bytes.len() > max {
-            return Err(FeedError::Http {
-                message: format!("Response body exceeds the limit of {max} bytes"),
-            });
+            return Err(FetchError::BodyTooLarge { limit: max }.into());
         }
         Ok(bytes)
     }
@@ -547,7 +531,7 @@ mod tests {
         // rejection reason surviving through `describe_request_error`, not
         // just on any error — proving the *redirect policy itself* is what
         // rejected it, not a downstream connection failure.
-        let description = FeedHttpClient::describe_request_error(&err);
+        let description = crate::http::error_chain(&err);
         assert!(
             description.contains("Link-local address not allowed"),
             "expected the SSRF rejection reason in the error chain, got: {description}"
@@ -636,7 +620,7 @@ mod tests {
             "a chain ending at a metadata IP must be rejected, even after legitimate hops",
         );
 
-        let description = FeedHttpClient::describe_request_error(&err);
+        let description = crate::http::error_chain(&err);
         assert!(
             description.contains("Link-local address not allowed"),
             "expected the SSRF rejection reason to survive a multi-hop chain, got: {description}"
@@ -902,8 +886,12 @@ mod tests {
     #[test]
     fn test_insert_header_valid() {
         let mut headers = HeaderMap::new();
-        let result =
-            FeedHttpClient::insert_header(&mut headers, USER_AGENT, "TestBot/1.0", "User-Agent");
+        let result = FeedHttpClient::insert_header(
+            &mut headers,
+            USER_AGENT,
+            "TestBot/1.0",
+            HeaderField::UserAgent,
+        );
         assert!(result.is_ok());
         assert_eq!(headers.get(USER_AGENT).unwrap(), "TestBot/1.0");
     }
@@ -916,28 +904,42 @@ mod tests {
             &mut headers,
             USER_AGENT,
             "Invalid\nHeader",
-            "User-Agent",
+            HeaderField::UserAgent,
         );
-        assert!(result.is_err());
-        match result {
-            Err(FeedError::Http { message }) => {
-                assert!(message.contains("Invalid User-Agent"));
-            }
-            _ => panic!("Expected Http error"),
-        }
+        assert!(matches!(
+            result,
+            Err(FetchError::InvalidHeader {
+                name: HeaderField::UserAgent
+            })
+        ));
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            "Invalid User-Agent header value"
+        );
     }
 
     #[test]
     fn test_insert_header_multiple_headers() {
         let mut headers = HeaderMap::new();
 
-        FeedHttpClient::insert_header(&mut headers, USER_AGENT, "TestBot/1.0", "User-Agent")
-            .unwrap();
+        FeedHttpClient::insert_header(
+            &mut headers,
+            USER_AGENT,
+            "TestBot/1.0",
+            HeaderField::UserAgent,
+        )
+        .unwrap();
 
-        FeedHttpClient::insert_header(&mut headers, ACCEPT, "application/xml", "Accept").unwrap();
+        FeedHttpClient::insert_header(
+            &mut headers,
+            IF_NONE_MATCH,
+            "\"abc\"",
+            HeaderField::IfNoneMatch,
+        )
+        .unwrap();
 
         assert_eq!(headers.len(), 2);
         assert_eq!(headers.get(USER_AGENT).unwrap(), "TestBot/1.0");
-        assert_eq!(headers.get(ACCEPT).unwrap(), "application/xml");
+        assert_eq!(headers.get(IF_NONE_MATCH).unwrap(), "\"abc\"");
     }
 }

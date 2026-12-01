@@ -21,6 +21,7 @@ related:
 - [x] T004: Fix header value slicing panic (FR-006) (#540)
 - [x] T005: Use the header charset for decoding (FR-002) (#541)
 - [x] T003: Bound the response body (FR-007, NFR-SEC-002) (#553)
+- [x] T006: Typed `FetchError` replaces `FeedError::Http` (FR-003, FR-007, FR-008) (#634)
 
 ## See Also
 

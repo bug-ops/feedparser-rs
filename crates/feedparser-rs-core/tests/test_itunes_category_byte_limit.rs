@@ -4,10 +4,7 @@ use feedparser_rs::{ParserLimits, Result, parse_with_limits};
 
 #[test]
 fn subcategory_respects_the_byte_limit() -> Result<()> {
-    let limits = ParserLimits {
-        max_attribute_length: 5,
-        ..ParserLimits::default()
-    };
+    let limits = ParserLimits::default().with_max_attribute_length(5);
     for child in [
         r#"<itunes:category text="ééééé"/>"#,
         r#"<itunes:category text="ééééé"></itunes:category>"#,

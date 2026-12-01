@@ -2,9 +2,13 @@
 //! JavaScript/TypeScript consumers via `napi-rs`.
 
 mod error;
+#[cfg(feature = "http")]
+mod fetch;
+mod limits;
 
 use error::convert_feed_error;
 use jiff::{Timestamp, tz::Offset};
+use limits::ParserLimits;
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
 use serde_json::Value;
@@ -26,19 +30,16 @@ use feedparser_rs::{
     ItunesOwner as CoreItunesOwner, Link as CoreLink, MediaContent as CoreMediaContent,
     MediaCopyright as CoreMediaCopyright, MediaCredit as CoreMediaCredit,
     MediaRating as CoreMediaRating, MediaThumbnail as CoreMediaThumbnail,
-    ParsedFeed as CoreParsedFeed, ParserLimits, Person as CorePerson,
-    PodcastChapters as CorePodcastChapters, PodcastChat as CorePodcastChat,
-    PodcastEntryMeta as CorePodcastEntryMeta, PodcastFunding as CorePodcastFunding,
-    PodcastMeta as CorePodcastMeta, PodcastPerson as CorePodcastPerson,
-    PodcastSoundbite as CorePodcastSoundbite, PodcastTranscript as CorePodcastTranscript,
-    PodcastValue as CorePodcastValue, PodcastValueRecipient as CorePodcastValueRecipient,
+    ParsedFeed as CoreParsedFeed, Person as CorePerson, PodcastChapters as CorePodcastChapters,
+    PodcastChat as CorePodcastChat, PodcastEntryMeta as CorePodcastEntryMeta,
+    PodcastFunding as CorePodcastFunding, PodcastMeta as CorePodcastMeta,
+    PodcastPerson as CorePodcastPerson, PodcastSoundbite as CorePodcastSoundbite,
+    PodcastTranscript as CorePodcastTranscript, PodcastValue as CorePodcastValue,
+    PodcastValueRecipient as CorePodcastValueRecipient,
     PodcastValueTimeSplit as CorePodcastValueTimeSplit, Source as CoreSource,
     SyndicationMeta as CoreSyndicationMeta, Tag as CoreTag, TextConstruct as CoreTextConstruct,
     TextInput as CoreTextInput, TextType,
 };
-
-/// Default maximum feed size (100 MB) - prevents `DoS` attacks
-const DEFAULT_MAX_FEED_SIZE: usize = 100 * 1024 * 1024;
 
 /// Converts a timestamp to milliseconds since the epoch as `f64`, the numeric type JS uses
 /// for all `Date` values. Precision loss only occurs for dates far beyond any real feed
@@ -167,13 +168,16 @@ mod json_extension_sanitization_tests {
 ///
 /// All fields are optional; omitted fields use the same defaults as
 /// [`core::ParseOptions::default`] (HTML sanitization and relative URI
-/// resolution both enabled, 100MB max feed size).
+/// resolution both enabled, core default limits).
 #[napi(object)]
 #[derive(Default)]
 pub struct ParseOptions {
-    /// Maximum feed size in bytes (default: 100MB)
-    #[napi(js_name = "maxSize")]
-    pub max_size: Option<u32>,
+    /// Parser resource limits; omitted fields keep the core defaults
+    pub limits: Option<ParserLimits>,
+    /// Removed: setting it throws, because ignoring it would silently drop a size cap.
+    /// Use `limits.maxFeedSizeBytes`.
+    #[napi(ts_type = "never")]
+    pub max_size: Option<f64>,
     /// Whether to sanitize HTML content in feed entries (default: true)
     ///
     /// Disabling this is **not recommended** unless the feed source is fully trusted.
@@ -186,16 +190,21 @@ pub struct ParseOptions {
 
 impl ParseOptions {
     /// Converts to core `ParserLimits` + `ParseOptions`, applying defaults for unset fields.
-    fn into_core(self) -> core::ParseOptions {
-        let max_feed_size = self.max_size.map_or(DEFAULT_MAX_FEED_SIZE, |s| s as usize);
-        core::ParseOptions {
-            resolve_relative_uris: self.resolve_relative_uris.unwrap_or(true),
-            sanitize_html: self.sanitize_html.unwrap_or(true),
-            limits: ParserLimits {
-                max_feed_size_bytes: max_feed_size,
-                ..ParserLimits::default()
-            },
+    fn into_core(self) -> Result<core::ParseOptions> {
+        if self.max_size.is_some() {
+            return Err(Error::new(
+                Status::InvalidArg,
+                "maxSize was removed; use limits.maxFeedSizeBytes",
+            ));
         }
+        let limits = self.limits.map_or_else(
+            || Ok(core::ParserLimits::default()),
+            ParserLimits::into_core,
+        )?;
+        Ok(core::ParseOptions::default()
+            .with_resolve_relative_uris(self.resolve_relative_uris.unwrap_or(true))
+            .with_sanitize_html(self.sanitize_html.unwrap_or(true))
+            .with_limits(limits))
     }
 }
 
@@ -241,7 +250,7 @@ pub fn parse_with_options(
     source: Either<Buffer, String>,
     options: Option<ParseOptions>,
 ) -> Result<ParsedFeed> {
-    let core_options = options.unwrap_or_default().into_core();
+    let core_options = options.unwrap_or_default().into_core()?;
 
     // Validate input size BEFORE copying to prevent DoS (CWE-770)
     let input_len = match &source {
@@ -300,6 +309,9 @@ pub fn detect_format(source: Either<Buffer, String>) -> String {
 /// Fetches the feed from the given URL and parses it. Supports conditional GET
 /// using `ETag` and Last-Modified headers for bandwidth-efficient caching.
 ///
+/// Returns a `Promise`: the request runs on the libuv thread pool (default size 4,
+/// shared with `fs` and `dns`), so the event loop stays free while it is in flight.
+///
 /// # Arguments
 ///
 /// * `url` - HTTP or HTTPS URL to fetch
@@ -320,7 +332,11 @@ pub fn detect_format(source: Either<Buffer, String>) -> String {
 ///
 /// # Errors
 ///
-/// Returns error if the URL is invalid, the request fails, or parsing fails catastrophically
+/// The Promise rejects if the URL is invalid, the request fails, or parsing fails
+/// catastrophically. Every fetch failure is an `Error` with `name === 'FetchError'` and a
+/// `code`: `ERR_HTTP_STATUS` (with `status` and `url`), `ERR_BLOCKED_ADDRESS`,
+/// `ERR_TOO_MANY_REDIRECTS`, `ERR_BODY_TOO_LARGE` (with `limit`), `ERR_INVALID_HEADER`,
+/// `ERR_INVALID_URL`, `ERR_TRANSPORT` (with `isTimeout`) or `ERR_FETCH` for any other.
 ///
 /// # Examples
 ///
@@ -349,32 +365,26 @@ pub fn detect_format(source: Either<Buffer, String>) -> String {
     reason = "napi FFI boundary: JS values cannot be bound by reference"
 )]
 #[cfg(feature = "http")]
-#[napi]
+#[napi(ts_return_type = "Promise<ParsedFeed>")]
 pub fn parse_url(
     url: String,
     etag: Option<String>,
     modified: Option<String>,
     user_agent: Option<String>,
-) -> Result<ParsedFeed> {
-    let parsed = core::parse_url(
-        &url,
-        etag.as_deref(),
-        modified.as_deref(),
-        user_agent.as_deref(),
-    )
-    .map_err(convert_feed_error)?;
-
-    Ok(ParsedFeed::from(parsed))
+) -> AsyncTask<fetch::ParseUrlTask> {
+    AsyncTask::new(fetch::ParseUrlTask::new(
+        url, etag, modified, user_agent, None,
+    ))
 }
 
 /// Parse feed from URL with custom options
 ///
 /// Like `parseUrl` but allows specifying custom options for `DoS` protection,
-/// HTML sanitization, and relative URI resolution.
+/// HTML sanitization, and relative URI resolution. Returns a `Promise`.
 ///
 /// # Errors
 ///
-/// Returns error if the URL is invalid, the request fails, or parsing fails catastrophically
+/// The Promise rejects like `parseUrl`'s, and also for an invalid `limits` value.
 ///
 /// # Examples
 ///
@@ -386,7 +396,7 @@ pub fn parse_url(
 ///   null, // etag
 ///   null, // modified
 ///   null, // user_agent
-///   { maxSize: 10485760 } // 10MB
+///   { limits: { maxFeedSizeBytes: 10485760 } } // 10MB
 /// );
 /// ```
 // `allow`, not `expect`: `#[napi]` copies the attribute and the copy is never fulfilled.
@@ -395,26 +405,17 @@ pub fn parse_url(
     reason = "napi FFI boundary: JS values cannot be bound by reference"
 )]
 #[cfg(feature = "http")]
-#[napi]
+#[napi(ts_return_type = "Promise<ParsedFeed>")]
 pub fn parse_url_with_options(
     url: String,
     etag: Option<String>,
     modified: Option<String>,
     user_agent: Option<String>,
     options: Option<ParseOptions>,
-) -> Result<ParsedFeed> {
-    let core_options = options.unwrap_or_default().into_core();
-
-    let parsed = core::parse_url_with_options(
-        &url,
-        etag.as_deref(),
-        modified.as_deref(),
-        user_agent.as_deref(),
-        &core_options,
-    )
-    .map_err(convert_feed_error)?;
-
-    Ok(ParsedFeed::from(parsed))
+) -> AsyncTask<fetch::ParseUrlTask> {
+    AsyncTask::new(fetch::ParseUrlTask::new(
+        url, etag, modified, user_agent, options,
+    ))
 }
 
 /// Parsed feed result
@@ -883,6 +884,8 @@ pub struct Entry {
     pub media_title: Option<String>,
     /// iTunes episode metadata
     pub itunes: Option<ItunesEntryMeta>,
+    /// Entry-level image: item or entry `itunes:image` href, or a JSON Feed item `image`
+    pub image: Option<Image>,
     /// Podcast 2.0 episode metadata
     pub podcast: Option<PodcastEntryMeta>,
     /// Atom Threading Extensions: in-reply-to references (RFC 4685)
@@ -997,6 +1000,7 @@ impl From<CoreEntry> for Entry {
             media_description: core.media_description,
             media_title: core.media_title,
             itunes: core.itunes.map(|b| ItunesEntryMeta::from(*b)),
+            image: core.image.map(Image::from),
             podcast: core.podcast.map(|b| PodcastEntryMeta::from(*b)),
             thr_in_reply_to: core.in_reply_to.into_iter().map(InReplyTo::from).collect(),
             thr_total: core.thr_total,
@@ -1367,6 +1371,7 @@ impl From<feedparser_rs::namespace::georss::GeoLocation> for GeoLocation {
                 GeoType::Line => "line".to_string(),
                 GeoType::Polygon => "polygon".to_string(),
                 GeoType::Box => "box".to_string(),
+                _ => "unknown".to_string(),
             },
             coordinates: core
                 .coordinates
@@ -2275,10 +2280,8 @@ mod entry_conversion_tests {
 
     #[test]
     fn converts_some_expired_to_string_and_millis() {
-        let core = CoreEntry {
-            expired: Some(Timestamp::constant(1_736_944_200, 123_000_000)),
-            ..CoreEntry::default()
-        };
+        let mut core = CoreEntry::default();
+        core.expired = Some(Timestamp::constant(1_736_944_200, 123_000_000));
 
         let entry = Entry::from(core);
 

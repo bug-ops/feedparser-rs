@@ -48,18 +48,17 @@ pub const MEDIA_NAMESPACE: &str = "http://search.yahoo.com/mrss/";
 /// ```
 /// use feedparser_rs::namespace::media_rss::MediaContent;
 ///
-/// let content = MediaContent {
-///     url: "https://example.com/video.mp4".to_string(),
-///     type_: Some("video/mp4".to_string()),
-///     medium: Some("video".to_string()),
-///     width: Some(1920),
-///     height: Some(1080),
-///     ..Default::default()
-/// };
+/// let mut content = MediaContent::default();
+/// content.url = "https://example.com/video.mp4".to_string();
+/// content.type_ = Some("video/mp4".to_string());
+/// content.medium = Some("video".to_string());
+/// content.width = Some(1920);
+/// content.height = Some(1080);
 ///
 /// assert_eq!(content.url, "https://example.com/video.mp4");
 /// ```
 #[derive(Debug, Clone, Default, PartialEq)]
+#[non_exhaustive]
 pub struct MediaContent {
     /// URL of the media object (url attribute)
     ///
@@ -108,16 +107,16 @@ pub struct MediaContent {
 /// ```
 /// use feedparser_rs::namespace::media_rss::MediaThumbnail;
 ///
-/// let thumbnail = MediaThumbnail {
-///     url: "https://example.com/thumb.jpg".to_string(),
-///     width: Some(640),
-///     height: Some(480),
-///     time: None,
-/// };
+/// let mut thumbnail = MediaThumbnail::default();
+/// thumbnail.url = "https://example.com/thumb.jpg".to_string();
+/// thumbnail.width = Some(640);
+/// thumbnail.height = Some(480);
+/// thumbnail.time = None;
 ///
 /// assert_eq!(thumbnail.url, "https://example.com/thumb.jpg");
 /// ```
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct MediaThumbnail {
     /// URL of the thumbnail image (url attribute)
     ///
@@ -232,12 +231,10 @@ pub fn handle_entry_rating(scheme: Option<&str>, text: &str, entry: &mut Entry) 
 /// ```
 /// use feedparser_rs::namespace::media_rss::{MediaContent, media_content_to_enclosure};
 ///
-/// let content = MediaContent {
-///     url: "https://example.com/video.mp4".to_string(),
-///     type_: Some("video/mp4".to_string()),
-///     file_size: Some(1_024_000),
-///     ..Default::default()
-/// };
+/// let mut content = MediaContent::default();
+/// content.url = "https://example.com/video.mp4".to_string();
+/// content.type_ = Some("video/mp4".to_string());
+/// content.file_size = Some(1_024_000);
 ///
 /// let enclosure = media_content_to_enclosure(&content);
 /// assert_eq!(enclosure.url, "https://example.com/video.mp4");

@@ -405,10 +405,7 @@ fn test_atom_large_dc_creator_counts_towards_authors_cap() -> Result<()> {
         r#"xmlns:dc="http://purl.org/dc/elements/1.1/""#,
         &format!("<author><name>a</name></author><dc:creator>{creator}</dc:creator>{ATOM_ENTRIES}"),
     );
-    let limits = feedparser_rs::ParserLimits {
-        max_authors: 1,
-        ..feedparser_rs::ParserLimits::default()
-    };
+    let limits = feedparser_rs::ParserLimits::default().with_max_authors(1);
     let feed = feedparser_rs::parse_with_limits(data.as_bytes(), limits)?;
     assert!(!feed.bozo, "{:?}", feed.bozo_exception);
     assert_eq!(feed.feed.authors.len(), 1);

@@ -85,9 +85,11 @@ way. `feed.link` keeps the full channel link.
 
 ### FR-006
 
-WHEN a text value exceeds `max_text_length` in XML content THE SYSTEM SHALL abandon the element
-with an error recorded as `bozo`; JSON strings are truncated or dropped without `bozo` as
-[[json-feed/spec]] FR-012 describes.
+WHEN a text value exceeds `max_text_length` in XML content THE SYSTEM SHALL truncate it to the
+limit at a UTF-8 character boundary and set `bozo` ("Text field exceeds maximum length of N bytes",
+N being the limit; ranked after the mismatched-end-tag defect). This covers plain text and xhtml
+content (an xhtml block cut this way can end inside a tag). JSON strings are truncated or dropped
+without `bozo` as [[json-feed/spec]] FR-012 describes.
 
 **Priority**: must
 
@@ -115,6 +117,15 @@ it as absent, without `bozo`.
 
 **Priority**: must
 
+### FR-010
+
+WHEN an xhtml construct is written out THE SYSTEM SHALL write CDATA as escaped text, a self-closed
+non-void element as an empty start and end pair, and a void element (the 14 HTML void names) once
+as an empty tag with its end tag dropped, so the sanitizer never reads `<div/>` as an opening tag
+(#640).
+
+**Priority**: must
+
 ## 4. Non-Functional Requirements
 
 ### NFR-REL-001
@@ -138,6 +149,9 @@ workspace-wide.
 | HTTP `charset` differs from the XML declaration | The header wins unless contradicted or undecodable (FR-002) |
 | UTF-8 bytes declared as a multi-byte legacy encoding (`gbk`, `shift_jis`, ...) | May decode without errors into mojibake with `bozo=false` |
 | Wrong single-byte label over bytes of another single-byte encoding | Not detectable: mojibake with `bozo=false` |
+| XML text field over `max_text_length` | Kept up to the limit, `bozo` (was: field dropped) |
+| CDATA inside an xhtml construct | Written as escaped text and kept (#640) |
+| Self-closed non-void element inside xhtml (`<div/>`) | Written as an empty pair `<div></div>`; a void element (14 names) is written once as an empty tag and its end tag dropped (#640) |
 | `truncate_to_length` on multi-byte text | Cuts at the last character boundary within the byte limit, so the result never exceeds it |
 
 ## 7. Success Criteria
@@ -145,7 +159,8 @@ workspace-wide.
 `encoding_integration.rs`, `test_timezone_preservation.rs`, `test_jiff_date_migration.rs`,
 `test_url_resolution.rs`, `test_acceptance_535_date_edges.rs`, `test_acceptance_540_no_panic.rs`,
 `test_acceptance_541_charset.rs`, `test_acceptance_detection_decoding.rs`,
-`test_acceptance_inheritance_bounds.rs`, `tests/internal/decode_acceptance.rs` and unit tests pass.
+`test_acceptance_inheritance_bounds.rs`, `test_640_xhtml_cdata_selfclosed.rs`,
+`test_text_byte_limit.rs`, `tests/internal/decode_acceptance.rs` and unit tests pass.
 
 ## 8. Agent Boundaries
 

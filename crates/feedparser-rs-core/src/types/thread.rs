@@ -10,16 +10,16 @@ use super::common::{MimeType, SmallString, Url};
 /// ```
 /// use feedparser_rs::InReplyTo;
 ///
-/// let reply = InReplyTo {
-///     ref_: Some("tag:example.com,2024:post/1".into()),
-///     href: Some("https://example.com/post/1".into()),
-///     type_: Some("text/html".into()),
-///     source: Some("https://example.com/feed.xml".into()),
-/// };
+/// let mut reply = InReplyTo::default();
+/// reply.ref_ = Some("tag:example.com,2024:post/1".into());
+/// reply.href = Some("https://example.com/post/1".into());
+/// reply.type_ = Some("text/html".into());
+/// reply.source = Some("https://example.com/feed.xml".into());
 ///
 /// assert_eq!(reply.ref_.as_deref(), Some("tag:example.com,2024:post/1"));
 /// ```
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct InReplyTo {
     /// IRI of the entry being replied to (ref attribute)
     ///

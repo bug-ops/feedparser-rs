@@ -7,28 +7,32 @@ use jiff::Timestamp;
 use crate::{
     ParserLimits,
     error::{FeedError, Result},
-    namespace::{content, dublin_core, georss, media_rss, slash, threading},
+    namespace::{content, dublin_core, georss, slash, threading},
     types::{
-        Content, Enclosure, Entry, FeedMeta, FeedVersion, Generator, Image, ItunesCategory,
-        ItunesOwner, Link, MediaContent, MediaCopyright, MediaCredit, MediaThumbnail, MimeType,
-        ParsedFeed, Person, Source, Tag, TextConstruct, TextType, parse_explicit,
+        Content, Enclosure, Entry, FeedVersion, Generator, Link, MimeType, ParsedFeed, Person,
+        Source, Tag, TextConstruct, TextType,
     },
-    util::{base_url::BaseUrlContext, parse_date, text::truncate_to_length},
+    util::{base_url::BaseUrlContext, parse_date},
 };
 use quick_xml::events::{BytesStart, Event, attributes::Attribute};
 
 use super::common::{
     EVENT_BUFFER_CAPACITY, FromAttributes, LimitedCollectionExt, MAX_INHERITED_AUTHOR_BYTES,
-    MAX_LANGUAGE_TAG_LEN, admit_or_skip_entry, check_depth, extract_namespaces, extract_xml_base,
-    extract_xml_lang, inheritable_author_bytes, init_feed, is_content_tag, is_dc_tag,
-    is_geo_coordinate, is_geo_tag, is_georss_tag, is_itunes_tag, is_media_tag, is_slash_tag,
-    is_thr_tag, is_wfw_tag, itunes_entry_meta, itunes_feed_meta, keeps_earlier_value, open_tag,
-    parse_georss_where, read_child_event, read_dc_text, read_prose, read_prose_str, read_text,
-    read_text_str, read_xhtml_content, skip_element, skip_to_end, skip_to_end_qualified,
+    MAX_LANGUAGE_TAG_LEN, admit_or_skip_entry, check_depth, collect_attributes, extract_namespaces,
+    extract_xml_base, extract_xml_lang, inheritable_author_bytes, init_feed, is_content_tag,
+    is_dc_tag, is_geo_coordinate, is_geo_tag, is_georss_tag, is_itunes_tag, is_media_tag,
+    is_slash_tag, is_thr_tag, is_wfw_tag, keeps_earlier_value, open_tag, parse_georss_where,
+    read_child_event, read_dc_text, read_prose, read_prose_str, read_text, read_text_str,
+    read_xhtml_content, skip_element, skip_to_end, skip_to_end_qualified,
     text_construct_from_content,
 };
 use super::context::{EntryCtx, XmlCtx, XmlReader};
-use super::rss::{handle_channel_podcast, handle_item_podcast, parse_item_itunes};
+use super::itunes::{
+    apply_itunes_entry_promotions, apply_itunes_feed_promotions, parse_feed_itunes,
+    parse_item_itunes,
+};
+use super::media::{parse_feed_media, parse_item_media};
+use super::rss::{handle_channel_podcast, handle_item_podcast};
 
 /// Feed-tier parse context: XML plumbing plus the read-only xml:base/xml:lang
 /// inherited from the `<feed>` root element.
@@ -103,7 +107,7 @@ pub fn parse_atom10_with_options(
         .check_feed_size(data.len())
         .map_err(|e| FeedError::InvalidFormat(e.to_string()))?;
 
-    let mut reader = XmlReader::new(data);
+    let mut reader = XmlReader::with_limits(data, &limits);
 
     let mut feed = init_feed(FeedVersion::Atom10);
     let mut buf = Vec::with_capacity(EVENT_BUFFER_CAPACITY);
@@ -200,51 +204,6 @@ fn inherit_feed_authors(feed: &mut ParsedFeed) {
                 entry.author.clone_from(&meta.author);
             }
         }
-    }
-}
-
-/// Apply iTunes subtitle/summary promotions to feed-level fields.
-///
-/// Called after all XML elements have been parsed. Atom uses a single-loop model so
-/// itunes: and standard elements appear in document order — post-processing ensures
-/// promotion is order-independent. Empty/whitespace-only values do not override valid data.
-fn apply_itunes_feed_promotions(feed: &mut FeedMeta) {
-    // Clone to avoid simultaneous immutable + mutable borrow on `feed`.
-    let subtitle = feed.itunes.as_ref().and_then(|it| it.subtitle.clone());
-    let summary = feed.itunes.as_ref().and_then(|it| it.summary.clone());
-
-    if let Some(ref s) = subtitle
-        && !s.trim().is_empty()
-    {
-        feed.set_subtitle(TextConstruct::html(s));
-    }
-    if let Some(ref s) = summary
-        && !s.trim().is_empty()
-    {
-        feed.set_summary(TextConstruct::html(s));
-        if feed.subtitle.is_none() {
-            feed.set_subtitle(TextConstruct::html(s));
-        }
-    }
-}
-
-/// Apply iTunes subtitle/summary promotions to entry-level fields.
-///
-/// Called after all XML elements in an entry have been parsed.
-fn apply_itunes_entry_promotions(entry: &mut Entry) {
-    // Clone to avoid simultaneous immutable + mutable borrow on `entry`.
-    let subtitle = entry.itunes.as_ref().and_then(|it| it.subtitle.clone());
-    let summary = entry.itunes.as_ref().and_then(|it| it.summary.clone());
-
-    if let Some(ref s) = subtitle
-        && !s.trim().is_empty()
-    {
-        entry.set_subtitle(TextConstruct::html(s));
-    }
-    if let Some(ref s) = summary
-        && !s.trim().is_empty()
-    {
-        entry.set_summary(TextConstruct::html(s));
     }
 }
 
@@ -348,7 +307,7 @@ fn parse_feed_element(
                     Some("Feed is truncated or has unclosed XML elements".to_string());
                 break;
             }
-            Err(e) => return Err(e.into()),
+            Err(e) => return Err(FeedError::xml(e)),
             _ => {}
         }
         ctx.xml.buf.clear();
@@ -431,16 +390,13 @@ fn parse_feed_namespace(
     // Check for namespace elements, in order
     let mut handled = parse_feed_ns_text(ctx, tag, feed, *depth, is_empty)?;
     if !handled {
-        handled = parse_feed_media(ctx, tag, element, feed, *depth, is_empty)?;
+        handled = parse_feed_media_element(ctx, tag, element, feed, *depth, is_empty)?;
     }
     if !handled {
         handled = parse_feed_ns_threading(ctx, tag, *depth, is_empty)?;
     }
     if !handled {
-        handled = parse_feed_itunes_structured(ctx, tag, element, feed, depth, is_empty)?;
-    }
-    if !handled {
-        handled = parse_feed_itunes_text(ctx, tag, feed, is_empty)?;
+        handled = parse_feed_itunes_element(ctx, tag, element, feed, depth, is_empty)?;
     }
     if !handled {
         handled = parse_feed_geo(ctx, tag, feed, *depth, is_empty)?;
@@ -455,9 +411,9 @@ fn parse_feed_namespace(
     Ok(())
 }
 
-/// Stores a date and its source string, unless an empty element would discard an earlier one.
+/// Stores a date and its source string; an empty element changes nothing.
 fn set_date(date: &mut Option<Timestamp>, source: &mut Option<String>, text: String) {
-    if keeps_earlier_value(&text, source.as_deref()) {
+    if text.is_empty() {
         return;
     }
     *date = parse_date(&text);
@@ -597,7 +553,9 @@ fn parse_feed_person(
     // keep tag list in sync with the dispatcher arm in parse_feed_element
     match element.name().as_ref().as_bytes() {
         b"author" => {
-            if let Ok(person) = parse_person(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, depth) {
+            if let Ok(person) = parse_person(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, depth)
+                && !is_blank_person(&person)
+            {
                 if feed.feed.author.is_none() {
                     feed.feed.set_author(person.clone());
                 }
@@ -607,7 +565,9 @@ fn parse_feed_person(
             }
         }
         b"contributor" => {
-            if let Ok(person) = parse_person(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, depth) {
+            if let Ok(person) = parse_person(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, depth)
+                && !is_blank_person(&person)
+            {
                 feed.feed
                     .contributors
                     .try_push_limited(person, ctx.xml.limits.max_contributors);
@@ -772,7 +732,7 @@ fn parse_feed_ns_text(
 /// Parse Media RSS namespace tags at feed level.
 ///
 /// Returns `Ok(true)` if the tag was recognized and handled, `Ok(false)` if not recognized.
-fn parse_feed_media(
+fn parse_feed_media_element(
     ctx: &mut FeedCtx,
     tag: &[u8],
     element: &BytesStart<'_>,
@@ -783,59 +743,15 @@ fn parse_feed_media(
     let Some(media_element) = is_media_tag(tag, &feed.namespaces) else {
         return Ok(false);
     };
-    match media_element {
-        "thumbnail" => {
-            if let Some(thumb) = MediaThumbnail::from_attributes(
-                element.attributes().flatten(),
-                ctx.xml.limits.max_attribute_length,
-            ) {
-                feed.feed
-                    .media_thumbnail
-                    .try_push_limited(thumb, ctx.xml.limits.max_enclosures);
-            }
-            if !is_empty {
-                skip_element(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, depth)?;
-            }
-        }
-        "content" => {
-            if let Some(content) = MediaContent::from_attributes(
-                element.attributes().flatten(),
-                ctx.xml.limits.max_attribute_length,
-            ) {
-                feed.feed
-                    .media_content
-                    .try_push_limited(content, ctx.xml.limits.max_enclosures);
-            }
-            if !is_empty {
-                skip_element(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, depth)?;
-            }
-        }
-        "rating" | "keywords" => {
-            if !is_empty {
-                let scheme = element
-                    .attributes()
-                    .flatten()
-                    .find(|a| a.key.as_ref() == "scheme")
-                    .and_then(|a| {
-                        a.normalized_value(quick_xml::XmlVersion::Implicit1_0)
-                            .ok()
-                            .map(|v| truncate_to_length(&v, ctx.xml.limits.max_attribute_length))
-                    });
-                let text = read_text_str(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?;
-                media_rss::handle_feed_element(
-                    media_element,
-                    scheme.as_deref(),
-                    &text,
-                    &mut feed.feed,
-                );
-            }
-        }
-        _ => {
-            if !is_empty {
-                skip_element(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, depth)?;
-            }
-        }
-    }
+    let (attrs, _) = collect_attributes(element);
+    parse_feed_media(
+        &mut ctx.xml,
+        media_element,
+        &attrs,
+        &mut feed.feed,
+        depth,
+        is_empty,
+    )?;
     Ok(true)
 }
 
@@ -858,10 +774,8 @@ fn parse_feed_ns_threading(
     }
 }
 
-/// Parse structured iTunes namespace tags at feed level: image, category, owner.
-///
-/// Returns `Ok(true)` if the tag was recognized and handled, `Ok(false)` if not recognized.
-fn parse_feed_itunes_structured(
+/// Parse an iTunes element at feed level, collecting attributes only where they are read.
+fn parse_feed_itunes_element(
     ctx: &mut FeedCtx,
     tag: &[u8],
     element: &BytesStart<'_>,
@@ -869,101 +783,22 @@ fn parse_feed_itunes_structured(
     depth: &mut usize,
     is_empty: bool,
 ) -> Result<bool> {
-    if is_itunes_tag(tag, b"image", &feed.namespaces) {
-        if let Some(url) = extract_href_attr(element, ctx.xml.limits) {
-            itunes_feed_meta(&mut feed.feed).image = Some(url.clone().into());
-            if feed.feed.image.is_none() {
-                feed.feed.image = Some(Image {
-                    url: url.into(),
-                    title: None,
-                    link: None,
-                    width: None,
-                    height: None,
-                    description: None,
-                });
-            }
-        }
-        if !is_empty {
-            skip_element(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, *depth)?;
-        }
-        Ok(true)
-    } else if is_itunes_tag(tag, b"category", &feed.namespaces) {
-        parse_atom_itunes_category(ctx, element, feed, is_empty)?;
-        Ok(true)
-    } else if is_itunes_tag(tag, b"owner", &feed.namespaces) && !is_empty {
-        if let Ok(owner) =
-            parse_atom_itunes_owner(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, depth)
-        {
-            itunes_feed_meta(&mut feed.feed).owner = Some(owner);
-        }
-        Ok(true)
+    let reads_attrs = is_itunes_tag(tag, b"image", &feed.namespaces)
+        || is_itunes_tag(tag, b"category", &feed.namespaces);
+    let attrs = if reads_attrs {
+        collect_attributes(element).0
     } else {
-        Ok(false)
-    }
-}
-
-/// Parse text-valued iTunes namespace tags at feed level.
-///
-/// Returns `Ok(true)` if the tag was recognized and handled, `Ok(false)` if not recognized.
-fn parse_feed_itunes_text(
-    ctx: &mut FeedCtx,
-    tag: &[u8],
-    feed: &mut ParsedFeed,
-    is_empty: bool,
-) -> Result<bool> {
-    if is_itunes_tag(tag, b"author", &feed.namespaces) && !is_empty {
-        let text = read_text_str(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?;
-        if feed.feed.author.is_none() {
-            feed.feed.set_author(Person::from_name(&text));
-            feed.feed
-                .authors
-                .try_push_limited(Person::from_name(&text), ctx.xml.limits.max_authors);
-        }
-        itunes_feed_meta(&mut feed.feed).author = Some(text);
-        Ok(true)
-    } else if is_itunes_tag(tag, b"subtitle", &feed.namespaces) && !is_empty {
-        let text = read_prose_str(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?;
-        itunes_feed_meta(&mut feed.feed).subtitle = Some(text);
-        Ok(true)
-    } else if is_itunes_tag(tag, b"summary", &feed.namespaces) && !is_empty {
-        let text = read_prose_str(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?;
-        itunes_feed_meta(&mut feed.feed).summary = Some(text);
-        Ok(true)
-    } else if is_itunes_tag(tag, b"explicit", &feed.namespaces) && !is_empty {
-        let text = read_text_str(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?;
-        itunes_feed_meta(&mut feed.feed).explicit = parse_explicit(&text);
-        Ok(true)
-    } else if is_itunes_tag(tag, b"keywords", &feed.namespaces) && !is_empty {
-        let text = read_text_str(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?;
-        itunes_feed_meta(&mut feed.feed).keywords = text
-            .split(',')
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .take(ctx.xml.limits.max_tags)
-            .collect();
-        Ok(true)
-    } else if is_itunes_tag(tag, b"type", &feed.namespaces) && !is_empty {
-        let text = read_text_str(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?;
-        itunes_feed_meta(&mut feed.feed).podcast_type = Some(text);
-        Ok(true)
-    } else if is_itunes_tag(tag, b"complete", &feed.namespaces) && !is_empty {
-        let text = read_text_str(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?;
-        itunes_feed_meta(&mut feed.feed).complete = Some(text.trim().to_string());
-        Ok(true)
-    } else if is_itunes_tag(tag, b"new-feed-url", &feed.namespaces) && !is_empty {
-        let text = read_text_str(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?;
-        if !text.is_empty() {
-            itunes_feed_meta(&mut feed.feed).new_feed_url = Some(text.trim().to_string().into());
-        }
-        Ok(true)
-    } else if is_itunes_tag(tag, b"block", &feed.namespaces) && !is_empty {
-        let text = read_text_str(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?;
-        itunes_feed_meta(&mut feed.feed).block =
-            Some(u8::from(text.trim().eq_ignore_ascii_case("yes")));
-        Ok(true)
-    } else {
-        Ok(false)
-    }
+        Vec::new()
+    };
+    parse_feed_itunes(
+        &mut ctx.xml,
+        tag,
+        &attrs,
+        &feed.namespaces,
+        &mut feed.feed,
+        depth,
+        is_empty,
+    )
 }
 
 /// Parse `GeoRSS` and W3C Geo namespace tags at feed level.
@@ -1077,7 +912,7 @@ fn parse_entry(
                     }
                     tag => {
                         parse_entry_namespace(
-                            &mut ctx, tag, &element, &mut entry, depth, is_empty,
+                            &mut ctx, tag, &element, &mut entry, *depth, is_empty,
                         )?;
                     }
                 }
@@ -1085,7 +920,7 @@ fn parse_entry(
             }
             Ok(Event::End(e)) if e.local_name().as_ref() == "entry" => break,
             Ok(Event::Eof) => break,
-            Err(e) => return Err(e.into()),
+            Err(e) => return Err(FeedError::xml(e)),
             _ => {}
         }
         ctx.xml.buf.clear();
@@ -1101,28 +936,28 @@ fn parse_entry_namespace(
     tag: &[u8],
     element: &BytesStart<'_>,
     entry: &mut Entry,
-    depth: &mut usize,
+    depth: usize,
     is_empty: bool,
 ) -> Result<()> {
     let mut handled = parse_entry_ns_text(ctx, tag, entry, is_empty)?;
     if !handled {
-        handled = parse_entry_media(ctx, tag, element, entry, depth, is_empty)?;
+        handled = parse_entry_media_element(ctx, tag, element, entry, depth, is_empty)?;
     }
     if !handled {
-        handled = parse_entry_ns_threading(ctx, tag, element, entry, *depth, is_empty)?;
+        handled = parse_entry_ns_threading(ctx, tag, element, entry, depth, is_empty)?;
     }
     if !handled {
-        handled = parse_entry_itunes(ctx, tag, element, entry, *depth, is_empty)?;
+        handled = parse_entry_itunes(ctx, tag, element, entry, depth, is_empty)?;
     }
     if !handled {
-        handled = parse_entry_geo(ctx, tag, entry, *depth, is_empty)?;
+        handled = parse_entry_geo(ctx, tag, entry, depth, is_empty)?;
     }
     if !handled {
-        handled = handle_item_podcast(ctx, element, entry, *depth, is_empty)?;
+        handled = handle_item_podcast(ctx, element, entry, depth, is_empty)?;
     }
 
     if !handled && !is_empty {
-        skip_element(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, *depth)?;
+        skip_element(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, depth)?;
     }
     Ok(())
 }
@@ -1176,7 +1011,7 @@ fn parse_entry_core_text(
         }
         b"summary" => {
             let text = parse_text_construct(&mut ctx.xml, element, ctx.lang, ctx.base)?;
-            if !keeps_earlier_value(&text.value, entry.summary.as_deref()) {
+            if !text.value.is_empty() {
                 entry.set_summary(text);
             }
         }
@@ -1200,9 +1035,13 @@ fn parse_entry_content(
         }
     } else {
         let content = parse_content(ctx, element)?;
-        entry
-            .content
-            .try_push_limited(content, ctx.xml.limits.max_content_blocks);
+        // An xhtml block without its div is already a recorded defect; it keeps its record.
+        let is_xhtml = content.content_type.as_deref() == Some("application/xhtml+xml");
+        if !content.value.is_empty() || content.src.is_some() || is_xhtml {
+            entry
+                .content
+                .try_push_limited(content, ctx.xml.limits.max_content_blocks);
+        }
     }
     Ok(())
 }
@@ -1286,7 +1125,9 @@ fn parse_entry_person(
     // keep tag list in sync with the dispatcher arm in parse_entry
     match element.name().as_ref().as_bytes() {
         b"author" => {
-            if let Ok(person) = parse_person(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, depth) {
+            if let Ok(person) = parse_person(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, depth)
+                && !is_blank_person(&person)
+            {
                 if entry.author.is_none() {
                     entry.set_author(person.clone());
                 }
@@ -1296,7 +1137,9 @@ fn parse_entry_person(
             }
         }
         b"contributor" => {
-            if let Ok(person) = parse_person(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, depth) {
+            if let Ok(person) = parse_person(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, depth)
+                && !is_blank_person(&person)
+            {
                 entry
                     .contributors
                     .try_push_limited(person, ctx.xml.limits.max_contributors);
@@ -1350,179 +1193,20 @@ fn parse_entry_ns_text(
 /// Parse Media RSS namespace tags at entry level.
 ///
 /// Returns `Ok(true)` if the tag was recognized and handled, `Ok(false)` if not recognized.
-fn parse_entry_media(
+fn parse_entry_media_element(
     ctx: &mut EntryCtx,
     tag: &[u8],
-    element: &BytesStart<'_>,
-    entry: &mut Entry,
-    depth: &mut usize,
-    is_empty: bool,
-) -> Result<bool> {
-    let Some(media_element) = is_media_tag(tag, ctx.namespaces) else {
-        return Ok(false);
-    };
-    if parse_entry_media_object(ctx, media_element, element, entry, depth, is_empty)? {
-        return Ok(true);
-    }
-    if parse_entry_media_meta(ctx, media_element, element, entry, *depth, is_empty)? {
-        return Ok(true);
-    }
-    parse_entry_media_text(ctx, media_element, element, entry, is_empty)?;
-    Ok(true)
-}
-
-/// Parse structured `media:*` elements that contain their own child content:
-/// thumbnail, content, group.
-///
-/// Returns `Ok(true)` if the tag was recognized and handled, `Ok(false)` if not recognized.
-fn parse_entry_media_object(
-    ctx: &mut EntryCtx,
-    media_element: &str,
-    element: &BytesStart<'_>,
-    entry: &mut Entry,
-    depth: &mut usize,
-    is_empty: bool,
-) -> Result<bool> {
-    match media_element {
-        "thumbnail" => {
-            if let Some(thumbnail) = MediaThumbnail::from_attributes(
-                element.attributes().flatten(),
-                ctx.xml.limits.max_attribute_length,
-            ) {
-                entry
-                    .media_thumbnail
-                    .try_push_limited(thumbnail, ctx.xml.limits.max_enclosures);
-            }
-            if !is_empty {
-                skip_element(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, *depth)?;
-            }
-            Ok(true)
-        }
-        "content" => {
-            if let Some(media) = MediaContent::from_attributes(
-                element.attributes().flatten(),
-                ctx.xml.limits.max_attribute_length,
-            ) {
-                entry
-                    .media_content
-                    .try_push_limited(media, ctx.xml.limits.max_enclosures);
-            }
-            if !is_empty {
-                parse_atom_media_content_children(ctx, entry, depth)?;
-            }
-            Ok(true)
-        }
-        "group" => {
-            if !is_empty {
-                // media:group is a transparent container; promote children to entry
-                parse_atom_media_group(ctx, entry, depth)?;
-            }
-            Ok(true)
-        }
-        _ => Ok(false),
-    }
-}
-
-/// Parse `media:*` metadata elements: credit, copyright, rating.
-///
-/// Returns `Ok(true)` if the tag was recognized and handled, `Ok(false)` if not recognized.
-fn parse_entry_media_meta(
-    ctx: &mut EntryCtx,
-    media_element: &str,
     element: &BytesStart<'_>,
     entry: &mut Entry,
     depth: usize,
     is_empty: bool,
 ) -> Result<bool> {
-    match media_element {
-        "credit" => {
-            let role = attr_raw(element, b"role");
-            let scheme = attr_raw(element, b"scheme");
-            if !is_empty {
-                let (text, had_bozo) = read_text(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?;
-                ctx.bozo |= had_bozo;
-                if !text.is_empty() {
-                    entry.media_credit.try_push_limited(
-                        MediaCredit {
-                            role,
-                            scheme,
-                            content: text,
-                        },
-                        ctx.xml.limits.max_links_per_entry,
-                    );
-                }
-            }
-            Ok(true)
-        }
-        "copyright" => {
-            let url = attr_raw(element, b"url");
-            if !is_empty {
-                skip_element(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, depth)?;
-            }
-            entry.media_copyright = Some(MediaCopyright { url });
-            Ok(true)
-        }
-        "rating" => {
-            if !is_empty {
-                let scheme =
-                    attr_normalized(element, b"scheme", ctx.xml.limits.max_attribute_length);
-                let text = read_text_str(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?;
-                media_rss::handle_entry_rating(scheme.as_deref(), &text, entry);
-            }
-            Ok(true)
-        }
-        _ => Ok(false),
-    }
-}
-
-/// Parse `media:*` text elements: description, title, keywords; falls back to the
-/// generic Media RSS element handler for anything else.
-fn parse_entry_media_text(
-    ctx: &mut EntryCtx,
-    media_element: &str,
-    element: &BytesStart<'_>,
-    entry: &mut Entry,
-    is_empty: bool,
-) -> Result<()> {
-    match media_element {
-        "description" => {
-            let type_attr = attr_raw(element, b"type");
-            if !is_empty {
-                let (text, had_bozo) = read_prose(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?;
-                ctx.bozo |= had_bozo;
-                let is_plain = type_attr.as_deref().is_none_or(|t| t == "plain");
-                if is_plain && !text.is_empty() {
-                    entry.media_description = Some(text.clone());
-                }
-                if entry.summary.is_none() && !text.is_empty() {
-                    entry.summary = Some(text);
-                }
-            }
-        }
-        "title" => {
-            let type_attr = attr_raw(element, b"type");
-            if !is_empty {
-                let (text, had_bozo) = read_prose(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?;
-                ctx.bozo |= had_bozo;
-                let is_plain = type_attr.as_deref().is_none_or(|t| t == "plain");
-                if is_plain && !text.is_empty() {
-                    entry.media_title = Some(text.clone());
-                }
-                if entry.title.is_none() && !text.is_empty() {
-                    entry.title = Some(text);
-                }
-            }
-        }
-        _ => {
-            let media_elem = media_element.to_string();
-            if !is_empty {
-                let (text, had_bozo) = read_text(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?;
-                ctx.bozo |= had_bozo;
-                media_rss::handle_entry_element(&media_elem, &text, entry, ctx.xml.limits);
-            }
-        }
-    }
-    Ok(())
+    let Some(media_element) = is_media_tag(tag, ctx.namespaces) else {
+        return Ok(false);
+    };
+    let (attrs, _) = collect_attributes(element);
+    parse_item_media(ctx, media_element, &attrs, entry, depth, is_empty)?;
+    Ok(true)
 }
 
 /// Parse Atom Threading Extensions (RFC 4685) at entry level: thr, plus Slash/WFW.
@@ -1585,9 +1269,7 @@ fn parse_entry_ns_threading(
     }
 }
 
-/// Parse iTunes namespace tags at entry level.
-///
-/// Returns `Ok(true)` if the tag was recognized and handled, `Ok(false)` if not recognized.
+/// Parse an iTunes element at entry level, collecting attributes only where they are read.
 fn parse_entry_itunes(
     ctx: &mut EntryCtx,
     tag: &[u8],
@@ -1596,19 +1278,12 @@ fn parse_entry_itunes(
     depth: usize,
     is_empty: bool,
 ) -> Result<bool> {
-    if is_itunes_tag(tag, b"image", ctx.namespaces) {
-        if let Some(url) = extract_href_attr(element, ctx.xml.limits) {
-            itunes_entry_meta(entry).image =
-                Some(truncate_to_length(&url, ctx.xml.limits.max_attribute_length).into());
-        }
-        if !is_empty {
-            skip_element(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, depth)?;
-        }
-        Ok(true)
+    let attrs = if is_itunes_tag(tag, b"image", ctx.namespaces) {
+        collect_attributes(element).0
     } else {
-        // Only `itunes:image` reads attributes, and it is handled above.
-        parse_item_itunes(ctx, tag, &[], entry, depth, is_empty)
-    }
+        Vec::new()
+    };
+    parse_item_itunes(ctx, tag, &attrs, entry, depth, is_empty)
 }
 
 /// Parse `GeoRSS` and W3C Geo namespace tags at entry level.
@@ -1652,28 +1327,6 @@ fn parse_entry_geo(
     } else {
         Ok(false)
     }
-}
-
-/// Read an attribute value as raw UTF-8 text, with no entity normalization or
-/// truncation. Used where the original code did a plain `str::from_utf8` read.
-fn attr_raw(element: &BytesStart<'_>, key: &[u8]) -> Option<String> {
-    element
-        .attributes()
-        .flatten()
-        .find(|a| a.key.as_ref().as_bytes() == key)
-        .map(|a| a.value.to_string())
-}
-
-/// Read an attribute value with entity normalization and truncation to `max` bytes.
-/// Not interchangeable with [`attr_raw`] — used only where the original code applied
-/// `normalized_value` + `truncate_to_length`.
-fn attr_normalized(element: &BytesStart<'_>, key: &[u8], max: usize) -> Option<String> {
-    element
-        .attributes()
-        .flatten()
-        .find(|a| a.key.as_ref().as_bytes() == key)
-        .and_then(|a| a.normalized_value(quick_xml::XmlVersion::Implicit1_0).ok())
-        .map(|v| truncate_to_length(&v, max))
 }
 
 /// Promote entry.id → entry.link when no explicit `<link>` is present (#273).
@@ -1748,7 +1401,7 @@ fn parse_text_construct(
     }
 
     let value = match content_type {
-        TextType::Xhtml => read_xhtml_content(xml.reader, xml.buf, xml.limits)?,
+        TextType::Xhtml => read_xhtml_content(xml.reader, xml.buf, xml.limits),
         _ => read_prose_str(xml.reader, xml.buf, xml.limits)?,
     };
 
@@ -1799,7 +1452,7 @@ fn parse_person(
                 break;
             }
             Ok(Event::Eof) => break,
-            Err(e) => return Err(e.into()),
+            Err(e) => return Err(FeedError::xml(e)),
             _ => {}
         }
         buf.clear();
@@ -1811,6 +1464,13 @@ fn parse_person(
         uri,
         avatar: None,
     })
+}
+
+/// Whether a person element carried no name, email or URI at all.
+fn is_blank_person(person: &Person) -> bool {
+    person.name.as_deref().is_none_or(str::is_empty)
+        && person.email.as_deref().is_none_or(str::is_empty)
+        && person.uri.as_deref().is_none_or(str::is_empty)
 }
 
 /// Parse <generator> element
@@ -1900,7 +1560,7 @@ fn parse_content(ctx: &mut EntryCtx, e: &quick_xml::events::BytesStart) -> Resul
     }
 
     let value = if is_xhtml {
-        read_xhtml_content(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?
+        read_xhtml_content(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)
     } else {
         read_prose_str(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?
     };
@@ -1925,162 +1585,6 @@ fn normalize_atom_content_type(raw: &str) -> String {
         "html" => MimeType::TEXT_HTML.to_string(),
         "xhtml" => "application/xhtml+xml".to_string(),
         other => other.to_string(),
-    }
-}
-
-/// Parse children of `<media:group>` in an Atom entry.
-///
-/// `<media:group>` is a transparent container per the Media RSS spec; its children
-/// are treated as if they appeared directly under the entry element.
-///
-/// The `handle_atom_media_group_child` calls below read `ctx.xml.limits` and
-/// `ctx.namespaces` as disjoint fields rather than passing `ctx` itself:
-/// `e` is bound directly from `read_event_into` (no `.to_owned()`), so it holds
-/// a live borrow of `ctx.xml.buf` that a whole-`ctx` borrow would alias.
-fn parse_atom_media_group(ctx: &mut EntryCtx, entry: &mut Entry, depth: &mut usize) -> Result<()> {
-    loop {
-        ctx.xml.buf.clear();
-        match ctx.xml.reader.read_event_into(ctx.xml.buf) {
-            Ok(Event::Empty(e)) => {
-                let tag = e.name().as_ref().as_bytes().to_vec();
-                handle_atom_media_group_child(&tag, &e, entry, ctx.xml.limits, ctx.namespaces);
-            }
-            Ok(Event::Start(e)) => {
-                let tag = e.name().as_ref().as_bytes().to_vec();
-                if is_media_tag(&tag, ctx.namespaces) == Some("title") {
-                    let type_attr = e
-                        .attributes()
-                        .flatten()
-                        .find(|a| a.key.as_ref() == "type")
-                        .map(|a| a.value.to_string());
-                    let (text, had_bozo) = read_prose(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?;
-                    ctx.bozo |= had_bozo;
-                    let is_plain = type_attr.as_deref().is_none_or(|t| t == "plain");
-                    if is_plain && !text.is_empty() {
-                        entry.media_title = Some(text.clone());
-                    }
-                    if entry.title.is_none() && !text.is_empty() {
-                        entry.title = Some(text);
-                    }
-                } else if is_media_tag(&tag, ctx.namespaces) == Some("description") {
-                    let type_attr = e
-                        .attributes()
-                        .flatten()
-                        .find(|a| a.key.as_ref() == "type")
-                        .map(|a| a.value.to_string());
-                    let (text, had_bozo) = read_prose(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits)?;
-                    ctx.bozo |= had_bozo;
-                    let is_plain = type_attr.as_deref().is_none_or(|t| t == "plain");
-                    if is_plain && !text.is_empty() {
-                        entry.media_description = Some(text.clone());
-                    }
-                    if entry.summary.is_none() && !text.is_empty() {
-                        entry.summary = Some(text);
-                    }
-                } else {
-                    handle_atom_media_group_child(&tag, &e, entry, ctx.xml.limits, ctx.namespaces);
-                    *depth += 1;
-                    skip_element(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, *depth)?;
-                    *depth = depth.saturating_sub(1);
-                }
-            }
-            Ok(Event::End(_) | Event::Eof) => break,
-            Err(_) => {
-                ctx.bozo = true;
-                break;
-            }
-            _ => {}
-        }
-    }
-    Ok(())
-}
-
-/// Parse children of `<media:content>`, collecting nested `media:thumbnail` elements.
-///
-/// Python feedparser collects all `media:thumbnail` elements into `entry.media_thumbnail`
-/// regardless of whether they are nested inside `media:content`.
-fn parse_atom_media_content_children(
-    ctx: &mut EntryCtx,
-    entry: &mut Entry,
-    depth: &mut usize,
-) -> Result<()> {
-    loop {
-        ctx.xml.buf.clear();
-        match ctx.xml.reader.read_event_into(ctx.xml.buf) {
-            Ok(Event::Empty(e)) => {
-                let tag = e.name().as_ref().as_bytes().to_vec();
-                if is_media_tag(&tag, ctx.namespaces) == Some("thumbnail") {
-                    let thumbnail = MediaThumbnail::from_attributes(
-                        e.attributes().flatten(),
-                        ctx.xml.limits.max_attribute_length,
-                    );
-                    if let Some(thumbnail) = thumbnail {
-                        entry
-                            .media_thumbnail
-                            .try_push_limited(thumbnail, ctx.xml.limits.max_enclosures);
-                    }
-                }
-            }
-            Ok(Event::Start(e)) => {
-                let tag = e.name().as_ref().as_bytes().to_vec();
-                if is_media_tag(&tag, ctx.namespaces) == Some("thumbnail") {
-                    let thumbnail = MediaThumbnail::from_attributes(
-                        e.attributes().flatten(),
-                        ctx.xml.limits.max_attribute_length,
-                    );
-                    if let Some(thumbnail) = thumbnail {
-                        entry
-                            .media_thumbnail
-                            .try_push_limited(thumbnail, ctx.xml.limits.max_enclosures);
-                    }
-                }
-                *depth += 1;
-                skip_element(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, *depth)?;
-                *depth = depth.saturating_sub(1);
-            }
-            Ok(Event::End(_) | Event::Eof) => break,
-            Err(_) => {
-                ctx.bozo = true;
-                break;
-            }
-            _ => {}
-        }
-    }
-    Ok(())
-}
-
-fn handle_atom_media_group_child(
-    tag: &[u8],
-    element: &quick_xml::events::BytesStart<'_>,
-    entry: &mut Entry,
-    limits: &ParserLimits,
-    namespaces: &HashMap<String, String>,
-) {
-    let Some(child_elem) = is_media_tag(tag, namespaces) else {
-        return;
-    };
-    match child_elem {
-        "content" => {
-            if let Some(media) = MediaContent::from_attributes(
-                element.attributes().flatten(),
-                limits.max_attribute_length,
-            ) {
-                entry
-                    .media_content
-                    .try_push_limited(media, limits.max_enclosures);
-            }
-        }
-        "thumbnail" => {
-            if let Some(thumbnail) = MediaThumbnail::from_attributes(
-                element.attributes().flatten(),
-                limits.max_attribute_length,
-            ) {
-                entry
-                    .media_thumbnail
-                    .try_push_limited(thumbnail, limits.max_enclosures);
-            }
-        }
-        _ => {}
     }
 }
 
@@ -2235,7 +1739,10 @@ fn parse_atom_source(
                 // Use name() instead of local_name() to preserve namespace prefixes
                 match element.name().as_ref().as_bytes() {
                     b"title" if !is_empty => {
-                        fields.title = Some(read_prose_str(reader, buf, limits)?);
+                        let text = read_prose_str(reader, buf, limits)?;
+                        if !keeps_earlier_value(&text, fields.title.as_deref()) {
+                            fields.title = Some(text);
+                        }
                     }
                     b"link" => {
                         fields.push_link(&element, limits);
@@ -2243,14 +1750,21 @@ fn parse_atom_source(
                             skip_to_end(reader, buf, b"link")?;
                         }
                     }
-                    b"id" if !is_empty => fields.id = Some(read_text_str(reader, buf, limits)?),
+                    b"id" if !is_empty => {
+                        let text = read_text_str(reader, buf, limits)?;
+                        if !text.is_empty() {
+                            fields.id = Some(text);
+                        }
+                    }
                     b"updated" | b"modified" if !is_empty => {
                         let text = read_text_str(reader, buf, limits)?;
-                        fields.updated = parse_date(&text);
-                        fields.updated_str = Some(text);
+                        set_date(&mut fields.updated, &mut fields.updated_str, text);
                     }
                     b"rights" if !is_empty => {
-                        fields.rights = Some(read_prose_str(reader, buf, limits)?);
+                        let text = read_prose_str(reader, buf, limits)?;
+                        if !keeps_earlier_value(&text, fields.rights.as_deref()) {
+                            fields.rights = Some(text);
+                        }
                     }
                     b"author" if !is_empty => {
                         if let Ok(person) = parse_person(reader, buf, limits, depth) {
@@ -2264,145 +1778,13 @@ fn parse_atom_source(
             }
             Ok(Event::End(e)) if e.local_name().as_ref() == "source" => break,
             Ok(Event::Eof) => break,
-            Err(e) => return Err(e.into()),
+            Err(e) => return Err(FeedError::xml(e)),
             _ => {}
         }
         buf.clear();
     }
 
     Ok(fields.finish())
-}
-
-/// Extract the `href` attribute value from an XML element, truncated to limit.
-fn extract_href_attr(
-    element: &quick_xml::events::BytesStart<'_>,
-    limits: &ParserLimits,
-) -> Option<String> {
-    for attr in element.attributes().flatten() {
-        if attr.key.as_ref() == "href" && attr.value.len() <= limits.max_attribute_length {
-            return Some(attr.value.into_owned());
-        }
-    }
-    None
-}
-
-/// Parse `<itunes:owner>` element (name and email children).
-fn parse_atom_itunes_owner(
-    reader: &mut XmlReader<'_>,
-    buf: &mut Vec<u8>,
-    limits: &ParserLimits,
-    depth: &mut usize,
-) -> Result<ItunesOwner> {
-    let mut owner = ItunesOwner::default();
-    loop {
-        buf.clear();
-        match reader.read_event_into(buf) {
-            Ok(Event::Start(e)) => {
-                *depth += 1;
-                check_depth(*depth, limits.max_nesting_depth)?;
-                let tag_name = e.local_name();
-                if tag_name.as_ref() == "name" {
-                    owner.name = Some(read_text_str(reader, buf, limits)?);
-                } else if tag_name.as_ref() == "email" {
-                    owner.email = Some(read_text_str(reader, buf, limits)?);
-                } else {
-                    skip_element(reader, buf, limits, *depth)?;
-                }
-                *depth = depth.saturating_sub(1);
-            }
-            Ok(Event::End(_) | Event::Eof) => break,
-            Err(e) => return Err(e.into()),
-            _ => {}
-        }
-    }
-    Ok(owner)
-}
-
-/// Parse `<itunes:category>` with optional nested subcategory.
-fn parse_atom_itunes_category(
-    ctx: &mut FeedCtx,
-    element: &quick_xml::events::BytesStart<'_>,
-    feed: &mut ParsedFeed,
-    is_empty: bool,
-) -> Result<()> {
-    let text = element
-        .attributes()
-        .flatten()
-        .find(|a| a.key.as_ref() == "text")
-        .map_or_default(|a| a.value.into_owned());
-
-    if text.is_empty() {
-        if !is_empty {
-            skip_element(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, 0)?;
-        }
-        return Ok(());
-    }
-
-    let mut subcategory: Option<String> = None;
-
-    if !is_empty {
-        loop {
-            ctx.xml.buf.clear();
-            match ctx.xml.reader.read_event_into(ctx.xml.buf) {
-                Ok(Event::Empty(e))
-                    if is_itunes_tag(
-                        e.name().as_ref().as_bytes(),
-                        b"category",
-                        &feed.namespaces,
-                    ) =>
-                {
-                    subcategory = e
-                        .attributes()
-                        .flatten()
-                        .find(|a| a.key.as_ref() == "text")
-                        .map(|a| a.value.into_owned());
-                }
-                Ok(Event::Start(e))
-                    if is_itunes_tag(
-                        e.name().as_ref().as_bytes(),
-                        b"category",
-                        &feed.namespaces,
-                    ) =>
-                {
-                    subcategory = e
-                        .attributes()
-                        .flatten()
-                        .find(|a| a.key.as_ref() == "text")
-                        .map(|a| a.value.into_owned());
-                    skip_to_end(ctx.xml.reader, ctx.xml.buf, b"category")?;
-                }
-                Ok(Event::End(_) | Event::Eof) => break,
-                Err(e) => return Err(e.into()),
-                _ => {}
-            }
-        }
-    }
-
-    feed.feed.tags.try_push_limited(
-        Tag {
-            term: text.as_str().into(),
-            scheme: Some("http://www.itunes.com/".into()),
-            label: None,
-        },
-        ctx.xml.limits.max_tags,
-    );
-    if let Some(ref sub) = subcategory {
-        feed.feed.tags.try_push_limited(
-            Tag {
-                term: sub.as_str().into(),
-                scheme: Some("http://www.itunes.com/".into()),
-                label: None,
-            },
-            ctx.xml.limits.max_tags,
-        );
-    }
-    itunes_feed_meta(&mut feed.feed)
-        .categories
-        .try_push_limited(
-            ItunesCategory { text, subcategory },
-            ctx.xml.limits.max_tags,
-        );
-    Ok(())
 }
 
 #[cfg(test)]
@@ -3621,8 +3003,8 @@ mod tests {
         let owner = itunes.owner.as_ref().unwrap();
         assert_eq!(owner.name.as_deref(), Some("Owner Name"));
         assert_eq!(owner.email.as_deref(), Some("owner@example.com"));
-        // itunes:author promotes to feed.author
-        assert_eq!(feed.feed.author.as_deref(), Some("Jane Doe"));
+        // #631: itunes:owner name wins over itunes:author, as in RSS 2.0
+        assert_eq!(feed.feed.author.as_deref(), Some("Owner Name"));
     }
 
     #[test]

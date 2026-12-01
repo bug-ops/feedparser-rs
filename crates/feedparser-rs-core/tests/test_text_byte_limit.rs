@@ -12,10 +12,7 @@ fn test_truncation_cuts_at_a_char_boundary_within_the_byte_limit() {
 
 #[test]
 fn test_json_feed_title_respects_the_byte_limit() -> Result<()> {
-    let limits = ParserLimits {
-        max_text_length: 4,
-        ..ParserLimits::default()
-    };
+    let limits = ParserLimits::default().with_max_text_length(4);
     let data = r#"{"version":"https://jsonfeed.org/version/1.1","title":"ééééé"}"#;
 
     let feed = parse_with_limits(data.as_bytes(), limits)?;
@@ -26,10 +23,7 @@ fn test_json_feed_title_respects_the_byte_limit() -> Result<()> {
 
 #[test]
 fn test_attribute_values_respect_the_byte_limit() -> Result<()> {
-    let limits = ParserLimits {
-        max_attribute_length: 5,
-        ..ParserLimits::default()
-    };
+    let limits = ParserLimits::default().with_max_attribute_length(5);
     let data = r#"<rss version="2.0"><channel><item>
         <enclosure url="ééééé" type="ééééé" length="1"/>
     </item></channel></rss>"#;

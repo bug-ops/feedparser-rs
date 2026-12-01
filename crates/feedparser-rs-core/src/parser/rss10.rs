@@ -12,19 +12,21 @@ use std::collections::HashMap;
 use crate::{
     ParserLimits,
     error::{FeedError, Result},
-    namespace::{dublin_core, georss, syndication, threading},
+    namespace::{dublin_core, georss, namespaces as ns_uris, syndication, threading},
     types::{Entry, FeedVersion, Image, ParsedFeed, TextConstruct, TextType},
     util::base_url::BaseUrlContext,
 };
 use quick_xml::events::{BytesStart, Event};
 
 use super::common::{
-    EVENT_BUFFER_CAPACITY, LimitedCollectionExt, check_depth, extract_namespaces, extract_xml_base,
-    extract_xml_lang, init_feed, is_dc_tag, is_geo_coordinate, is_geo_tag, is_georss_tag,
-    is_syn_tag, is_thr_tag, keeps_earlier_value, open_tag, parse_georss_where, read_child_event,
-    read_dc_text, read_prose, read_prose_str, read_text, read_text_str, skip_element,
+    EVENT_BUFFER_CAPACITY, LimitedCollectionExt, check_depth, collect_attributes,
+    extract_namespaces, extract_xml_base, extract_xml_lang, init_feed, is_dc_tag,
+    is_geo_coordinate, is_geo_tag, is_georss_tag, is_media_tag, is_syn_tag, is_thr_tag,
+    keeps_earlier_value, open_tag, parse_georss_where, read_child_event, read_dc_text, read_prose,
+    read_prose_str, read_text, read_text_str, skip_element,
 };
 use super::context::{EntryCtx, XmlCtx, XmlReader};
+use super::media::parse_feed_media;
 use super::rss::{handle_channel_podcast, handle_item_podcast, parse_item_ns_text};
 
 /// Per-RDF-root parse context: XML plumbing plus the mutable xml:base/xml:lang
@@ -102,7 +104,7 @@ pub fn parse_rss10_with_options(
         .check_feed_size(data.len())
         .map_err(|e| FeedError::InvalidFormat(e.to_string()))?;
 
-    let mut reader = XmlReader::new(data);
+    let mut reader = XmlReader::with_limits(data, &limits);
 
     let mut feed = init_feed(FeedVersion::Rss10);
     let mut buf = Vec::with_capacity(EVENT_BUFFER_CAPACITY);
@@ -344,10 +346,11 @@ fn parse_channel(
                 *depth += 1;
                 check_depth(*depth, limits.max_nesting_depth)?;
 
-                let name = e.local_name();
+                let qname = e.name();
+                let standard = standard_local_name(qname.as_ref(), &feed.namespaces);
 
-                match name.as_ref() {
-                    tag if !is_empty && let Some(element) = ChannelText::from_name(tag) => {
+                match standard {
+                    Some(tag) if !is_empty && let Some(element) = ChannelText::from_name(tag) => {
                         let mut xml = XmlCtx {
                             reader: &mut *reader,
                             buf: &mut buf,
@@ -355,14 +358,14 @@ fn parse_channel(
                         };
                         parse_channel_standard(&mut xml, element, feed)?;
                     }
-                    "items" => {
+                    Some("items") => {
                         // RSS 1.0 has an <items> element containing rdf:Seq with rdf:li references
                         // We skip this as items are parsed at the RDF root level
                         if !is_empty {
                             skip_element(reader, &mut buf, limits, *depth)?;
                         }
                     }
-                    "image" | "textinput" | "textInput" => {
+                    Some("image" | "textinput" | "textInput") => {
                         // Self-closing refs (e.g. <image rdf:resource="..."/>) need no skip
                         if !is_empty {
                             skip_element(reader, &mut buf, limits, *depth)?;
@@ -384,13 +387,34 @@ fn parse_channel(
                 break;
             }
             Ok(Event::Eof) => break,
-            Err(e) => return Err(e.into()),
+            Err(e) => return Err(FeedError::xml(e)),
             _ => {}
         }
         buf.clear();
     }
 
     Ok(())
+}
+
+/// The local name of an element that belongs to the RSS 1.0 namespace.
+///
+/// Matches the qualified name: an unprefixed element, or one whose prefix is bound to the
+/// RSS 1.0 namespace. `dc:title` and `media:title` are other namespaces' elements.
+fn standard_local_name<'a>(
+    qname: &'a str,
+    namespaces: &HashMap<String, String>,
+) -> Option<&'a str> {
+    match qname.split_once(':') {
+        None => Some(qname),
+        Some((prefix, local))
+            if namespaces
+                .get(prefix)
+                .is_some_and(|uri| uri == ns_uris::RSS_10) =>
+        {
+            Some(local)
+        }
+        Some(_) => None,
+    }
 }
 
 /// A standard text element of an RSS 1.0 channel.
@@ -461,7 +485,15 @@ fn parse_rss10_channel_extension(
     depth: usize,
     is_empty: bool,
 ) -> Result<()> {
-    if handle_channel_podcast(xml, element, feed, depth, is_empty)? || is_empty {
+    if handle_channel_podcast(xml, element, feed, depth, is_empty)? {
+        return Ok(());
+    }
+    let qname = element.name();
+    if let Some(media_element) = is_media_tag(qname.as_ref().as_bytes(), &feed.namespaces) {
+        let (attrs, _) = collect_attributes(element);
+        return parse_feed_media(xml, media_element, &attrs, &mut feed.feed, depth, is_empty);
+    }
+    if is_empty {
         return Ok(());
     }
     parse_rss10_channel_namespace(xml, element.name().as_ref().as_bytes(), feed, depth)
@@ -584,7 +616,7 @@ fn parse_item(
                 break;
             }
             Ok(Event::Eof) => break,
-            Err(e) => return Err(e.into()),
+            Err(e) => return Err(FeedError::xml(e)),
             _ => {}
         }
         ctx.xml.buf.clear();
@@ -781,7 +813,7 @@ fn parse_image(
             }
             Ok(Event::End(e)) if e.local_name().as_ref() == "image" => break,
             Ok(Event::Eof) => break,
-            Err(e) => return Err(e.into()),
+            Err(e) => return Err(FeedError::xml(e)),
             _ => {}
         }
         buf.clear();

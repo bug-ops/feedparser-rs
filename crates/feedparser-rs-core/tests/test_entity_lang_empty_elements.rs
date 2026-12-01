@@ -166,10 +166,7 @@ fn self_closing_entry_matches_the_open_close_form() -> Result<()> {
 
 #[test]
 fn self_closing_entries_respect_max_entries() -> Result<()> {
-    let limits = ParserLimits {
-        max_entries: 1,
-        ..ParserLimits::default()
-    };
+    let limits = ParserLimits::default().with_max_entries(1);
     for xml in [
         r#"<feed xmlns="http://www.w3.org/2005/Atom"><entry/><entry/><title>after</title></feed>"#,
         r#"<rss version="2.0"><channel><item/><item/><title>after</title></channel></rss>"#,
@@ -285,10 +282,7 @@ fn empty_dc_rights_keeps_the_earlier_value() -> Result<()> {
 
 #[test]
 fn self_closing_rdf_item_beyond_max_depth_skips_nothing() -> Result<()> {
-    let limits = ParserLimits {
-        max_nesting_depth: 1,
-        ..ParserLimits::default()
-    };
+    let limits = ParserLimits::default().with_max_nesting_depth(1);
     let xml = br#"<rdf:RDF xmlns="http://purl.org/rss/1.0/" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><item/><item/></rdf:RDF>"#;
     let feed = parse_with_limits(xml, limits)?;
     assert!(feed.entries.is_empty());

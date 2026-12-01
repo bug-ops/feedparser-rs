@@ -26,6 +26,8 @@ related:
 - [x] T008: Limit iTunes categories and keywords (FR-001)
 - [x] T010: Empty and nested-markup iTunes item elements (FR-012) (#600, #604)
 - [x] T011: Empty iTunes elements in RSS items and Atom entries (#619)
+- [x] T013: Atom `itunes:owner`/`itunes:author` promotion as in RSS 2.0 (FR-003) (#631)
+- [x] T014: `Entry.image` from `itunes:image` (FR-013) (#635)
 
 ## Open
 

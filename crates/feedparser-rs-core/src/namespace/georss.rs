@@ -34,6 +34,7 @@ pub const GML: &str = "http://www.opengis.net/gml";
 
 /// Type of geographic shape
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum GeoType {
     /// Single point (latitude, longitude)
     #[default]
@@ -48,6 +49,7 @@ pub enum GeoType {
 
 /// Geographic location data from `GeoRSS`
 #[derive(Debug, Clone, Default, PartialEq)]
+#[non_exhaustive]
 pub struct GeoLocation {
     /// Type of geographic shape
     pub geo_type: GeoType,
@@ -673,6 +675,7 @@ fn srs_uses_lat_lon_order(srs_name: Option<&str>) -> bool {
 /// coordinate-count mismatch is otherwise indistinguishable from a feed with
 /// no GML geometry at all (#478).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct GmlDimsMismatch;
 
 /// Build a `GeoLocation` from a parsed `GeoRSS` GML profile geometry.
@@ -730,7 +733,7 @@ pub struct GmlDimsMismatch;
 ///
 /// // 5 values isn't a multiple of dims=3 — a distinct bozo condition.
 /// let result = build_gml_geometry(GeoType::Point, None, "45.0 -71.0 10.0 46.0 -72.0", 3);
-/// assert_eq!(result, Err(GmlDimsMismatch));
+/// assert!(result.is_err());
 /// ```
 pub fn build_gml_geometry(
     geo_type: GeoType,

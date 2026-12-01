@@ -25,6 +25,7 @@ fn geo_location_to_py_dict(py: Python<'_>, geo: &CoreGeoLocation) -> PyResult<Py
         GeoType::Line => "LineString",
         GeoType::Polygon => "Polygon",
         GeoType::Box => "Box",
+        _ => "Unknown",
     };
     dict.set_item("type", type_str)?;
     if geo.geo_type == GeoType::Point {

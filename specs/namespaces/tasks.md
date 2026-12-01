@@ -26,6 +26,8 @@ related:
 - [x] T009: Read coordinates inside W3C Geo wrappers (FR-006) (#600)
 - [x] T010: Empty namespace elements in RSS items add nothing ([[core-parsing/spec]] FR-019) (#604)
 - [x] T011: Empty namespace elements in Atom and feed metadata ([[core-parsing/spec]] FR-019) (#619)
+- [x] T012: Shared iTunes and Media RSS parsing for RSS 2.0 and Atom (FR-007) (#632)
+- [x] T013: RSS 1.0 channel elements by qualified name (FR-008) (#642)
 
 ## Open
 

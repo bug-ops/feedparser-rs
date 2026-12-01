@@ -1,11 +1,70 @@
+use std::fmt;
 use thiserror::Error;
+
+macro_rules! opaque_error {
+    ($(#[$meta:meta])* $name:ident($inner:ty)) => {
+        $(#[$meta])*
+        #[derive(Debug)]
+        pub struct $name($inner);
+
+        impl fmt::Display for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                self.0.fmt(f)
+            }
+        }
+
+        impl std::error::Error for $name {
+            fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+                Some(&self.0)
+            }
+        }
+    };
+}
+
+opaque_error! {
+    /// An XML syntax error reported by the underlying reader.
+    ///
+    /// The reader's error type is not part of this crate's API; walk
+    /// [`std::error::Error::source`] for the original error.
+    XmlParseError(quick_xml::Error)
+}
+
+#[cfg(feature = "http")]
+opaque_error! {
+    /// A URL that could not be parsed.
+    ///
+    /// The parser's error type is not part of this crate's API; walk
+    /// [`std::error::Error::source`] for the original error.
+    UrlParseError(url::ParseError)
+}
+
+impl XmlParseError {
+    pub(crate) const fn new(inner: quick_xml::Error) -> Self {
+        Self(inner)
+    }
+}
+
+#[cfg(feature = "http")]
+impl Clone for UrlParseError {
+    fn clone(&self) -> Self {
+        Self(self.0)
+    }
+}
+
+#[cfg(feature = "http")]
+impl UrlParseError {
+    pub(crate) const fn new(inner: url::ParseError) -> Self {
+        Self(inner)
+    }
+}
 
 /// Feed parsing errors
 #[derive(Error, Debug)]
+#[non_exhaustive]
 pub enum FeedError {
     /// XML parsing error
     #[error("XML parsing error: {0}")]
-    XmlError(#[from] quick_xml::Error),
+    XmlError(#[source] XmlParseError),
 
     /// I/O error
     #[error("IO error: {0}")]
@@ -19,24 +78,20 @@ pub enum FeedError {
     #[error("Encoding error: {0}")]
     EncodingError(String),
 
-    /// JSON parsing error
-    #[error("JSON parsing error: {0}")]
-    JsonError(#[from] serde_json::Error),
-
-    /// HTTP error
-    #[error("HTTP error: {message}")]
-    Http {
-        /// Error message
-        message: String,
-    },
-
-    /// URL parsing error
-    #[error("URL parsing error: {0}")]
-    UrlError(#[from] url::ParseError),
+    /// HTTP fetch failure
+    #[cfg(feature = "http")]
+    #[error("HTTP error: {0}")]
+    Fetch(#[from] crate::http::FetchError),
 
     /// Unknown error
     #[error("Unknown error: {0}")]
     Unknown(String),
+}
+
+impl FeedError {
+    pub(crate) const fn xml(error: quick_xml::Error) -> Self {
+        Self::XmlError(XmlParseError::new(error))
+    }
 }
 
 /// Result type for feed parsing operations
@@ -52,10 +107,10 @@ mod tests {
     fn test_error_display() {
         let io_err = std::io::Error::new(std::io::ErrorKind::NotFound, "test");
         let inner = io_err.to_string();
-        let err = FeedError::from(quick_xml::Error::Io(std::sync::Arc::new(io_err)));
+        let err = FeedError::xml(quick_xml::Error::Io(std::sync::Arc::new(io_err)));
         assert!(err.to_string().starts_with("XML parsing error: "));
         assert!(err.to_string().contains(&inner));
-        assert_matches!(err, FeedError::XmlError(quick_xml::Error::Io(_)));
+        assert_matches!(err, FeedError::XmlError(_));
     }
 
     #[test]
@@ -84,23 +139,17 @@ mod tests {
 
     #[test]
     fn typed_variants_expose_downcastable_source() {
-        let xml_err = FeedError::from(quick_xml::Error::Io(std::sync::Arc::new(
+        let xml_err = FeedError::xml(quick_xml::Error::Io(std::sync::Arc::new(
             std::io::Error::other("xml io failure"),
         )));
         let xml_source = StdError::source(&xml_err).expect("XmlError must carry a source");
-        assert!(xml_source.downcast_ref::<quick_xml::Error>().is_some());
+        let inner = xml_source
+            .source()
+            .expect("XmlParseError must expose the reader error");
+        assert!(inner.downcast_ref::<quick_xml::Error>().is_some());
 
         let io_err = FeedError::from(std::io::Error::other("io failure"));
         let io_source = StdError::source(&io_err).expect("IoError must carry a source");
         assert!(io_source.downcast_ref::<std::io::Error>().is_some());
-
-        let json_err =
-            FeedError::from(serde_json::from_str::<u8>("not json").expect_err("must fail"));
-        let json_source = StdError::source(&json_err).expect("JsonError must carry a source");
-        assert!(json_source.downcast_ref::<serde_json::Error>().is_some());
-
-        let url_err = FeedError::from(url::ParseError::EmptyHost);
-        let url_source = StdError::source(&url_err).expect("UrlError must carry a source");
-        assert!(url_source.downcast_ref::<url::ParseError>().is_some());
     }
 }

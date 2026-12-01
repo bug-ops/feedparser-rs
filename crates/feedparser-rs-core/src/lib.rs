@@ -6,6 +6,9 @@
 // lint sets unmodified — this crate has no proc-macro-generated `#[allow(clippy::all)]`
 // (unlike feedparser-rs-node's `#[napi]`), so `forbid` is safe here.
 #![forbid(clippy::too_many_arguments)]
+// Public API growth guard (#637): a public struct with all-public fields or a public enum
+// must be `#[non_exhaustive]`, or carry an `#[expect]` explaining why it is deliberately closed.
+#![warn(clippy::exhaustive_structs, clippy::exhaustive_enums)]
 
 //! # feedparser-rs: High-performance RSS/Atom/JSON Feed parser
 //!
@@ -116,11 +119,9 @@
 //! use feedparser_rs::{parse_with_limits, ParserLimits};
 //!
 //! // Customize limits for untrusted input
-//! let limits = ParserLimits {
-//!     max_entries: 100,
-//!     max_text_length: 50_000,
-//!     ..Default::default()
-//! };
+//! let limits = ParserLimits::default()
+//!     .with_max_entries(100)
+//!     .with_max_text_length(50_000);
 //!
 //! let xml = b"<rss version='2.0'><channel><title>Safe</title></channel></rss>";
 //! let feed = parse_with_limits(xml, limits).unwrap();
@@ -190,7 +191,9 @@ pub mod types;
 /// and encoding detection that are useful for feed processing.
 pub mod util;
 
-pub use error::{FeedError, Result};
+#[cfg(feature = "http")]
+pub use error::UrlParseError;
+pub use error::{FeedError, Result, XmlParseError};
 pub use limits::{LimitError, ParserLimits};
 pub use options::ParseOptions;
 pub use parser::{
@@ -209,6 +212,8 @@ pub use namespace::syndication::{SyndicationMeta, UpdatePeriod};
 
 #[cfg(feature = "http")]
 pub use http::{FeedHttpClient, FeedHttpResponse};
+#[cfg(feature = "http")]
+pub use util::ssrf::SsrfRejection;
 
 /// Parse feed from HTTP/HTTPS URL
 ///
@@ -235,11 +240,16 @@ pub use http::{FeedHttpClient, FeedHttpResponse};
 ///
 /// # Errors
 ///
-/// Returns `FeedError::Http` if:
-/// - Network error occurs
-/// - URL is invalid
-/// - HTTP status is 4xx or 5xx (except 304)
-/// - The decompressed body exceeds `max_feed_size_bytes` (100 MB by default)
+/// Returns `FeedError::Fetch` with a [`http::FetchError`] if:
+/// - The URL is invalid (`InvalidUrl`) or targets a blocked address, including a
+///   redirect hop (`BlockedAddress`)
+/// - More than 10 redirects are followed (`TooManyRedirects`)
+/// - The HTTP status is 4xx or 5xx (`Status`; 304 is not an error)
+/// - The decompressed body exceeds `max_feed_size_bytes` (`BodyTooLarge`, 100 MB by default)
+/// - A conditional-request header value is invalid (`InvalidHeader`)
+/// - Any other network error occurs (`Transport`)
+///
+/// Other [`FeedError`] variants report a failure to parse the fetched body.
 ///
 /// # Examples
 ///
@@ -282,7 +292,8 @@ pub fn parse_url(
 ///
 /// # Errors
 ///
-/// Returns `FeedError::Http` if the request fails or `FeedError::Parse` if parsing fails.
+/// Returns `FeedError::Fetch` if the request fails (see [`parse_url`]) or another
+/// [`FeedError`] if parsing fails.
 ///
 /// # Examples
 ///
@@ -331,17 +342,15 @@ pub fn parse_url_with_limits(
 ///
 /// # Errors
 ///
-/// Returns `FeedError::Http` if the request fails or `FeedError::Parse` if parsing fails.
+/// Returns `FeedError::Fetch` if the request fails (see [`parse_url`]) or another
+/// [`FeedError`] if parsing fails.
 ///
 /// # Examples
 ///
 /// ```no_run
 /// use feedparser_rs::{parse_url_with_options, ParseOptions};
 ///
-/// let options = ParseOptions {
-///     sanitize_html: false, // Trust this feed source
-///     ..ParseOptions::default()
-/// };
+/// let options = ParseOptions::default().with_sanitize_html(false);
 /// let feed = parse_url_with_options(
 ///     "https://example.com/feed.xml",
 ///     None,
@@ -391,10 +400,12 @@ fn fetch_and_parse(
         });
     }
 
-    if response.status >= 400 {
-        return Err(FeedError::Http {
-            message: format!("HTTP {} for URL: {}", response.status, response.url),
-        });
+    if let Some(status) = http::HttpStatus::new(response.status) {
+        return Err(http::FetchError::Status {
+            status,
+            url: response.url,
+        }
+        .into());
     }
 
     feed_from_response(response, options)

@@ -62,10 +62,7 @@ fn test_rss10_image_without_url_keeps_items() -> Result<()> {
 fn test_itunes_keywords_respect_max_tags() -> Result<()> {
     let ns = r#"xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd""#;
     let keywords = "<itunes:keywords>a, ,b,c</itunes:keywords>";
-    let limits = ParserLimits {
-        max_tags: 2,
-        ..ParserLimits::default()
-    };
+    let limits = ParserLimits::default().with_max_tags(2);
     for data in [
         format!(r#"<rss version="2.0" {ns}><channel>{keywords}</channel></rss>"#),
         format!(r#"<feed xmlns="http://www.w3.org/2005/Atom" {ns}>{keywords}</feed>"#),

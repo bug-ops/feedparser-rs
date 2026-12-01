@@ -24,6 +24,7 @@
 /// }
 /// ```
 mod client;
+mod error;
 /// SSRF-safe DNS resolver, closing the DNS-rebinding gap for `FeedHttpClient`
 mod resolver;
 mod response;
@@ -32,5 +33,6 @@ mod response;
 pub mod validation;
 
 pub use client::FeedHttpClient;
+pub use error::{FetchError, HeaderField, HttpStatus, TransportError, error_chain};
 pub use response::FeedHttpResponse;
 pub use validation::validate_url;

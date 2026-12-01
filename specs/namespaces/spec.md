@@ -46,7 +46,7 @@ WHEN a vocabulary below appears THE SYSTEM SHALL populate the listed fields.
 | Dublin Core `dc:` | creator, date, subject, description, publisher, rights, title, language, identifier, contributor | `dc_*`, and fallbacks into common fields | yes | yes | yes |
 | Content `content:encoded` | encoded | `Entry::content` | yes | yes | yes |
 | Syndication `sy:`/`syn:` | updatePeriod, updateFrequency, updateBase | `FeedMeta::syndication` | yes | no | yes |
-| Media RSS `media:` | content, group, thumbnail, title, description, keywords, category, rating, credit, copyright | `media_*`, tags, enclosures | yes | yes | no |
+| Media RSS `media:` | content, group, thumbnail, title, description, keywords, category, rating, credit, copyright | `media_*`, tags, enclosures | yes | yes | channel only |
 | GeoRSS `georss:` incl. GML `where` | point, line, polygon, box, where | `r#where` (`GeoLocation`) | yes | yes | yes |
 | W3C Geo `geo:` | lat, long | `geo_lat`, `geo_long`, `where` | yes | yes | yes |
 | Creative Commons | `creativeCommons:license`, `license` elements (RSS 2.0); `link rel="license"` (Atom) | `license` | yes | yes | no |
@@ -89,6 +89,26 @@ whatever their order, in RSS 2.0, Atom and RSS 1.0 at feed and entry level.
 
 **Priority**: must
 
+### FR-007
+
+WHEN iTunes or Media RSS elements appear in RSS 2.0 or Atom THE SYSTEM SHALL read them with one
+shared implementation (`parser/itunes.rs`: feed and entry iTunes data, owner, categories and the
+promotions; `parser/media.rs`: object, meta and text elements, `media:group`, `media:content`
+children, feed media). Atom `media:group` children and RSS 1.0 channel `media:*` are parsed. The
+two dialects behave alike: an `itunes:category` without `text` is ignored (RSS and Atom); the first
+nested subcategory wins; `itunes:image` always wins over the feed image; RSS `media:credit` keeps the
+entity `bozo`; an XML error in the `media:content` children sets `bozo`. An Atom feed no longer
+copies `itunes:summary` into `subtitle` when it has no subtitle (#632).
+
+**Priority**: must
+
+### FR-008
+
+WHEN an RSS 1.0 channel holds elements of other vocabularies THE SYSTEM SHALL keep native
+`title` and `description` ([[core-parsing/spec]] FR-024, #642).
+
+**Priority**: must
+
 ## 4. Non-Functional Requirements
 
 ### NFR-REL-001
@@ -112,12 +132,13 @@ Unknown elements are skipped without setting `bozo`, within the nesting limit.
 | Child elements in Dublin Core `title`, `description`, `rights`, `content:encoded`, Media RSS title or description | All text kept ([[core-parsing/spec]] FR-021); other namespace values end at the first child end tag |
 | Empty Dublin Core, `content:encoded`, licence or `wfw:commentRss` element in an RSS item | No overwrite and no empty person, tag or content ([[core-parsing/spec]] FR-019) |
 | Empty `dc:language` in an RSS 2.0 channel | Ignored ([[core-parsing/spec]] FR-020); RSS 1.0 keeps `""` (#612) |
+| Empty Media RSS `title` or `description`, feed-level iTunes text, Atom `source` children | Do not overwrite or block ([[core-parsing/spec]] FR-019, #639) |
 | Very long line or polygon | No point count limit (#596) |
 
 ## 7. Success Criteria
 
 `namespace_integration.rs`, `namespace_edge_cases.rs`, `test_georss_cc_namespaces.rs`,
-`test_media_namespace.rs`, `test_slash_wfw_namespaces.rs`, `test_thr_namespace.rs` and
+`test_media_namespace.rs`, `test_632_namespace_parity.rs`, `test_642_rss10_channel_qnames.rs`, `test_slash_wfw_namespaces.rs`, `test_thr_namespace.rs` and
 `test_threading_namespace.rs`, `test_acceptance_collection_limits.rs` and
 `test_namespace_text_bozo.rs`, `test_entity_lang_empty_elements.rs` and
 `test_nested_text_and_empty_values.rs` pass.
@@ -136,7 +157,6 @@ Unknown elements are skipped without setting `bozo`, within the nesting limit.
 ## 9. Known Discrepancies and Open Items
 
 - GeoRSS and GML line and polygon points have no count limit (#596).
-- Empty Media RSS `title` and `description`, feed-level iTunes text and Atom `source` children still overwrite or block (#639).
 - `parser/namespace_detection.rs` holds prefix types marked unused; matching helpers actually
   live in `parser/common.rs`, although contributor instructions name the former.
 

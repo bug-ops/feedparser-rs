@@ -33,17 +33,14 @@ mod http_tests {
             .brotli(true)
             .redirect(reqwest::redirect::Policy::limited(10))
             .build()
-            .map_err(|e| FeedError::Http {
-                message: format!("Failed to create HTTP client: {e}"),
-            })?;
+            .map_err(|e| FeedError::Unknown(format!("Failed to create HTTP client: {e}")))?;
 
         let mut headers = HeaderMap::new();
         let ua = user_agent.unwrap_or("feedparser-rs-test/0.1.0");
         headers.insert(
             USER_AGENT,
-            HeaderValue::from_str(ua).map_err(|e| FeedError::Http {
-                message: format!("Invalid User-Agent: {e}"),
-            })?,
+            HeaderValue::from_str(ua)
+                .map_err(|e| FeedError::Unknown(format!("Invalid User-Agent: {e}")))?,
         );
         headers.insert(
             ACCEPT,
@@ -59,18 +56,16 @@ mod http_tests {
         if let Some(etag_val) = etag {
             headers.insert(
                 IF_NONE_MATCH,
-                HeaderValue::from_str(etag_val).map_err(|e| FeedError::Http {
-                    message: format!("Invalid ETag: {e}"),
-                })?,
+                HeaderValue::from_str(etag_val)
+                    .map_err(|e| FeedError::Unknown(format!("Invalid ETag: {e}")))?,
             );
         }
 
         if let Some(modified_val) = modified {
             headers.insert(
                 IF_MODIFIED_SINCE,
-                HeaderValue::from_str(modified_val).map_err(|e| FeedError::Http {
-                    message: format!("Invalid Last-Modified: {e}"),
-                })?,
+                HeaderValue::from_str(modified_val)
+                    .map_err(|e| FeedError::Unknown(format!("Invalid Last-Modified: {e}")))?,
             );
         }
 
@@ -82,9 +77,7 @@ mod http_tests {
             .get(url)
             .headers(headers)
             .send()
-            .map_err(|e| FeedError::Http {
-                message: format!("HTTP request failed: {e}"),
-            })?;
+            .map_err(|e| FeedError::Unknown(format!("HTTP request failed: {e}")))?;
 
         let status = response.status().as_u16();
         let final_url = response.url().to_string();
@@ -104,21 +97,17 @@ mod http_tests {
         } else {
             response
                 .bytes()
-                .map_err(|e| FeedError::Http {
-                    message: format!("Failed to read response body: {e}"),
-                })?
+                .map_err(|e| FeedError::Unknown(format!("Failed to read response body: {e}")))?
                 .to_vec()
         };
 
-        Ok(FeedHttpResponse {
-            status,
-            url: final_url,
-            headers: headers_map,
-            body,
-            etag,
-            last_modified,
-            content_type,
-        })
+        let mut fetched = FeedHttpResponse::new(status, final_url);
+        fetched.headers = headers_map;
+        fetched.body = body;
+        fetched.etag = etag;
+        fetched.last_modified = last_modified;
+        fetched.content_type = content_type;
+        Ok(fetched)
     }
 
     // === Basic HTTP GET Tests ===
@@ -182,7 +171,7 @@ mod http_tests {
 
         assert!(result.is_err());
         match result.unwrap_err() {
-            FeedError::Http { message } => {
+            FeedError::Unknown(message) => {
                 assert!(
                     message.contains("request failed")
                         || message.contains("connection")
@@ -704,7 +693,7 @@ mod http_tests {
 
         assert!(result.is_err());
         match result.unwrap_err() {
-            FeedError::Http { message } => {
+            FeedError::Unknown(message) => {
                 assert!(message.contains("Invalid ETag") || message.contains("etag"));
             }
             _ => panic!("Expected HTTP error for invalid ETag"),
@@ -723,7 +712,7 @@ mod http_tests {
 
         assert!(result.is_err());
         match result.unwrap_err() {
-            FeedError::Http { message } => {
+            FeedError::Unknown(message) => {
                 assert!(
                     message.contains("Invalid Last-Modified") || message.contains("last-modified")
                 );
