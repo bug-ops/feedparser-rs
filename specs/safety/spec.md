@@ -207,6 +207,8 @@ requests matching its path filter and for 900 seconds weekly. It is not a requir
 ## 9. Known Discrepancies and Open Items
 
 - GeoRSS and GML line and polygon points have no count limit (#596).
+- The JSON Feed parser does not apply `max_text_length` to every copied string (#607) and reads
+  extension values in full before capping them (#606).
 - 6to4 `2002::/16` embedded IPv4 is not unwrapped (documented in `util/ssrf.rs`).
 - `.github/copilot-instructions.md` lists other limit values and a shorter tag list (#559).
 - Former draft 002: shipped by #438 as option A (wired). `resolve_relative_uris` was wired too.

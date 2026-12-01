@@ -106,9 +106,12 @@ its closing tag and continue with siblings.
 
 ### FR-006
 
-WHEN an unknown named entity or invalid character reference is found THE SYSTEM SHALL keep it
-literally and set `bozo`. Only the five XML predefined entities and numeric references are
-resolved; DTD-declared entities are never expanded.
+WHEN an unknown named entity or invalid character reference is found in element text or inside an
+xhtml construct that the RSS 2.0, RSS 1.0 or Atom parser reads, namespace elements included, THE
+SYSTEM SHALL keep it literally and set `bozo`. An earlier, more specific `bozo_exception` is kept;
+otherwise it is "Unresolvable entity in text" or a message naming the affected scope. Only the five
+XML predefined entities and numeric references are resolved; DTD-declared entities are never
+expanded. Text that is not read is not checked (#600, #601, #602).
 
 **Priority**: must
 
@@ -172,6 +175,7 @@ following element (its `rdf:about` still sets the feed `id`).
 ### FR-013
 
 WHEN the entry count exceeds `max_entries` THE SYSTEM SHALL drop the excess and set `bozo`.
+Self-closing entries and items count like any other.
 
 **Priority**: must
 
@@ -206,6 +210,52 @@ WHEN an element in an RSS 2.0 item is self-closing and its value is read from el
 SHALL treat `<x/>` as `<x></x>` and consume no following sibling. This covers the standard, `source`,
 iTunes, Dublin Core, Content, GeoRSS (other than `georss:where`), geo, Slash, WFW, licence and Media
 RSS text elements. A self-closing `source` keeps its `url` and has no title.
+
+**Priority**: must
+
+### FR-018
+
+WHEN an Atom `<entry/>` or an RSS 2.0 or RSS 1.0 `<item/>` is self-closing THE SYSTEM SHALL produce
+the same entry as for the open and close form, attributes included, subject to FR-013, and consume
+no following sibling.
+
+**Priority**: must
+
+### FR-019
+
+WHEN an element in an RSS 2.0 item is empty (`<x/>` or `<x></x>`) THE SYSTEM SHALL NOT replace a
+non-empty value set earlier, as follows. A lone empty element still yields an empty string.
+
+| Element | Behaviour when empty |
+|---------|----------------------|
+| `title`, `description`, `comments`, `link`, `pubDate` | The earlier value is kept (`pubDate` also keeps a `dc:date`-derived value); no empty link is added |
+| `guid` | The earlier `id` and its `isPermaLink` state are kept |
+| `author` | The earlier author is kept; a lone element gives `author=""` and no `author_detail` |
+| `category` | No tag is added when both the term and `domain` are empty |
+
+Dublin Core elements in RSS 2.0 items, and in the open and close form in RSS 1.0 items: `creator`
+neither replaces an author or earlier creator nor adds a person (a lone one gives `dc_creator=""`);
+`contributor` adds no person; `subject` adds no tag, but `dc_subject` records `""`; `rights` does
+not overwrite; the other elements only fill missing values.
+
+This deliberately differs from Python feedparser for `link`, `pubDate` and `dc:creator`, where an
+empty element wins and loses data. Not covered: RSS 1.0 core elements, RSS channels and Atom entries
+(#603); other namespace elements and blocked fallbacks (#604).
+
+**Priority**: must
+
+### FR-020
+
+WHEN the RSS 2.0 `<rss>` root has a non-empty `xml:lang` THE SYSTEM SHALL use it as the default
+language of channel and item text constructs, and as `feed.language` only if neither `<language>`
+nor `<dc:language>` sets one.
+
+- `<channel xml:lang>` overrides the root for text constructs, not for `feed.language`; an empty
+  value clears the root default.
+- An empty `xml:lang` on an item clears the root default; a language declared on `<channel>` is
+  still inherited (#605).
+- An empty `<language>` or `<dc:language>` in an RSS 2.0 channel is ignored: it sets no empty
+  string and overwrites no value.
 
 **Priority**: must
 
@@ -252,8 +302,9 @@ Dates are `jiff::Timestamp` (UTC).
 | Attribute errors in an RSS element | Remaining attributes used, `bozo` set |
 | Namespace declarations over `max_namespaces` | Extra ones dropped, `bozo` set |
 | `compat::is_valid_version` | True exactly for the strings of FR-002, `json10` and `json11`; `rss091` and the empty string are rejected |
-| Self-closing RSS `<item/>` or Atom `<entry/>` | No entry is produced (#586) |
-| Empty RSS item element after one with a value | The value is overwritten (#585) |
+| Self-closing RSS `<item/>` or Atom `<entry/>` | An entry is produced (FR-018) |
+| Empty RSS 2.0 item element after one with a value | The value is kept (FR-019) |
+| Text after a child element inside a text field | Dropped without `bozo` (#600) |
 | `bozo` raised several times | Not uniformly first-wins; some later messages replace earlier ones |
 
 ## 7. Success Criteria
@@ -262,7 +313,7 @@ Dates are `jiff::Timestamp` (UTC).
 |----|--------|--------|
 | SC-001 | Workspace tests and doctests | pass |
 | SC-002 | Well-formed fixtures in `tests/fixtures/` | `bozo=false` |
-| SC-003 | `test_acceptance_detection_decoding.rs`, `test_self_closing_elements.rs`, `test_channel_image_and_keywords.rs`, `test_acceptance_inheritance_bounds.rs` | pass |
+| SC-003 | `test_acceptance_detection_decoding.rs`, `test_self_closing_elements.rs`, `test_channel_image_and_keywords.rs`, `test_acceptance_inheritance_bounds.rs`, `test_entity_lang_empty_elements.rs` | pass |
 
 ## 8. Agent Boundaries
 
@@ -281,9 +332,19 @@ Dates are `jiff::Timestamp` (UTC).
   only the two URLs of [[json-feed/spec]] FR-009 match (#559).
 - `<rss version="0.90">` and a versionless `<rss>` report `rss090` and `rss20`; Python
   feedparser reports `rss` for both (#589).
-- `xml:lang` on the `<rss>` root is ignored (#587).
-- Unresolved entities in Atom text constructs and some RSS media elements set no `bozo`, contrary
-  to FR-006 (#588).
+- Text after a nested child element is dropped from RSS and Atom text fields, and entities in it are
+  not reported (#600).
+- Unresolved entities in skipped elements set no `bozo` (#601).
+- An xhtml construct without a `<div>` wrapper is emptied, and anything before the wrapper is
+  dropped, without `bozo` (#602).
+- Empty elements still overwrite values in RSS 1.0 items, RSS channels and Atom entries (#603), and
+  in some RSS 2.0 item namespace elements (#604).
+- An empty `xml:lang` does not clear the inherited language in RSS 1.0 items or under a declared
+  `<channel xml:lang>` (#605).
+- RSS 1.0 keeps an empty channel `dc:language` and never takes `feed.language` from the
+  `rdf:RDF` `xml:lang` (#612).
+- An over-limit RSS 2.0 item decrements the nesting depth twice (#608).
+- Per-parser entity `bozo` plumbing duplicates the reader-level record (#609).
 - Peak memory for feeds with many entries is higher without preallocation (#591).
 - `parse_json_feed` (crate-internal path) returns `Err` for a missing `version`; unreachable
   through `parse`, which classifies such input as unknown.

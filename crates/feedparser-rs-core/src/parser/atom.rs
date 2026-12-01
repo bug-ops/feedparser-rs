@@ -1,6 +1,6 @@
 //! Atom 1.0 parser implementation
 
-use std::{borrow::Cow, collections::HashMap};
+use std::{borrow::Cow, collections::HashMap, ops::ControlFlow};
 
 use jiff::Timestamp;
 
@@ -15,21 +15,18 @@ use crate::{
     },
     util::{base_url::BaseUrlContext, parse_date, text::truncate_to_length},
 };
-use quick_xml::{
-    Reader,
-    events::{BytesStart, Event, attributes::Attribute},
-};
+use quick_xml::events::{BytesStart, Event, attributes::Attribute};
 
 use super::common::{
     EVENT_BUFFER_CAPACITY, FromAttributes, LimitedCollectionExt, MAX_INHERITED_AUTHOR_BYTES,
     MAX_LANGUAGE_TAG_LEN, check_depth, extract_namespaces, extract_xml_base, extract_xml_lang,
     inheritable_author_bytes, init_feed, is_content_tag, is_dc_tag, is_geo_tag, is_georss_tag,
     is_itunes_tag, is_media_tag, is_slash_tag, is_thr_tag, is_wfw_tag, itunes_entry_meta,
-    itunes_feed_meta, open_tag, parse_georss_where, read_text, read_text_str,
+    itunes_feed_meta, open_tag, parse_georss_where, read_child_event, read_text, read_text_str,
     read_xhtml_content_str, skip_element, skip_to_end, skip_to_end_qualified,
     text_construct_from_content,
 };
-use super::context::{EntryCtx, XmlCtx};
+use super::context::{EntryCtx, XmlCtx, XmlReader};
 use super::rss::{handle_channel_podcast, handle_item_podcast};
 
 /// Feed-tier parse context: XML plumbing plus the read-only xml:base/xml:lang
@@ -105,7 +102,7 @@ pub fn parse_atom10_with_options(
         .check_feed_size(data.len())
         .map_err(|e| FeedError::InvalidFormat(e.to_string()))?;
 
-    let mut reader = Reader::from_reader(data);
+    let mut reader = XmlReader::new(data);
 
     let mut feed = init_feed(FeedVersion::Atom10);
     let mut buf = Vec::with_capacity(EVENT_BUFFER_CAPACITY);
@@ -179,6 +176,8 @@ pub fn parse_atom10_with_options(
     }
 
     inherit_feed_authors(&mut feed);
+
+    reader.report_unresolved_entity(&mut feed);
 
     Ok(feed)
 }
@@ -272,7 +271,7 @@ fn record_feed_bozo(feed: &mut ParsedFeed, err: &FeedError) {
 /// by the enclosing loop and misdispatched as if they were real feed-level siblings,
 /// silently overwriting unrelated feed metadata (#463).
 fn recover_feed_field_error(
-    reader: &mut Reader<&[u8]>,
+    reader: &mut XmlReader<'_>,
     buf: &mut Vec<u8>,
     tag: &[u8],
     depth: &mut usize,
@@ -309,7 +308,7 @@ fn recover_feed_error(
 
 /// Parse <feed> element
 fn parse_feed_element(
-    reader: &mut Reader<&[u8]>,
+    reader: &mut XmlReader<'_>,
     feed: &mut ParsedFeed,
     limits: &ParserLimits,
     depth: &mut usize,
@@ -404,8 +403,8 @@ fn dispatch_feed_tag(
         b"author" | b"contributor" if !is_empty => {
             parse_feed_person(ctx, element, feed, depth)?;
         }
-        b"entry" if !is_empty => {
-            if !parse_feed_entry(ctx, element, feed, depth) {
+        b"entry" => {
+            if !parse_feed_entry(ctx, element, feed, depth, is_empty) {
                 return Ok(false);
             }
         }
@@ -597,23 +596,26 @@ fn parse_feed_person(
     Ok(())
 }
 
-/// Parse a feed-level `<entry>` element and push it onto `feed.entries`.
+/// Applies the entry limit to a feed-level `<entry>`.
 ///
-/// Returns `false` when the caller must `continue` the event loop WITHOUT
-/// decrementing depth and WITHOUT `buf.clear()` — this function has already
-/// decremented depth internally, either because the entry limit was hit
-/// (`check_entry_limit` returned `Ok(false)`) or because `check_entry_limit`'s
-/// internal `skip_element` itself failed while skipping an over-limit entry
-/// (caught here as bozo instead of propagated, per #463).
-fn parse_feed_entry(
+/// `Break` carries the value [`parse_feed_entry`] must return without parsing.
+fn admit_feed_entry(
     ctx: &mut FeedCtx,
-    element: &BytesStart<'_>,
     feed: &mut ParsedFeed,
     depth: &mut usize,
-) -> bool {
+    is_empty: bool,
+) -> ControlFlow<bool> {
+    if is_empty {
+        // Nothing to skip, so over the limit the caller's normal bookkeeping applies.
+        return if feed.admits_entry(ctx.xml.limits) {
+            ControlFlow::Continue(())
+        } else {
+            ControlFlow::Break(true)
+        };
+    }
     match feed.check_entry_limit(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, depth) {
-        Ok(true) => {}
-        Ok(false) => return false,
+        Ok(true) => ControlFlow::Continue(()),
+        Ok(false) => ControlFlow::Break(false),
         Err(e) => {
             // `skip_element` inside `check_entry_limit` failed (nesting overflow or
             // ill-formed XML while skipping an over-limit entry) — record bozo and
@@ -627,8 +629,28 @@ fn parse_feed_entry(
             feed.bozo = true;
             skip_to_end_qualified(ctx.xml.reader, ctx.xml.buf, b"entry");
             *depth = depth.saturating_sub(1);
-            return false;
+            ControlFlow::Break(false)
         }
+    }
+}
+
+/// Parse a feed-level `<entry>` element and push it onto `feed.entries`.
+///
+/// Returns `false` when the caller must `continue` the event loop WITHOUT
+/// decrementing depth and WITHOUT `buf.clear()` — this function has already
+/// decremented depth internally, either because the entry limit was hit
+/// (`check_entry_limit` returned `Ok(false)`) or because `check_entry_limit`'s
+/// internal `skip_element` itself failed while skipping an over-limit entry
+/// (caught here as bozo instead of propagated, per #463).
+fn parse_feed_entry(
+    ctx: &mut FeedCtx,
+    element: &BytesStart<'_>,
+    feed: &mut ParsedFeed,
+    depth: &mut usize,
+    is_empty: bool,
+) -> bool {
+    if let ControlFlow::Break(keep_going) = admit_feed_entry(ctx, feed, depth, is_empty) {
+        return keep_going;
     }
 
     let mut entry_ctx = ctx.base.child();
@@ -647,6 +669,7 @@ fn parse_feed_entry(
         &entry_ctx,
         effective_lang,
         &feed.namespaces,
+        is_empty,
     ) {
         Ok((mut entry, entry_bozo, bozo_reason)) => {
             if entry_bozo && !feed.bozo {
@@ -978,6 +1001,7 @@ fn parse_entry(
     base_ctx: &BaseUrlContext,
     entry_lang: Option<&str>,
     namespaces: &HashMap<String, String>,
+    is_empty: bool,
 ) -> Result<(Entry, bool, Option<&'static str>)> {
     let mut entry = Entry::with_capacity();
     let mut ctx = EntryCtx {
@@ -990,7 +1014,7 @@ fn parse_entry(
     };
 
     loop {
-        match ctx.xml.reader.read_event_into(ctx.xml.buf) {
+        match read_child_event(ctx.xml.reader, ctx.xml.buf, is_empty) {
             Ok(ref event) if let Some((e, form)) = open_tag(event) => {
                 let is_empty = form.is_empty();
 
@@ -1755,7 +1779,7 @@ fn parse_text_construct(
 
 /// Parse <person> element (author, contributor)
 fn parse_person(
-    reader: &mut Reader<&[u8]>,
+    reader: &mut XmlReader<'_>,
     buf: &mut Vec<u8>,
     limits: &ParserLimits,
     depth: &mut usize,
@@ -1801,7 +1825,7 @@ fn parse_person(
 
 /// Parse <generator> element
 fn parse_generator(
-    reader: &mut Reader<&[u8]>,
+    reader: &mut XmlReader<'_>,
     buf: &mut Vec<u8>,
     e: &quick_xml::events::BytesStart,
     limits: &ParserLimits,
@@ -2202,7 +2226,7 @@ impl SourceFields {
 
 /// Parse <source> element (renamed to avoid confusion with RSS source)
 fn parse_atom_source(
-    reader: &mut Reader<&[u8]>,
+    reader: &mut XmlReader<'_>,
     buf: &mut Vec<u8>,
     limits: &ParserLimits,
     depth: &mut usize,
@@ -2274,7 +2298,7 @@ fn extract_href_attr(
 
 /// Parse `<itunes:owner>` element (name and email children).
 fn parse_atom_itunes_owner(
-    reader: &mut Reader<&[u8]>,
+    reader: &mut XmlReader<'_>,
     buf: &mut Vec<u8>,
     limits: &ParserLimits,
     depth: &mut usize,

@@ -123,6 +123,16 @@ WHEN collections are filled THE SYSTEM SHALL truncate each at its own limit with
 
 **Priority**: must
 
+### FR-011
+
+WHEN parsing a JSON Feed document THE SYSTEM SHALL stream it, keeping only the members it reads,
+while validating the whole document: invalid JSON anywhere, including in an unread member or past
+the entry limit, gives FR-001. Entries are built while `items` streams, and collections are capped
+as they are read. The last occurrence of a duplicate key wins, and feed `language` and `authors`
+apply to entries (FR-004) even when `items` precedes them.
+
+**Priority**: must
+
 ## 4. Non-Functional Requirements
 
 ### NFR-REL-001
@@ -132,6 +142,11 @@ Extension presence, absence or dropping never sets `bozo`.
 ### NFR-SEC-001
 
 Extension values are opaque and are not HTML-sanitized.
+
+### NFR-PERF-001
+
+Unread and mistyped members are not materialized, so they add no memory proportional to their
+size. Extension values are the exception (#606).
 
 ## 5. Data Model
 
@@ -157,7 +172,7 @@ Extension values are opaque and are not HTML-sanitized.
 | ID | Metric | Target |
 |----|--------|--------|
 | SC-001 | JSON Feed fixtures in `tests/fixtures/json/` | parse as expected |
-| SC-002 | `test_acceptance_detection_decoding.rs`, `test_acceptance_collection_limits.rs` | pass |
+| SC-002 | `test_acceptance_detection_decoding.rs`, `test_acceptance_collection_limits.rs`, `test_acceptance_inheritance_bounds.rs` | pass |
 
 ## 8. Agent Boundaries
 
@@ -172,8 +187,9 @@ Extension values are opaque and are not HTML-sanitized.
 
 ## 9. Known Discrepancies and Open Items
 
-- `id`, `url`, `external_url` and date strings are not truncated.
-- The parser builds a full `serde_json::Value` tree of the document (#594).
+- Item `id`, `url`, `external_url`, `image`, `banner_image`, date strings and tags, and the feed
+  `feed_url`, are copied without applying `max_text_length` (#607).
+- Extension values are materialized in full before the size and count caps of FR-007 apply (#606).
 - Decoding follows [[text-processing/spec]] FR-001 and FR-002: a header charset is ignored for
   JSON bodies, and JSON content is never read as an XML declaration.
 - Resolved from the former draft 003: value type is `serde_json::Value`; near-miss keys are

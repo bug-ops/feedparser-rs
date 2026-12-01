@@ -86,7 +86,8 @@ way. `feed.link` keeps the full channel link.
 ### FR-006
 
 WHEN a text value exceeds `max_text_length` in XML content THE SYSTEM SHALL abandon the element
-with an error recorded as `bozo`; JSON strings are truncated or skipped.
+with an error recorded as `bozo`; JSON strings are truncated or skipped, except those listed in
+#607.
 
 **Priority**: must
 

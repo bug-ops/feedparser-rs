@@ -35,6 +35,7 @@ graph TD
 | XML reading | Streaming `quick-xml` events with reused buffers | Bounded memory, tolerant recovery |
 | Routing | Crate-private `Detected` enum with a closed dialect enum per root kind | A root kind cannot carry another kind's version |
 | Shared state | `XmlCtx` and `EntryCtx` in `parser/context.rs` | Keeps signatures under the argument limit |
+| Entity reporting | `XmlReader` (`parser/context.rs`) records unresolved entities; each XML parser applies it to `bozo` at the end | A caller that only wants the text cannot lose the signal |
 | Sanitization | Post-parse pass | One place for all formats |
 | Recovery | Record bozo, skip to the closing tag | A broken field must not corrupt siblings |
 | Opening events | `open_tag(event)` yields the element and `ElementForm::{Start, Empty}` | No second destructure or `unreachable!()` |
@@ -45,6 +46,7 @@ graph TD
 crates/feedparser-rs-core/src/
   lib.rs  error.rs  limits.rs  options.rs
   parser/{mod,detect,common,context,namespace_detection,rss,rss10,atom,json}.rs
+  parser/json/project.rs
   types/{mod,feed,entry,common,generics,podcast,thread,version}.rs
   compat/mod.rs
 ```
@@ -54,7 +56,7 @@ crates/feedparser-rs-core/src/
 Unit tests inside modules; integration tests in `crates/feedparser-rs-core/tests/`
 (`integration_tests.rs`, `test_rss10.rs`, `test_rss_optional_elements.rs`,
 `test_truncated_feeds.rs`, `test_adversarial_input.rs`, `test_parser_limits.rs`,
-`guid_entity_tests.rs`); fixtures in `tests/fixtures/`; fuzz targets in `fuzz/`
+`guid_entity_tests.rs`, `test_entity_lang_empty_elements.rs`); fixtures in `tests/fixtures/`; fuzz targets in `fuzz/`
 ([[safety/spec]]).
 
 ## 4. Contracts

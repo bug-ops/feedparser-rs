@@ -258,15 +258,24 @@ impl ParsedFeed {
     ) -> Result<bool> {
         use crate::parser::skip_element;
 
-        if self.entries.is_at_limit(limits.max_entries) {
-            self.bozo = true;
-            self.bozo_exception = Some(format!("Entry limit exceeded: {}", limits.max_entries));
+        if self.admits_entry(limits) {
+            Ok(true)
+        } else {
             skip_element(reader, buf, limits, *depth)?;
             *depth = depth.saturating_sub(1);
             Ok(false)
-        } else {
-            Ok(true)
         }
+    }
+
+    /// Whether one more entry fits; sets bozo if not. Skips nothing, so it also
+    /// serves a self-closing `<item/>` or `<entry/>`.
+    pub(crate) fn admits_entry(&mut self, limits: &ParserLimits) -> bool {
+        let fits = !self.entries.is_at_limit(limits.max_entries);
+        if !fits {
+            self.bozo = true;
+            self.bozo_exception = Some(format!("Entry limit exceeded: {}", limits.max_entries));
+        }
+        fits
     }
 }
 

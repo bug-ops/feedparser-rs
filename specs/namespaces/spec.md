@@ -100,7 +100,9 @@ Unknown elements are skipped without setting `bozo`, within the nesting limit.
 | Dublin Core value where a native value exists | Native `title`, summary, language, id are kept |
 | Unresolvable entity inside a geometry | `bozo` |
 | Self-closing text element in an RSS 2.0 item | Same as the empty open/close form ([[core-parsing/spec]] FR-017) |
-| Unresolvable entity in a Media RSS element without a dedicated handler (for example `media:keywords`) | `bozo`; `media:title`, `description`, `rating` and `credit` in RSS 2.0 set none (#588) |
+| Unresolvable entity in a namespace element that is read, Media RSS included | `bozo` ([[core-parsing/spec]] FR-006) |
+| Empty Dublin Core element in an item | No overwrite and no empty person or tag ([[core-parsing/spec]] FR-019) |
+| Empty `dc:language` in an RSS 2.0 channel | Ignored ([[core-parsing/spec]] FR-020); RSS 1.0 keeps `""` (#612) |
 | Very long line or polygon | No point count limit (#596) |
 
 ## 7. Success Criteria
@@ -108,7 +110,7 @@ Unknown elements are skipped without setting `bozo`, within the nesting limit.
 `namespace_integration.rs`, `namespace_edge_cases.rs`, `test_georss_cc_namespaces.rs`,
 `test_media_namespace.rs`, `test_slash_wfw_namespaces.rs`, `test_thr_namespace.rs` and
 `test_threading_namespace.rs`, `test_acceptance_collection_limits.rs` and
-`test_namespace_text_bozo.rs` pass.
+`test_namespace_text_bozo.rs` and `test_entity_lang_empty_elements.rs` pass.
 
 ## 8. Agent Boundaries
 
@@ -124,6 +126,8 @@ Unknown elements are skipped without setting `bozo`, within the nesting limit.
 ## 9. Known Discrepancies and Open Items
 
 - GeoRSS and GML line and polygon points have no count limit (#596).
+- Empty `content:encoded`, `creativeCommons:license` and `wfw:commentRss` item elements still
+  overwrite or add empty data (#604).
 - `parser/namespace_detection.rs` holds prefix types marked unused; matching helpers actually
   live in `parser/common.rs`, although contributor instructions name the former.
 
