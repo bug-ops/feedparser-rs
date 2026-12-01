@@ -1,8 +1,6 @@
 //! Acceptance tests for #541: one charset parser, and decoding that agrees with
 //! `feed.encoding` and `bozo`, observed through the public API.
 
-#![allow(missing_docs)]
-
 use feedparser_rs::util::encoding::extract_charset_from_content_type;
 use feedparser_rs::{Result, parse};
 

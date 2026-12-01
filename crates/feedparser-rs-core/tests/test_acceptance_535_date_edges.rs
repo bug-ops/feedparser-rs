@@ -1,8 +1,6 @@
 //! Behaviour pinning for #535: inputs that must keep parsing once the two
 //! shadowed `DATE_FORMATS` entries are removed.
 
-#![allow(missing_docs)]
-
 use feedparser_rs::util::date::parse_date;
 use jiff::Timestamp;
 

@@ -1,7 +1,5 @@
 //! Acceptance tests for #540: non-ASCII caller input must never panic.
 
-#![allow(missing_docs)]
-
 use feedparser_rs::util::encoding::{detect_encoding_with_hint, extract_charset_from_content_type};
 use feedparser_rs::util::{date::parse_date, text::parse_rss_person};
 
