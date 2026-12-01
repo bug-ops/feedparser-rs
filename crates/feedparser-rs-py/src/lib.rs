@@ -1,7 +1,7 @@
 //! `PyO3` bindings exposing the `feedparser-rs` core as the `feedparser_rs` Python module.
 
 use pyo3::prelude::*;
-use pyo3::types::PyModule;
+use pyo3::types::{PyBytes, PyModule, PyString};
 
 use feedparser_rs as core;
 
@@ -206,15 +206,18 @@ fn parse_internal(
         resolve_relative_uris,
     };
 
-    // Try to extract as string first
-    if let Ok(s) = source.extract::<String>() {
-        // Check if it's a URL
-        if s.starts_with("http://") || s.starts_with("https://") {
+    // Size checks run before a conversion that would copy an oversized source.
+    if let Ok(s) = source.cast::<PyString>() {
+        let is_url = s
+            .call_method1("startswith", (("http://", "https://"),))?
+            .extract::<bool>()?;
+        if is_url {
             // Handle URL - requires http feature
             #[cfg(feature = "http")]
             {
-                let parsed = core::parse_url_with_options(&s, etag, modified, user_agent, &options)
-                    .map_err(convert_feed_error)?;
+                let parsed =
+                    core::parse_url_with_options(s.to_str()?, etag, modified, user_agent, &options)
+                        .map_err(convert_feed_error)?;
                 return PyParsedFeed::from_core(py, parsed);
             }
             #[cfg(not(feature = "http"))]
@@ -225,13 +228,23 @@ fn parse_internal(
             }
         }
 
-        // Parse as content
+        // Code points never outnumber UTF-8 bytes; the core rechecks the byte length.
+        check_source_size(&options.limits, s.len()?)?;
         let parsed =
-            core::parse_with_options(s.as_bytes(), &options).map_err(convert_feed_error)?;
+            core::parse_str_with_options(s.to_str()?, &options).map_err(convert_feed_error)?;
         return PyParsedFeed::from_core(py, parsed);
     }
 
-    // Try to extract as bytes
+    if let Ok(b) = source.cast::<PyBytes>() {
+        let parsed =
+            core::parse_with_options(b.as_bytes(), &options).map_err(convert_feed_error)?;
+        return PyParsedFeed::from_core(py, parsed);
+    }
+
+    // Other buffers, such as `bytearray`
+    if let Ok(len) = source.len() {
+        check_source_size(&options.limits, len)?;
+    }
     if let Ok(b) = source.extract::<Vec<u8>>() {
         let parsed = core::parse_with_options(&b, &options).map_err(convert_feed_error)?;
         return PyParsedFeed::from_core(py, parsed);
@@ -240,6 +253,13 @@ fn parse_internal(
     Err(pyo3::exceptions::PyTypeError::new_err(
         "source must be str, bytes, or URL",
     ))
+}
+
+/// Raises the same `ValueError` as the core's size check.
+fn check_source_size(limits: &core::ParserLimits, len: usize) -> PyResult<()> {
+    limits
+        .check_feed_size(len)
+        .map_err(|e| convert_feed_error(core::FeedError::InvalidFormat(e.to_string())))
 }
 
 /// Detect feed format without full parsing

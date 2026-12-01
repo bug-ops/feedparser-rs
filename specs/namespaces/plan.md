@@ -24,6 +24,7 @@ handler module in `namespace/`: `cc`, `content`, `dublin_core`, `georss`, `media
 | Item | Preconditions | Postconditions | Undefined behaviour |
 |------|---------------|----------------|---------------------|
 | `namespace::*::handle_*` | Element text already read | Target struct updated; unknown names ignored | none |
+| `dublin_core::handle_{feed,entry}_element`, `content::handle_entry_element`, `media_rss::handle_entry_element` | Same, plus `&ParserLimits` | Collections stay within their limits; extra items dropped | none |
 | `namespace::get_namespace_uri` / `get_namespace_prefix` | none | `Some` for the built-in table only | none |
 
 ## 3. Testing Strategy

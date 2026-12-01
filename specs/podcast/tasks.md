@@ -21,10 +21,13 @@ related:
 - [x] T003: `chat`, `podping`, `valueTimeSplit` (FR-006 to FR-008) (#437)
 - [x] T004: Item-level `value` (FR-008) (#466)
 - [x] T005: Binding exposure (#467, #473, #480)
+- [x] T006: URI-based namespace matching, Atom and RSS 1.0 support (FR-004, FR-005, FR-010, FR-011) (#557)
+- [x] T007: `integrity` from the `value` attribute without consuming siblings (FR-005, FR-010)
+- [x] T008: Limit iTunes categories and keywords (FR-001)
 
 ## Open
 
-- [ ] T006: URI-based namespace matching and Atom support (#557)
+- [ ] T009: Split `parse_itunes_category` (#592)
 
 ## See Also
 

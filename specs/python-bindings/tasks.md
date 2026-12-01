@@ -23,10 +23,11 @@ related:
 - [x] T005: Split `__getitem__` dispatch (FR-004) (#545)
 - [x] T006: Drop deprecated maturin feature (NFR-POR-001) (#548)
 - [x] T007: Add the Python 3.14 classifier (NFR-POR-001) (#549)
+- [x] T008: Do not re-decode `str` input (FR-002) (#564)
+- [x] T010: Check the source size before copying (FR-008) (#577)
 
 ## Open
 
-- [ ] T008: Do not re-decode `str` input (#564)
 - [ ] T009: Build without the `http` feature (#565)
 
 ## See Also

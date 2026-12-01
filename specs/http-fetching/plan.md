@@ -27,7 +27,8 @@ related:
 | `parse_url_with_limits(.., limits)` | none | Default options with limits | none |
 | `parse_url_with_options(.., options)` | none | FR-001 to FR-003; the response `content_type` takes part in decoding | none |
 | `FeedHttpClient::new()` | none | Client or `Err` | none |
-| `FeedHttpClient::get(url, etag, modified, extra)` | none | `FeedHttpResponse` for any status; empty body on 304 | none |
+| `FeedHttpClient::get(url, etag, modified, extra)` | none | `FeedHttpResponse` for any status; empty body on 304; body limit per spec FR-007 | none |
+| `FeedHttpClient::with_max_body_size(max_bytes)` | none | Sets the body limit used by `get` | none |
 | `http::validate_url(url)` | none | Parsed `Url` or `Err` | none |
 
 ## 3. Testing Strategy
@@ -38,4 +39,4 @@ related:
 
 | Risk | Impact | Mitigation |
 |------|--------|------------|
-| Unbounded body | Memory exhaustion | #553 |
+| A caller raises the body limit | Larger downloads | Default matches the parser limit |

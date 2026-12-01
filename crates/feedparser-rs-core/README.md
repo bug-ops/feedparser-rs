@@ -17,7 +17,7 @@ This is the core parsing library that powers the Python and Node.js bindings.
 - **Fast**: Native Rust performance (200+ MB/s throughput)
 - **Safe**: `unsafe_code` is denied (one documented exception), comprehensive error handling
 - **HTTP support**: Fetch feeds from URLs with compression and conditional GET
-- **Podcast support**: iTunes and Podcast 2.0 namespace extensions
+- **Podcast support**: iTunes and Podcast 2.0 namespace extensions (Podcast 2.0 in RSS 2.0, RSS 1.0 and Atom, under any prefix bound to its URI)
 - **Namespace extensions**: Dublin Core, Media RSS (`media:title`, `media:description`, `media:content`, `media:thumbnail`, `media:credit`, `media:copyright`, `media:rating`, `media:keywords`), Syndication, GeoRSS, Creative Commons
 - **JSON Feed extension objects**: generic capture of underscore-prefixed custom objects (e.g. `_cast`) at feed- and item-level via `json_extensions`
 - **Well-tested**: 91%+ test coverage with real-world feed fixtures
@@ -62,6 +62,23 @@ assert_eq!(feed.entries.len(), 1);
 # Ok::<(), feedparser_rs::FeedError>(())
 ```
 
+`FeedVersion::as_str` returns these RSS version strings: `rss090` (including Netscape RDF feeds), `rss091n`, `rss091u`, `rss092`, `rss093`, `rss094`, `rss20` (also for any `2.x` or a missing `version` attribute) and `rss` (any other `version` value); RSS 1.0 reports `rss10`.
+
+## Already Decoded Text
+
+Use `parse_str_with_options` when you hold a `str` rather than bytes. No charset detection runs: a declared encoding is ignored and `encoding` is `"utf-8"`.
+
+```rust
+use feedparser_rs::{ParseOptions, parse_str_with_options};
+
+let xml = r#"<?xml version="1.0" encoding="gbk"?>
+<rss version="2.0"><channel><title>héllo</title></channel></rss>"#;
+let feed = parse_str_with_options(xml, &ParseOptions::default())?;
+assert_eq!(feed.feed.title.as_deref(), Some("héllo"));
+assert_eq!(feed.encoding, "utf-8");
+# Ok::<(), feedparser_rs::FeedError>(())
+```
+
 ## HTTP Fetching
 
 Fetch feeds directly from URLs with automatic compression handling:
@@ -90,6 +107,8 @@ if feed2.status == Some(304) {
 > [!TIP]
 > Use conditional GET with ETag/Last-Modified to minimize bandwidth when polling feeds.
 
+The decompressed response body is capped: 100 MB for `parse_url`, and `max_feed_size_bytes` for `parse_url_with_limits` and `parse_url_with_options`. A larger body returns `FeedError::Http`. When you use `FeedHttpClient` directly, set the cap with `with_max_body_size` (default 100 MB).
+
 To disable HTTP support and reduce dependencies:
 
 ```toml
@@ -99,11 +118,11 @@ feedparser-rs = { version = "0.7", default-features = false }
 
 ## Character Encoding
 
-The parser picks the encoding in this order:
+For bytes, the parser picks the encoding in this order:
 
 1. Byte order mark
 2. `charset` of the HTTP `Content-Type` header (`parse_url` only; ignored for JSON bodies)
-3. XML declaration
+3. XML declaration at the start of the document (leading ASCII whitespace is allowed)
 4. UTF-8
 
 Unknown labels, and labels that map to the WHATWG `replacement` encoding (such as `iso-2022-kr`), are skipped.
@@ -120,7 +139,7 @@ When the label is rejected, or decoding with it fails, the parser tries in turn:
 
 If neither works, invalid sequences become U+FFFD, decoded with the chosen encoding, or with UTF-8 if the label was rejected.
 
-Documents with a UTF-16 BOM, and genuine BOM-less UTF-16 (NUL-interleaved), are decoded as UTF-16.
+Documents with a UTF-16 BOM, and genuine BOM-less UTF-16 (NUL-interleaved), are decoded as UTF-16. Documents with a UTF-32 BOM are decoded as UTF-32 and report `utf-32le` or `utf-32be`; invalid units become U+FFFD.
 
 Decoding with a fallback or replacing a byte sets `bozo`, and `bozo_exception` describes the problem (unless the parser already recorded another one).
 
@@ -172,6 +191,8 @@ let limits = ParserLimits {
 let feed = parse_with_limits(xml.as_bytes(), limits)?;
 # Ok::<(), feedparser_rs::FeedError>(())
 ```
+
+Input larger than `max_feed_size_bytes` returns an error before decoding. Most collections, such as links, authors, tags, content blocks and enclosures, are truncated at a `ParserLimits` count, in XML and JSON Feed alike.
 
 > [!NOTE]
 > Default limits are generous for typical feeds. Use `ParserLimits::strict()` for untrusted input.

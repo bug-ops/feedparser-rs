@@ -56,7 +56,8 @@ never overwritten with the header label; a 304 result reports `utf-8`.
 
 ### FR-003
 
-WHEN the status is 400 or above THE SYSTEM SHALL return `Err(FeedError::Http)`.
+WHEN the status is 400 or above `parse_url*` SHALL return `Err(FeedError::Http)` naming the status,
+also when the body is over the size limit.
 
 **Priority**: must
 
@@ -82,6 +83,18 @@ bytes; `etag` and `modified` are cut back to a character boundary.
 
 **Priority**: should
 
+### FR-007
+
+WHEN a response body is read THE SYSTEM SHALL read at most one byte more than the limit, counted on
+decompressed bytes. For a status below 400 a longer body returns
+`Err(FeedError::Http)` "Response body exceeds the limit of {max} bytes"; for 400 and above the body
+is truncated to the limit so that the status survives. A body of exactly the limit is accepted.
+`parse_url*` use `limits.max_feed_size_bytes`; `FeedHttpClient` defaults to
+`ParserLimits::default().max_feed_size_bytes` (100 MiB) and `with_max_body_size` changes it
+(`usize::MAX` removes the bound).
+
+**Priority**: must
+
 ## 4. Non-Functional Requirements
 
 ### NFR-SEC-001
@@ -90,7 +103,7 @@ TLS uses `rustls`.
 
 ### NFR-SEC-002
 
-The downloaded body shall be bounded. Not met today (#553).
+The downloaded body is bounded (FR-007).
 
 ## 5. Data Model
 
@@ -105,6 +118,8 @@ content_type }`. `content_type` is the single source of the header charset.
 | Repeated header names | Last value kept |
 | Long non-ASCII `etag` or `modified` | Truncated at a character boundary, no panic |
 | `charset` on a JSON body, or an unknown or `replacement` label | Ignored |
+| Small compressed response expanding past the limit | Rejected per FR-007 |
+| Limit of 0 | Any non-empty body is over the limit |
 
 ## 7. Success Criteria
 
@@ -123,7 +138,6 @@ content_type }`. `content_type` is the single source of the header charset.
 
 ## 9. Known Discrepancies and Open Items
 
-- The response body is unbounded (#553).
 - The `parse_url` example lacks `required-features`, so builds without `http` fail (#569).
 - `FeedHttpClient::get` extra headers can override the standard ones; callers own that choice.
 - Python `parse_url` takes no limits (use `parse_url_with_limits`).

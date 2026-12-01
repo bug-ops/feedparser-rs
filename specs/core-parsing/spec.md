@@ -54,30 +54,33 @@ THEN the result is Ok, bozo is true, bozo_exception is set and the title is pres
 
 ### FR-001
 
-WHEN `parse`, `parse_with_limits` or `parse_with_options` is called THE SYSTEM SHALL decode to
-UTF-8 ([[text-processing/spec]] FR-001, FR-002), detect the format, run the matching parser,
-record the lowercase name of the encoding used, set `bozo` on a decoding problem and, if
-`sanitize_html` is set, sanitize the result.
+WHEN `parse`, `parse_with_limits` or `parse_with_options` is called THE SYSTEM SHALL check the
+input size (FR-014), decode to UTF-8 ([[text-processing/spec]] FR-001, FR-002), detect the format,
+run the matching parser, record the lowercase name of the encoding used, set `bozo` on a decoding
+problem and, if `sanitize_html` is set, sanitize the result.
 
 **Priority**: must
 
 ### FR-002
 
-WHEN input starts (after ASCII whitespace) with `{` THE SYSTEM SHALL detect JSON Feed from the
-`version` value (`https://jsonfeed.org/version/1` or `/1.1`); otherwise it SHALL classify by the
-first XML element:
+WHEN input starts (after ASCII whitespace) with `{` THE SYSTEM SHALL detect JSON Feed as
+[[json-feed/spec]] FR-009 describes; otherwise it SHALL classify by the first XML element:
 
 | Root | Condition | Version string |
 |------|-----------|----------------|
 | `rss` | `version="0.90"` | `rss090` |
 | `rss` | `version="0.91"`, Netscape DOCTYPE in the first 512 bytes | `rss091n` |
 | `rss` | `version="0.91"` otherwise | `rss091u` |
-| `rss` | `version="0.92"` | `rss092` |
-| `rss` | `version="2.0"` or no version | `rss20` |
-| `rss` | any other version | unknown (#551) |
-| `RDF` | any namespace | `rss10` |
+| `rss` | `version="0.92"`, `"0.93"`, `"0.94"` | `rss092`, `rss093`, `rss094` |
+| `rss` | version starting with `2.`, or no version | `rss20` |
+| `rss` | any other value, including an empty one | `rss` |
+| `RDF` | default namespace equals `http://my.netscape.com/rdf/simple/0.9/` (ASCII case-insensitive) | `rss090` |
+| `RDF` | otherwise | `rss10` |
 | `feed` | `xmlns="http://purl.org/atom/ns#"` | `atom03` |
 | `feed` | anything else | `atom10` |
+
+Every `rss` root SHALL be parsed by the RSS 2.0 parser and every `RDF` root by the RSS 1.0 parser.
+The version value alone never sets `bozo`. `detect_format` routes and does not validate.
 
 **Priority**: must
 
@@ -118,6 +121,11 @@ WHEN parsing RSS 0.9x/2.0 THE SYSTEM SHALL map the channel elements `title`, `li
 and the item elements including `title`, `link`, `guid`, `description`, `pubDate`, `author`,
 `category`, `enclosure`, `comments`, `source`.
 
+`skipdays` holds only the weekday names `Monday` to `Sunday`: input is trimmed and matched ignoring
+ASCII case, stored in that spelling, once each, in first-seen order; other values are dropped
+without `bozo`. A channel `image` without a `url` is ignored without `bozo`, keeps an earlier image
+and does not affect the rest of the feed.
+
 **Priority**: must
 
 ### FR-008
@@ -147,15 +155,17 @@ honouring `type` on text constructs (text, html, xhtml), `xml:lang` and `xml:bas
 ### FR-011
 
 WHEN an Atom feed or entry lacks data THE SYSTEM SHALL apply: feed `id` as `link` if there is
-no link; entry `id` as `link` (`guidislink=true`); `published` as `updated`; feed authors
-inherited by entries without authors (RFC 4287 4.1.2).
+no link; entry `id` as `link` (`guidislink=true`); `published` as `updated`; feed authors (with
+`author`) inherited by entries without authors (RFC 4287 4.1.2), within the size limit of
+[[safety/spec]] FR-010.
 
 **Priority**: must
 
 ### FR-012
 
-WHEN parsing RSS 1.0 THE SYSTEM SHALL read `channel`, `item` (`rdf:about` as `id`), `image`
-and `textinput` children of the RDF root.
+WHEN parsing RSS 1.0 or RDF-based RSS 0.90 THE SYSTEM SHALL read `channel`, `item` (`rdf:about`
+as `id`), `image` and `textinput` children of the RDF root. A self-closing `<channel/>` consumes no
+following element (its `rdf:about` still sets the feed `id`).
 
 **Priority**: must
 
@@ -167,8 +177,10 @@ WHEN the entry count exceeds `max_entries` THE SYSTEM SHALL drop the excess and 
 
 ### FR-014
 
-WHEN the input exceeds `max_feed_size_bytes` THE SYSTEM SHALL return
-`Err(FeedError::InvalidFormat)`.
+WHEN the input of `parse`, `parse_with_limits`, `parse_with_options` or `parse_str_with_options`
+exceeds `max_feed_size_bytes` THE SYSTEM SHALL return `Err(FeedError::InvalidFormat)` before
+decoding or detection, including for input of unknown format. The format parsers apply the same
+check, with the same message, to the decoded text.
 
 **Priority**: must
 
@@ -180,6 +192,23 @@ absent and the raw `*_str` string is kept.
 
 **Priority**: should
 
+### FR-016
+
+WHEN `parse_str_with_options` receives already decoded text THE SYSTEM SHALL strip one leading
+U+FEFF, perform no encoding detection (a declared encoding label is ignored), report
+`encoding="utf-8"`, never set `bozo` for decoding and otherwise behave as `parse_with_options`.
+
+**Priority**: must
+
+### FR-017
+
+WHEN an element in an RSS 2.0 item is self-closing and its value is read from element text THE SYSTEM
+SHALL treat `<x/>` as `<x></x>` and consume no following sibling. This covers the standard, `source`,
+iTunes, Dublin Core, Content, GeoRSS (other than `georss:where`), geo, Slash, WFW, licence and Media
+RSS text elements. A self-closing `source` keeps its `url` and has no title.
+
+**Priority**: must
+
 ## 4. Non-Functional Requirements
 
 ### NFR-REL-001
@@ -189,12 +218,16 @@ workspace-wide.
 
 ### NFR-MNT-001
 
-Parser functions stay under 100 lines.
+Parser functions stay under 100 lines. `parse_itunes_category` does not meet this (#592).
 
 ### NFR-PERF-001
 
 [NEEDS CLARIFICATION: no throughput or memory target is defined; criterion benches exist in
 `crates/feedparser-rs-core/benches/`.]
+
+### NFR-PERF-002
+
+Parsing does not reserve capacity for `max_entries` entries in advance.
 
 ## 5. Data Model
 
@@ -203,7 +236,7 @@ Parser functions stay under 100 lines.
 | `ParsedFeed` | Parse result | `feed`, `entries`, `bozo`, `bozo_exception`, `encoding`, `version`, `namespaces`, `status`, `href`, `etag`, `modified`, `headers` (feature `http`) |
 | `FeedMeta` | Feed-level metadata | titles with `*_detail`, links, people, dates with `*_str`, tags, image/icon/logo, RSS channel extras, namespace data |
 | `Entry` | One item | `id`, texts, `content`, links, enclosures, dates with `*_str`, people, tags, `source`, namespace data |
-| `FeedVersion` | Closed enum of dialects | see FR-002 |
+| `FeedVersion` | Closed enum of dialects, including `Rss093`, `Rss094` and `RssUnknown` (`rss`) | see FR-002 and [[json-feed/spec]] FR-009 |
 | `Url`, `MimeType`, `Email` | String newtypes without validation | |
 
 Dates are `jiff::Timestamp` (UTC).
@@ -218,6 +251,9 @@ Dates are `jiff::Timestamp` (UTC).
 | Nesting beyond `max_nesting_depth` | The affected element is abandoned and `bozo` set |
 | Attribute errors in an RSS element | Remaining attributes used, `bozo` set |
 | Namespace declarations over `max_namespaces` | Extra ones dropped, `bozo` set |
+| `compat::is_valid_version` | True exactly for the strings of FR-002, `json10` and `json11`; `rss091` and the empty string are rejected |
+| Self-closing RSS `<item/>` or Atom `<entry/>` | No entry is produced (#586) |
+| Empty RSS item element after one with a value | The value is overwritten (#585) |
 | `bozo` raised several times | Not uniformly first-wins; some later messages replace earlier ones |
 
 ## 7. Success Criteria
@@ -226,6 +262,7 @@ Dates are `jiff::Timestamp` (UTC).
 |----|--------|--------|
 | SC-001 | Workspace tests and doctests | pass |
 | SC-002 | Well-formed fixtures in `tests/fixtures/` | `bozo=false` |
+| SC-003 | `test_acceptance_detection_decoding.rs`, `test_self_closing_elements.rs`, `test_channel_image_and_keywords.rs`, `test_acceptance_inheritance_bounds.rs` | pass |
 
 ## 8. Agent Boundaries
 
@@ -240,15 +277,17 @@ Dates are `jiff::Timestamp` (UTC).
 
 ## 9. Known Discrepancies and Open Items
 
-- `lib.rs` documents RSS 1.0 detection as requiring the RSS namespace; the code accepts any
-  `RDF` root (#559).
-- Real RSS 0.90 documents use an `RDF` root and are therefore reported as `rss10`.
+- `lib.rs` describes JSON Feed detection as a `version` starting with `https://jsonfeed.org`;
+  only the two URLs of [[json-feed/spec]] FR-009 match (#559).
+- `<rss version="0.90">` and a versionless `<rss>` report `rss090` and `rss20`; Python
+  feedparser reports `rss` for both (#589).
+- `xml:lang` on the `<rss>` root is ignored (#587).
+- Unresolved entities in Atom text constructs and some RSS media elements set no `bozo`, contrary
+  to FR-006 (#588).
+- Peak memory for feeds with many entries is higher without preallocation (#591).
 - `parse_json_feed` (crate-internal path) returns `Err` for a missing `version`; unreachable
   through `parse`, which classifies such input as unknown.
-- #551 unlisted RSS versions; #558 `compat::is_valid_version`.
 - The element form is passed to parser helpers as `is_empty: bool` (#562).
-- Every parse reserves capacity for `max_entries` entries (#574).
-- Input is decoded before the `max_feed_size_bytes` check (#577).
 
 ## See Also
 

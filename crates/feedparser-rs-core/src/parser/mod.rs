@@ -8,13 +8,14 @@ pub mod rss;
 pub mod rss10;
 
 use crate::{
-    error::Result,
+    error::{FeedError, Result},
     types::{FeedVersion, ParsedFeed},
     util::encoding::decode_document,
 };
 
 pub use common::skip_element;
 pub use detect::detect_format;
+use detect::{Detected, detect};
 
 /// Parse feed from raw bytes
 ///
@@ -68,10 +69,9 @@ pub fn parse(data: &[u8]) -> Result<ParsedFeed> {
 ///
 /// # Errors
 ///
-/// Returns an error if:
-/// - Feed size exceeds limits
-/// - Format is unknown or unsupported
-/// - Fatal parsing error occurs
+/// Returns `FeedError::InvalidFormat` if `data` exceeds `limits.max_feed_size_bytes`,
+/// or the error of a parser that cannot continue. An unrecognized format is not an
+/// error; it sets `bozo`.
 pub fn parse_with_limits(data: &[u8], limits: crate::ParserLimits) -> Result<ParsedFeed> {
     parse_with_options(
         data,
@@ -108,12 +108,40 @@ pub fn parse_with_limits(data: &[u8], limits: crate::ParserLimits) -> Result<Par
 ///
 /// # Errors
 ///
-/// Returns an error if:
-/// - Feed size exceeds limits
-/// - Format is unknown or unsupported
-/// - Fatal parsing error occurs
+/// Returns `FeedError::InvalidFormat` if `data` exceeds the size limit, or the
+/// error of a parser that cannot continue. An unrecognized format is not an error;
+/// it sets `bozo`.
 pub fn parse_with_options(data: &[u8], options: &crate::ParseOptions) -> Result<ParsedFeed> {
     parse_with_content_type(data, None, options)
+}
+
+/// Parse an already decoded string, ignoring any declared encoding.
+///
+/// Use it when the caller holds text rather than bytes, so no charset detection
+/// can misread it: an XML declaration label is ignored, one leading U+FEFF is
+/// stripped, `encoding` is `"utf-8"` and decoding never sets `bozo`. Everything
+/// else matches [`parse_with_options`].
+///
+/// # Errors
+///
+/// Same as [`parse_with_options`].
+///
+/// # Examples
+///
+/// ```
+/// use feedparser_rs::{ParseOptions, parse_str_with_options};
+///
+/// let xml = r#"<?xml version="1.0" encoding="gbk"?>
+/// <rss version="2.0"><channel><title>héllo</title></channel></rss>"#;
+/// let feed = parse_str_with_options(xml, &ParseOptions::default())?;
+/// assert_eq!(feed.feed.title.as_deref(), Some("héllo"));
+/// assert_eq!(feed.encoding, "utf-8");
+/// # Ok::<(), feedparser_rs::FeedError>(())
+/// ```
+pub fn parse_str_with_options(text: &str, options: &crate::ParseOptions) -> Result<ParsedFeed> {
+    check_input_size(text.len(), options)?;
+    let feed = parse_decoded(text.trim_prefix('\u{FEFF}').as_bytes(), options)?;
+    Ok(finish(feed, "utf-8".to_string(), None, options))
 }
 
 /// [`parse_with_options`] with the HTTP `Content-Type` header taking part in decoding.
@@ -122,11 +150,35 @@ pub fn parse_with_content_type(
     content_type: Option<&str>,
     options: &crate::ParseOptions,
 ) -> Result<ParsedFeed> {
+    check_input_size(data.len(), options)?;
     let decoded = decode_document(data, content_type);
-    let mut feed = parse_decoded(decoded.text.as_bytes(), options)?;
-    feed.encoding = decoded.encoding.name().to_ascii_lowercase();
+    let feed = parse_decoded(decoded.text.as_bytes(), options)?;
+    Ok(finish(
+        feed,
+        decoded.encoding.name(),
+        decoded.problem(),
+        options,
+    ))
+}
 
-    if let Some(problem) = decoded.problem() {
+/// Rejects oversized input before any work is spent on it.
+fn check_input_size(len: usize, options: &crate::ParseOptions) -> Result<()> {
+    options
+        .limits
+        .check_feed_size(len)
+        .map_err(|e| FeedError::InvalidFormat(e.to_string()))
+}
+
+/// Applies what every entry point adds on top of the format parser.
+fn finish(
+    mut feed: ParsedFeed,
+    encoding: String,
+    decoding_problem: Option<String>,
+    options: &crate::ParseOptions,
+) -> ParsedFeed {
+    feed.encoding = encoding;
+
+    if let Some(problem) = decoding_problem {
         feed.bozo = true;
         feed.bozo_exception.get_or_insert(problem);
     }
@@ -135,7 +187,7 @@ pub fn parse_with_content_type(
         crate::util::sanitize::sanitize_feed(&mut feed, &options.limits);
     }
 
-    Ok(feed)
+    feed
 }
 
 /// Detects the format of UTF-8 `data` and runs the matching parser.
@@ -143,40 +195,33 @@ fn parse_decoded(data: &[u8], options: &crate::ParseOptions) -> Result<ParsedFee
     let limits = options.limits;
     let resolve_relative_uris = options.resolve_relative_uris;
     // Detection needs UTF-8 input (required for correct UTF-16 handling).
-    let version = detect_format(data);
-
-    match version {
+    match detect(data) {
         // RSS variants (all use RSS 2.0 parser; overwrite version after parsing)
-        FeedVersion::Rss20
-        | FeedVersion::Rss092
-        | FeedVersion::Rss091Netscape
-        | FeedVersion::Rss091Userland
-        | FeedVersion::Rss090 => {
+        Detected::Rss(dialect) => {
             let mut parsed = rss::parse_rss20_with_options(data, limits, resolve_relative_uris)?;
-            parsed.version = version;
+            parsed.version = dialect.version();
             Ok(parsed)
         }
 
-        // Atom variants
-        FeedVersion::Atom10 | FeedVersion::Atom03 => {
-            atom::parse_atom10_with_options(data, limits, resolve_relative_uris)
-        }
+        Detected::Atom(_) => atom::parse_atom10_with_options(data, limits, resolve_relative_uris),
 
-        // RSS 1.0 (RDF)
-        FeedVersion::Rss10 => rss10::parse_rss10_with_options(data, limits, resolve_relative_uris),
+        // RSS 1.0 and 0.90 (RDF)
+        Detected::Rdf(dialect) => {
+            let mut parsed = rss10::parse_rss10_with_options(data, limits, resolve_relative_uris)?;
+            parsed.version = dialect.version();
+            Ok(parsed)
+        }
 
         // JSON Feed: `resolve_relative_uris` is intentionally not threaded through
         // here — the JSON Feed parser does not resolve relative URIs against a
         // base URL at all (JSON Feed has no `xml:base`-equivalent concept), so
         // there is nothing for the option to gate.
-        FeedVersion::JsonFeed10 | FeedVersion::JsonFeed11 => {
-            json::parse_json_feed_with_limits(data, limits)
-        }
+        Detected::JsonFeed(_) => json::parse_json_feed_with_limits(data, limits),
 
         // Unknown format - return a bozo feed since the format is unrecognized.
         // The bozo pattern requires we never panic and always return partial data,
         // but unrecognizable input must signal the caller via bozo=true.
-        FeedVersion::Unknown => {
+        Detected::Unrecognized => {
             let mut feed = ParsedFeed::new();
             feed.version = FeedVersion::Unknown;
             feed.bozo = true;

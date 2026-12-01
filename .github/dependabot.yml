@@ -30,6 +30,27 @@ updates:
         update-types:
           - "minor"
 
+  # Cargo dependencies (fuzz crate, outside the workspace)
+  - package-ecosystem: "cargo"
+    directory: "/fuzz"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5
+    labels:
+      - "dependencies"
+      - "rust"
+    commit-message:
+      prefix: "chore"
+      include: "scope"
+    groups:
+      fuzz-updates:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+
   # npm dependencies (Node.js bindings)
   - package-ecosystem: "npm"
     directory: "/crates/feedparser-rs-node"

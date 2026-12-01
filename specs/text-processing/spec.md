@@ -29,11 +29,15 @@ AS A consumer I WANT legacy encodings and date formats understood SO THAT old fe
 
 ### FR-001
 
-WHEN parsing bytes THE SYSTEM SHALL choose the encoding by BOM, then the HTTP `Content-Type`
-charset (only when fetched over HTTP), then the XML declaration within the first 512 bytes,
-then UTF-8, using `encoding_rs` labels. Unknown labels and labels mapping to the `replacement`
-encoding are skipped, and the header charset is ignored when the body looks like JSON (first
-byte after an optional UTF-8 BOM and ASCII whitespace is `{`). A BOM is never part of the text.
+WHEN parsing bytes THE SYSTEM SHALL first decode a document with a UTF-32LE or UTF-32BE byte
+order mark as UTF-32 (checked before the UTF-16 marks; invalid scalar values and a partial trailing
+unit become U+FFFD and set `bozo`; FR-002 fallbacks do not apply). Otherwise it SHALL choose the
+encoding by BOM, then the HTTP `Content-Type` charset (only when fetched over HTTP), then the XML
+declaration, then UTF-8, using `encoding_rs` labels. The declaration is honoured only as a
+`<?xml ... ?>` at the start of the document (ASCII whitespace may precede it) that closes within the
+first 512 bytes. Unknown labels and labels mapping to the `replacement` encoding are skipped, and
+the header charset is ignored when the body looks like JSON (first byte after an optional UTF-8 BOM
+and ASCII whitespace is `{`). A BOM is never part of the text.
 
 **Priority**: must
 
@@ -72,6 +76,11 @@ SHALL split it into `name` and `email`.
 WHEN `resolve_relative_uris` is true THE SYSTEM SHALL resolve relative links against `xml:base`
 (Atom, RSS 1.0) or the channel `link` (RSS 2.0). JSON Feed is not resolved.
 
+A base whose resolved value is longer than 512 bytes is not adopted: the previous base stays in
+effect, both for resolution and in `TextConstruct.base` and `Content.base`, and relative URLs stay
+unresolved when there is none. `BaseUrlContext::update_base` and `child_with_base` behave the same
+way. `feed.link` keeps the full channel link.
+
 **Priority**: must
 
 ### FR-006
@@ -98,6 +107,13 @@ parameter is absent, empty or an unknown label. Unquoted values are not cut at w
 
 **Priority**: must
 
+### FR-009
+
+WHEN an `xml:lang` (or JSON Feed `language`) value is longer than 64 bytes THE SYSTEM SHALL treat
+it as absent, without `bozo`.
+
+**Priority**: must
+
 ## 4. Non-Functional Requirements
 
 ### NFR-REL-001
@@ -114,7 +130,10 @@ workspace-wide.
 | Scenario | Behaviour |
 |----------|-----------|
 | Ambiguous `01/02/2024` | First matching format wins: month first |
-| UTF-32 BOM | Not decoded: UTF-32LE is read as UTF-16LE (`encoding="utf-16le"`), UTF-32BE as UTF-8; `bozo` is true and nothing is extracted (#556) |
+| UTF-32 BOM | Decoded; `encoding` is `utf-32le` or `utf-32be`; `bozo` only for invalid units: "document is not valid utf-32le; invalid bytes were replaced" (or `utf-32be`) |
+| UTF-32 without a BOM | Not sniffed (#590) |
+| `encoding=` outside a leading XML declaration | Ignored |
+| Declared encoding on `parse_str_with_options` input | Ignored ([[core-parsing/spec]] FR-016) |
 | HTTP `charset` differs from the XML declaration | The header wins unless contradicted or undecodable (FR-002) |
 | UTF-8 bytes declared as a multi-byte legacy encoding (`gbk`, `shift_jis`, ...) | May decode without errors into mojibake with `bozo=false` |
 | Wrong single-byte label over bytes of another single-byte encoding | Not detectable: mojibake with `bozo=false` |
@@ -124,7 +143,8 @@ workspace-wide.
 
 `encoding_integration.rs`, `test_timezone_preservation.rs`, `test_jiff_date_migration.rs`,
 `test_url_resolution.rs`, `test_acceptance_535_date_edges.rs`, `test_acceptance_540_no_panic.rs`,
-`test_acceptance_541_charset.rs`, `tests/internal/decode_acceptance.rs` and unit tests pass.
+`test_acceptance_541_charset.rs`, `test_acceptance_detection_decoding.rs`,
+`test_acceptance_inheritance_bounds.rs`, `tests/internal/decode_acceptance.rs` and unit tests pass.
 
 ## 8. Agent Boundaries
 
@@ -142,8 +162,7 @@ workspace-wide.
 - The public `detect_encoding`, `detect_encoding_with_hint`, `convert_to_utf8` and
   `detect_and_convert` do not apply the fallback chain of FR-002; the parser uses its own
   crate-private decoder.
-- `encoding=` is matched anywhere in the first 512 bytes, including in JSON bodies (#563).
-- UTF-32 is not decoded (#556).
+- UTF-32 without a byte order mark is not detected (#590).
 - "Timezone preservation" is limited to the raw `*_str` fields; parsed values are UTC.
 
 ## See Also

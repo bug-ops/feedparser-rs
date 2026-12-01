@@ -54,6 +54,8 @@ console.log(feed.entries[0].title);  // "Hello World"
 console.log(feed.version);  // "rss20"
 ```
 
+`version` is one of these for RSS: `rss090` (including Netscape RDF feeds), `rss091n`, `rss091u`, `rss092`, `rss093`, `rss094`, `rss20` (also for any `2.x` or a missing `version` attribute) and `rss` (any other `version` value); RSS 1.0 reports `rss10`.
+
 ## HTTP Fetching
 
 Fetch and parse feeds directly from URLs:
@@ -76,6 +78,8 @@ if (feed2.status === 304) {
 
 > **Tip:** `parseUrl` automatically handles compression (gzip, deflate, brotli) and follows redirects.
 
+The decompressed response body is capped at 100 MB, or at `maxSize` with `parseUrlWithOptions`. A larger body throws.
+
 ### Parsing from Buffer
 
 ```javascript
@@ -93,7 +97,7 @@ const feed = parse(buffer);
 Parse a feed from bytes or string.
 
 **Parameters:**
-- `source` - Feed content as Buffer or string
+- `source` - Feed content as Buffer or string. A string is not decoded again: a declared encoding is ignored and `encoding` is `utf-8`
 
 **Returns:**
 - `ParsedFeed` object with feed metadata and entries
@@ -275,11 +279,11 @@ try {
 
 ## Character Encoding
 
-The parser picks the encoding in this order:
+For `Buffer` input and URL fetches, the parser picks the encoding in this order:
 
 1. Byte order mark
 2. `charset` of the HTTP `Content-Type` header (`parseUrl` only; ignored for JSON bodies)
-3. XML declaration
+3. XML declaration at the start of the document (leading ASCII whitespace is allowed)
 4. UTF-8
 
 Unknown labels, and labels that map to the WHATWG `replacement` encoding (such as `iso-2022-kr`), are skipped.
@@ -296,7 +300,7 @@ When the label is rejected, or decoding with it fails, the parser tries in turn:
 
 If neither works, invalid sequences become U+FFFD, decoded with the chosen encoding, or with UTF-8 if the label was rejected.
 
-Documents with a UTF-16 BOM, and genuine BOM-less UTF-16 (NUL-interleaved), are decoded as UTF-16.
+Documents with a UTF-16 BOM, and genuine BOM-less UTF-16 (NUL-interleaved), are decoded as UTF-16. Documents with a UTF-32 BOM are decoded as UTF-32 and report `utf-32le` or `utf-32be`; invalid units become U+FFFD.
 
 Decoding with a fallback or replacing a byte sets `bozo`, and `bozoException` describes the problem (unless the parser already recorded another one).
 

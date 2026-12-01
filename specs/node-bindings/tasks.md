@@ -20,10 +20,8 @@ related:
 - [x] T002: Type mirrors and dates (FR-005)
 - [x] T003: Podcast and `json_extensions` exposure (FR-007) (#467, #480, #487)
 - [x] T004: Run node crate Rust tests on node-only PRs (#546)
-
-## Open
-
-- [ ] T005: Bound downloads in `parseUrl*` (#553)
+- [x] T005: Bound downloads in `parseUrl*` (FR-004) (#553)
+- [x] T006: Do not re-decode `string` input (FR-002) (#564)
 
 ## See Also
 

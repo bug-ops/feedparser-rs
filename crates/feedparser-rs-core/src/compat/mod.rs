@@ -67,8 +67,8 @@ pub fn format_duration(seconds: u32) -> String {
 
 /// Check if a string is a valid feed version identifier
 ///
-/// Validates whether a version string matches one of the known
-/// feed format versions supported by feedparser.
+/// Validates whether a version string is one that
+/// [`FeedVersion::as_str`] can report for a recognized format.
 ///
 /// # Arguments
 ///
@@ -86,6 +86,7 @@ pub fn format_duration(seconds: u32) -> String {
 /// assert!(is_valid_version("rss20"));
 /// assert!(is_valid_version("atom10"));
 /// assert!(is_valid_version("json11"));
+/// assert!(is_valid_version("rss"));
 /// assert!(!is_valid_version("invalid"));
 /// assert!(!is_valid_version(""));
 /// ```
@@ -94,8 +95,12 @@ pub fn is_valid_version(version: &str) -> bool {
     matches!(
         version,
         "rss090"
-            | "rss091"
+            | "rss091n"
+            | "rss091u"
             | "rss092"
+            | "rss093"
+            | "rss094"
+            | "rss"
             | "rss10"
             | "rss20"
             | "atom03"
@@ -157,14 +162,41 @@ mod tests {
     #[test]
     fn test_is_valid_version_valid() {
         assert!(is_valid_version("rss090"));
-        assert!(is_valid_version("rss091"));
-        assert!(is_valid_version("rss092"));
-        assert!(is_valid_version("rss10"));
-        assert!(is_valid_version("rss20"));
-        assert!(is_valid_version("atom03"));
-        assert!(is_valid_version("atom10"));
-        assert!(is_valid_version("json10"));
-        assert!(is_valid_version("json11"));
+        assert!(is_valid_version("rss091n"));
+        assert!(is_valid_version("rss"));
+        assert!(!is_valid_version("rss091"));
+    }
+
+    /// Exhaustive, so a new variant cannot compile until the walk below visits it.
+    const fn successor(version: FeedVersion) -> Option<FeedVersion> {
+        use FeedVersion as V;
+        match version {
+            V::Rss090 => Some(V::Rss091Netscape),
+            V::Rss091Netscape => Some(V::Rss091Userland),
+            V::Rss091Userland => Some(V::Rss092),
+            V::Rss092 => Some(V::Rss093),
+            V::Rss093 => Some(V::Rss094),
+            V::Rss094 => Some(V::RssUnknown),
+            V::RssUnknown => Some(V::Rss10),
+            V::Rss10 => Some(V::Rss20),
+            V::Rss20 => Some(V::Atom03),
+            V::Atom03 => Some(V::Atom10),
+            V::Atom10 => Some(V::JsonFeed10),
+            V::JsonFeed10 => Some(V::JsonFeed11),
+            V::JsonFeed11 => Some(V::Unknown),
+            V::Unknown => None,
+        }
+    }
+
+    #[test]
+    fn test_is_valid_version_matches_every_variant() {
+        for version in std::iter::successors(Some(FeedVersion::Rss090), |&v| successor(v)) {
+            assert_eq!(
+                is_valid_version(version.as_str()),
+                version != FeedVersion::Unknown,
+                "{version:?}"
+            );
+        }
     }
 
     #[test]

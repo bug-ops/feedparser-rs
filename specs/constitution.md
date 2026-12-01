@@ -48,7 +48,7 @@ All parsing logic lives in the core crate; bindings only convert options and res
 - `Err` is reserved for conditions outside tolerant parsing (size limit, HTTP failure).
   Current exceptions are listed in [[core-parsing/spec]].
 - Every collection and text field fed by input is bounded by `ParserLimits`.
-  Known gaps: #553, #554.
+  Known gap: #596.
 - Dates are parsed only by `util/date.rs::parse_date`.
 
 ## IV. Code Style and Lints
@@ -80,9 +80,11 @@ CI (`.github/workflows/ci.yml`) additionally runs `cargo deny`, doctests, Python
 Node.js tests, generated-binding drift check, coverage and an MSRV check. Rust tests run on
 Linux, macOS and Windows. Fuzzing runs in a separate, non-required workflow ([[safety/spec]]).
 
-Open tooling gaps: actions pinned to mutable tags (#561), Copilot setup steps skip the Python
-crate in clippy (#567), pull requests save extra Rust caches (#573), `cargo make bench` names a
-missing package (#575).
+Workflows and the Copilot setup steps pin every action to a full commit SHA with a version comment.
+The jobs of `ci.yml` save Rust caches only on `main`.
+
+Open tooling gaps: Copilot setup steps skip the Python crate in clippy (#567) and live where GitHub
+does not read them (#593); publish jobs use dependency caches and Dependabot has no cooldown (#595).
 
 ## VI. Security
 

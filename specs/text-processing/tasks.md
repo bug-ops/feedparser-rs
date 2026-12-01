@@ -22,12 +22,14 @@ related:
 - [x] T004: Fix non-ASCII slicing panics (NFR-REL-001) (#540)
 - [x] T005: Use the HTTP charset when decoding (FR-001, FR-007, FR-008) (#541)
 - [x] T006: Set `bozo` on decoding errors (FR-002) (#555)
+- [x] T007: UTF-32 handling (FR-001) (#556)
 - [x] T008: Date benchmark and pattern cleanup (#535)
+- [x] T009: Read the label only from a real XML declaration (FR-001) (#563)
+- [x] T010: Bound base URL and language length (FR-005, FR-009)
 
 ## Open
 
-- [ ] T007: UTF-32 handling (#556)
-- [ ] T009: Read the label only from a real XML declaration (#563)
+- [ ] T011: Sniff UTF-32 without a byte order mark (#590)
 
 ## See Also
 

@@ -5,6 +5,7 @@
 use crate::{
     ParserLimits,
     error::{FeedError, Result},
+    parser::common::{MAX_INHERITED_AUTHOR_BYTES, MAX_LANGUAGE_TAG_LEN, inheritable_author_bytes},
     types::{
         Content, Enclosure, Entry, FeedMeta, FeedVersion, LimitedCollectionExt, Link, ParseFrom,
         ParsedFeed, Person, Tag, TextConstruct,
@@ -29,15 +30,11 @@ pub fn parse_json_feed(data: &[u8]) -> Result<ParsedFeed> {
 
 /// Parse JSON Feed with custom limits
 pub fn parse_json_feed_with_limits(data: &[u8], limits: ParserLimits) -> Result<ParsedFeed> {
-    if data.len() > limits.max_feed_size_bytes {
-        return Err(FeedError::InvalidFormat(format!(
-            "Feed size {} exceeds limit {}",
-            data.len(),
-            limits.max_feed_size_bytes
-        )));
-    }
+    limits
+        .check_feed_size(data.len())
+        .map_err(|e| FeedError::InvalidFormat(e.to_string()))?;
 
-    let mut feed = ParsedFeed::with_capacity(limits.max_entries);
+    let mut feed = ParsedFeed::new();
 
     let json: Value = match serde_json::from_slice(data) {
         Ok(v) => v,
@@ -69,7 +66,15 @@ pub fn parse_json_feed_with_limits(data: &[u8], limits: ParserLimits) -> Result<
     let feed_lang = json
         .get("language")
         .and_then(|v| v.as_str())
-        .filter(|s| !s.is_empty() && s.len() <= limits.max_text_length);
+        .filter(|s| !s.is_empty() && s.len() <= MAX_LANGUAGE_TAG_LEN);
+
+    // Over the cap no item inherits: the feed keeps its authors.
+    let inheritable_authors: &[Person] =
+        if inheritable_author_bytes(&feed.feed.authors, None) <= MAX_INHERITED_AUTHOR_BYTES {
+            &feed.feed.authors
+        } else {
+            &[]
+        };
 
     if let Some(items) = json.get("items").and_then(|v| v.as_array()) {
         for (idx, item) in items.iter().enumerate() {
@@ -82,7 +87,7 @@ pub fn parse_json_feed_with_limits(data: &[u8], limits: ParserLimits) -> Result<
                 break;
             }
             feed.entries
-                .push(parse_item(item, &limits, feed_lang, &feed.feed.authors));
+                .push(parse_item(item, &limits, feed_lang, inheritable_authors));
         }
     }
 
@@ -187,7 +192,7 @@ fn parse_feed_metadata(json: &Value, feed: &mut FeedMeta, limits: &ParserLimits)
     if let Some(feed_url) = json.get("feed_url").and_then(|v| v.as_str()) {
         let _ = feed.links.try_push_limited(
             Link::self_link(feed_url, "application/feed+json"),
-            limits.max_entries,
+            limits.max_links_per_feed,
         );
     }
 
@@ -220,7 +225,7 @@ fn parse_feed_metadata(json: &Value, feed: &mut FeedMeta, limits: &ParserLimits)
 
     if let Some(language) = json.get("language").and_then(|v| v.as_str())
         && !language.is_empty()
-        && language.len() <= limits.max_text_length
+        && language.len() <= MAX_LANGUAGE_TAG_LEN
     {
         feed.language = Some(language.into());
         // Propagate feed-level language to title and subtitle TextConstructs
@@ -258,7 +263,7 @@ fn parse_feed_metadata(json: &Value, feed: &mut FeedMeta, limits: &ParserLimits)
                     .map(Into::into);
                 let mut link = Link::hub(url);
                 link.link_type = hub_type;
-                let _ = feed.links.try_push_limited(link, limits.max_entries);
+                let _ = feed.links.try_push_limited(link, limits.max_links_per_feed);
             }
         }
     }
@@ -278,10 +283,10 @@ fn parse_item(
     let item_lang = json
         .get("language")
         .and_then(|v| v.as_str())
-        .filter(|s| !s.is_empty() && s.len() <= limits.max_text_length);
+        .filter(|s| !s.is_empty() && s.len() <= MAX_LANGUAGE_TAG_LEN);
     let effective_lang = item_lang.or(feed_lang);
 
-    // Order is mandatory: group 1's and group 3's links share a `max_entries` cap,
+    // Order is mandatory: group 1's and group 3's links share a `max_links_per_entry` cap,
     // so swapping them would change which links survive truncation on a capped
     // feed. Group 4's author-inheritance block reads `entry.authors.is_empty()`,
     // so it must run immediately after its own `parse_authors` call.
@@ -305,13 +310,13 @@ fn parse_item_identity(json: &Value, entry: &mut Entry, limits: &ParserLimits) {
         entry.link = Some(url.to_string());
         let _ = entry
             .links
-            .try_push_limited(Link::alternate(url), limits.max_entries);
+            .try_push_limited(Link::alternate(url), limits.max_links_per_entry);
     }
 
     if let Some(external_url) = json.get("external_url").and_then(|v| v.as_str()) {
         let _ = entry
             .links
-            .try_push_limited(Link::related(external_url), limits.max_entries);
+            .try_push_limited(Link::related(external_url), limits.max_links_per_entry);
         entry.external_url = Some(external_url.to_string());
     }
 }
@@ -345,7 +350,7 @@ fn parse_item_text(
                 base: None,
                 src: None,
             },
-            limits.max_entries,
+            limits.max_content_blocks,
         );
     }
 
@@ -359,7 +364,7 @@ fn parse_item_text(
                 base: None,
                 src: None,
             },
-            limits.max_entries,
+            limits.max_content_blocks,
         );
     }
 
@@ -381,7 +386,7 @@ fn parse_item_media_and_dates(json: &Value, entry: &mut Entry, limits: &ParserLi
     if let Some(image) = json.get("image").and_then(|v| v.as_str()) {
         let _ = entry.links.try_push_limited(
             Link::enclosure(image, Some("image/*".into())),
-            limits.max_entries,
+            limits.max_links_per_entry,
         );
     }
 
@@ -390,7 +395,7 @@ fn parse_item_media_and_dates(json: &Value, entry: &mut Entry, limits: &ParserLi
     {
         let _ = entry
             .links
-            .try_push_limited(Link::banner(banner), limits.max_entries);
+            .try_push_limited(Link::banner(banner), limits.max_links_per_entry);
     }
 
     if let Some(date_str) = json.get("date_published").and_then(|v| v.as_str()) {
@@ -408,7 +413,7 @@ fn parse_item_media_and_dates(json: &Value, entry: &mut Entry, limits: &ParserLi
             if let Some(enclosure) = Enclosure::parse_from(attachment) {
                 let _ = entry
                     .enclosures
-                    .try_push_limited(enclosure, limits.max_entries);
+                    .try_push_limited(enclosure, limits.max_enclosures);
             }
         }
     }
@@ -453,7 +458,7 @@ fn parse_item_tags_and_lang(
             if let Some(tag_str) = tag_val.as_str() {
                 let _ = entry
                     .tags
-                    .try_push_limited(Tag::new(tag_str), limits.max_entries);
+                    .try_push_limited(Tag::new(tag_str), limits.max_tags);
             }
         }
     }
@@ -486,13 +491,13 @@ fn parse_authors(
                     author.clone_from(&parsed.name);
                     *author_detail = Some(parsed.clone());
                 }
-                let _ = authors.try_push_limited(parsed, limits.max_entries);
+                let _ = authors.try_push_limited(parsed, limits.max_authors);
             }
         }
     } else if let Some(parsed) = json.get("author").and_then(Person::parse_from) {
         author.clone_from(&parsed.name);
         *author_detail = Some(parsed.clone());
-        let _ = authors.try_push_limited(parsed, limits.max_entries);
+        let _ = authors.try_push_limited(parsed, limits.max_authors);
     }
 }
 

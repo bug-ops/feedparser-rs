@@ -160,6 +160,11 @@ pub fn combine_bases(parent_base: Option<&str>, child_base: Option<&str>) -> Opt
     }
 }
 
+/// Longest base URL a [`BaseUrlContext`] adopts from `update_base` or `child_with_base`.
+///
+/// Every relative URL and text construct under a base carries a copy of it.
+const MAX_BASE_URL_LEN: usize = 512;
+
 /// Context for tracking base URLs during parsing
 ///
 /// This struct maintains the current base URL context and provides
@@ -220,10 +225,13 @@ impl BaseUrlContext {
 
     /// Updates the base URL with a new xml:base value
     ///
-    /// The new base is resolved against the current base if it's relative.
+    /// The new base is resolved against the current base if it's relative. A result
+    /// longer than 512 bytes is not adopted: the current base stays in effect.
     pub fn update_base(&mut self, xml_base: &str) {
         let new_base = resolve_url(xml_base, self.base.as_deref());
-        self.base = Some(new_base);
+        if new_base.len() <= MAX_BASE_URL_LEN {
+            self.base = Some(new_base);
+        }
     }
 
     /// Resolves a URL against the current base
@@ -343,9 +351,14 @@ impl BaseUrlContext {
     }
 
     /// Creates a child context with an additional xml:base
+    ///
+    /// If the combined base is longer than 512 bytes, the child inherits this
+    /// context's base unchanged.
     #[must_use]
     pub fn child_with_base(&self, xml_base: &str) -> Self {
-        let new_base = combine_bases(self.base.as_deref(), Some(xml_base));
+        let new_base = combine_bases(self.base.as_deref(), Some(xml_base))
+            .filter(|base| base.len() <= MAX_BASE_URL_LEN)
+            .or_else(|| self.base.clone());
         Self {
             base: new_base,
             resolve: self.resolve,
@@ -501,6 +514,24 @@ mod tests {
         assert_eq!(
             ctx.child_with_base("sub/").resolve("page.html"),
             "page.html"
+        );
+    }
+
+    #[test]
+    fn test_context_base_length_limit() {
+        const OUTER: &str = "http://example.com/";
+        let fits = format!("{OUTER}{}", "a".repeat(MAX_BASE_URL_LEN - OUTER.len()));
+        let too_long = format!("{fits}a");
+
+        for (xml_base, expected) in [(&fits, fits.as_str()), (&too_long, OUTER)] {
+            let mut ctx = BaseUrlContext::with_base(OUTER);
+            assert_eq!(ctx.child_with_base(xml_base).base(), Some(expected));
+            ctx.update_base(xml_base);
+            assert_eq!(ctx.base(), Some(expected));
+        }
+        assert_eq!(
+            BaseUrlContext::new().child_with_base(&too_long).base(),
+            None
         );
     }
 

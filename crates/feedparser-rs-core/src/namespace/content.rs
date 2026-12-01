@@ -9,7 +9,10 @@
 ///
 /// Elements:
 /// - `content:encoded` → adds to entry.content with type "text/html"
-use crate::types::{Content, Entry};
+use crate::{
+    ParserLimits,
+    types::{Content, Entry, LimitedCollectionExt},
+};
 
 /// Content namespace URI
 pub const CONTENT_NAMESPACE: &str = "http://purl.org/rss/1.0/modules/content/";
@@ -21,22 +24,29 @@ pub const CONTENT_NAMESPACE: &str = "http://purl.org/rss/1.0/modules/content/";
 /// * `element` - Local name of the element (without namespace prefix)
 /// * `text` - Text content of the element
 /// * `entry` - Entry to update
+/// * `lang` - Effective `xml:lang` of the content, if any
+/// * `base` - Effective `xml:base` of the content, if any
+/// * `limits` - `max_content_blocks` caps `entry.content`; extra blocks are dropped silently
 pub fn handle_entry_element(
     element: &str,
     text: &str,
     entry: &mut Entry,
     lang: Option<&str>,
     base: Option<&str>,
+    limits: &ParserLimits,
 ) {
     if element == "encoded" {
         // content:encoded → add to entry.content as HTML
-        entry.content.push(Content {
-            value: text.to_string(),
-            content_type: Some("text/html".into()),
-            language: lang.filter(|s| !s.is_empty()).map(Into::into),
-            base: base.filter(|s| !s.is_empty()).map(ToString::to_string),
-            src: None,
-        });
+        entry.content.try_push_limited(
+            Content {
+                value: text.to_string(),
+                content_type: Some("text/html".into()),
+                language: lang.filter(|s| !s.is_empty()).map(Into::into),
+                base: base.filter(|s| !s.is_empty()).map(ToString::to_string),
+                src: None,
+            },
+            limits.max_content_blocks,
+        );
     }
 }
 
@@ -49,7 +59,14 @@ mod tests {
         let mut entry = Entry::default();
         let html = r"<p>Full HTML content with <strong>formatting</strong>.</p>";
 
-        handle_entry_element("encoded", html, &mut entry, None, None);
+        handle_entry_element(
+            "encoded",
+            html,
+            &mut entry,
+            None,
+            None,
+            &ParserLimits::default(),
+        );
 
         assert_eq!(entry.content.len(), 1);
         assert_eq!(entry.content[0].value, html);
@@ -60,8 +77,22 @@ mod tests {
     fn test_multiple_content_encoded() {
         let mut entry = Entry::default();
 
-        handle_entry_element("encoded", "<p>First content</p>", &mut entry, None, None);
-        handle_entry_element("encoded", "<p>Second content</p>", &mut entry, None, None);
+        handle_entry_element(
+            "encoded",
+            "<p>First content</p>",
+            &mut entry,
+            None,
+            None,
+            &ParserLimits::default(),
+        );
+        handle_entry_element(
+            "encoded",
+            "<p>Second content</p>",
+            &mut entry,
+            None,
+            None,
+            &ParserLimits::default(),
+        );
 
         assert_eq!(entry.content.len(), 2);
     }
@@ -72,7 +103,14 @@ mod tests {
         // CDATA markers are typically stripped by XML parser before we see it
         let html = r"<p>Content from <![CDATA[...]]></p>";
 
-        handle_entry_element("encoded", html, &mut entry, None, None);
+        handle_entry_element(
+            "encoded",
+            html,
+            &mut entry,
+            None,
+            None,
+            &ParserLimits::default(),
+        );
 
         assert!(!entry.content.is_empty());
     }
@@ -81,7 +119,14 @@ mod tests {
     fn test_ignore_unknown_elements() {
         let mut entry = Entry::default();
 
-        handle_entry_element("unknown", "test", &mut entry, None, None);
+        handle_entry_element(
+            "unknown",
+            "test",
+            &mut entry,
+            None,
+            None,
+            &ParserLimits::default(),
+        );
 
         assert!(entry.content.is_empty());
     }
@@ -97,6 +142,7 @@ mod tests {
             &mut entry,
             Some("en"),
             Some("http://example.com/"),
+            &ParserLimits::default(),
         );
 
         assert_eq!(entry.content.len(), 1);
@@ -111,7 +157,14 @@ mod tests {
     fn test_content_encoded_empty_lang_treated_as_none() {
         let mut entry = Entry::default();
 
-        handle_entry_element("encoded", "<p>Test</p>", &mut entry, Some(""), None);
+        handle_entry_element(
+            "encoded",
+            "<p>Test</p>",
+            &mut entry,
+            Some(""),
+            None,
+            &ParserLimits::default(),
+        );
 
         assert_eq!(entry.content.len(), 1);
         assert!(entry.content[0].language.is_none());

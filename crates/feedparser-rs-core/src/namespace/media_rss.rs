@@ -25,7 +25,10 @@
 ///    framerate, expression, `is_default`) not present in the public API types.
 /// 2. The `media_content_to_enclosure` function handles conversion to public types.
 /// 3. The public API types in `types::common::MediaContent` use proper newtypes.
-use crate::types::{Enclosure, Entry, FeedMeta, MediaRating, Tag};
+use crate::{
+    ParserLimits,
+    types::{Enclosure, Entry, FeedMeta, LimitedCollectionExt, MediaRating, Tag},
+};
 
 /// Media RSS namespace URI
 pub const MEDIA_NAMESPACE: &str = "http://search.yahoo.com/mrss/";
@@ -175,7 +178,8 @@ pub fn handle_feed_element(element: &str, scheme: Option<&str>, text: &str, feed
 /// * `element` - Local name of the element (without namespace prefix)
 /// * `text` - Text content of the element
 /// * `entry` - Entry to update
-pub fn handle_entry_element(element: &str, text: &str, entry: &mut Entry) {
+/// * `limits` - `max_tags` caps `entry.tags`; extra tags are dropped silently
+pub fn handle_entry_element(element: &str, text: &str, entry: &mut Entry, limits: &ParserLimits) {
     match element {
         "title" if entry.title.is_none() => {
             entry.title = Some(text.to_string());
@@ -192,12 +196,14 @@ pub fn handle_entry_element(element: &str, text: &str, entry: &mut Entry) {
             for keyword in text.split(',') {
                 let keyword = keyword.trim();
                 if !keyword.is_empty() {
-                    entry.tags.push(Tag::new(keyword));
+                    entry
+                        .tags
+                        .try_push_limited(Tag::new(keyword), limits.max_tags);
                 }
             }
         }
         "category" if !text.is_empty() => {
-            entry.tags.push(Tag::new(text));
+            entry.tags.try_push_limited(Tag::new(text), limits.max_tags);
         }
         _ => {
             // Other elements like media:content, media:thumbnail, media:credit
@@ -255,7 +261,7 @@ mod tests {
     #[test]
     fn test_media_title() {
         let mut entry = Entry::default();
-        handle_entry_element("title", "Video Title", &mut entry);
+        handle_entry_element("title", "Video Title", &mut entry, &ParserLimits::default());
 
         assert_eq!(entry.title.as_deref(), Some("Video Title"));
     }
@@ -263,7 +269,12 @@ mod tests {
     #[test]
     fn test_media_description() {
         let mut entry = Entry::default();
-        handle_entry_element("description", "Video description", &mut entry);
+        handle_entry_element(
+            "description",
+            "Video description",
+            &mut entry,
+            &ParserLimits::default(),
+        );
 
         assert_eq!(entry.summary.as_deref(), Some("Video description"));
     }
@@ -271,7 +282,12 @@ mod tests {
     #[test]
     fn test_media_keywords() {
         let mut entry = Entry::default();
-        handle_entry_element("keywords", "tech, programming, rust", &mut entry);
+        handle_entry_element(
+            "keywords",
+            "tech, programming, rust",
+            &mut entry,
+            &ParserLimits::default(),
+        );
 
         assert_eq!(entry.tags.len(), 3);
         assert_eq!(entry.tags[0].term, "tech");
@@ -282,7 +298,12 @@ mod tests {
     #[test]
     fn test_media_keywords_with_spaces() {
         let mut entry = Entry::default();
-        handle_entry_element("keywords", "  tech  ,  programming  ", &mut entry);
+        handle_entry_element(
+            "keywords",
+            "  tech  ,  programming  ",
+            &mut entry,
+            &ParserLimits::default(),
+        );
 
         assert_eq!(entry.tags.len(), 2);
         assert_eq!(entry.tags[0].term, "tech");
@@ -292,7 +313,12 @@ mod tests {
     #[test]
     fn test_media_category() {
         let mut entry = Entry::default();
-        handle_entry_element("category", "Technology", &mut entry);
+        handle_entry_element(
+            "category",
+            "Technology",
+            &mut entry,
+            &ParserLimits::default(),
+        );
 
         assert_eq!(entry.tags.len(), 1);
         assert_eq!(entry.tags[0].term, "Technology");
@@ -472,7 +498,7 @@ mod tests {
     #[test]
     fn test_empty_keywords() {
         let mut entry = Entry::default();
-        handle_entry_element("keywords", "", &mut entry);
+        handle_entry_element("keywords", "", &mut entry, &ParserLimits::default());
 
         assert!(entry.tags.is_empty());
     }
@@ -480,7 +506,12 @@ mod tests {
     #[test]
     fn test_keywords_with_empty_values() {
         let mut entry = Entry::default();
-        handle_entry_element("keywords", "tech, , programming", &mut entry);
+        handle_entry_element(
+            "keywords",
+            "tech, , programming",
+            &mut entry,
+            &ParserLimits::default(),
+        );
 
         assert_eq!(entry.tags.len(), 2);
         assert_eq!(entry.tags[0].term, "tech");

@@ -19,7 +19,7 @@ High-performance RSS/Atom/JSON Feed parser written in Rust, with Python and Node
 - **HTTP fetching** -- Built-in URL fetching with compression (gzip, deflate, brotli) and conditional GET (ETag/Last-Modified)
 - **Podcast support** -- iTunes and Podcast 2.0 namespace extensions, including `podcast:value`/`valueTimeSplit` (feed- and item-level), `podcast:chat`, and `podcast:podping`
 - **JSON Feed extension objects** -- generic capture of spec-sanctioned underscore-prefixed custom objects (e.g. `_cast`) at feed- and item-level, exposed as `json_extensions`
-- **Security** -- DoS protection via `ParserLimits`, SSRF protection, input size validation
+- **Security** -- DoS protection via `ParserLimits` (including per-collection limits), SSRF protection, input size validation, bounded HTTP response bodies
 - **Multi-language bindings** -- Native Python (PyO3) and Node.js (napi-rs) bindings
 - **feedparser drop-in** -- Dict-style access, field aliases, same API patterns as Python feedparser
 
@@ -27,9 +27,11 @@ High-performance RSS/Atom/JSON Feed parser written in Rust, with Python and Node
 
 | Format | Versions | Status |
 |--------|----------|--------|
-| RSS | 0.90, 0.91, 0.92, 1.0, 2.0 | Full support |
+| RSS | 0.90, 0.91, 0.92, 0.93, 0.94, 1.0, 2.0 | Full support |
 | Atom | 0.3, 1.0 | Full support |
 | JSON Feed | 1.0, 1.1 | Full support |
+
+RSS version strings: `rss090` (including Netscape RDF feeds), `rss091n`, `rss091u`, `rss092`, `rss093`, `rss094`, `rss20` (also for any `2.x` or a missing `version` attribute) and `rss` (any other `version` value); RSS 1.0 reports `rss10`.
 
 ### Namespace Extensions
 
@@ -46,6 +48,8 @@ High-performance RSS/Atom/JSON Feed parser written in Rust, with Python and Node
 | Slash | Comment count (`slash:comments`) |
 | WFW | Comment feed URL (`wfw:commentRss`) |
 | Atom Threading (thr:) | In-reply-to, reply count, reply datetime (RFC 4685) |
+
+Podcast 2.0 elements are read from RSS 2.0, RSS 1.0 and Atom feeds, under any prefix bound to the namespace URI.
 
 ## Installation
 
@@ -205,11 +209,13 @@ See [Node.js API documentation](crates/feedparser-rs-node/README.md) for complet
 
 ## Character Encoding
 
-The parser picks the encoding in this order:
+Strings passed to the Python and Node.js bindings, and to `parse_str_with_options` in Rust, are already decoded: they are not decoded again, a declared encoding is ignored and `encoding` is `utf-8`.
+
+For bytes, the parser picks the encoding in this order:
 
 1. Byte order mark
 2. `charset` of the HTTP `Content-Type` header (`parse_url` only; ignored for JSON bodies)
-3. XML declaration
+3. XML declaration at the start of the document (leading ASCII whitespace is allowed)
 4. UTF-8
 
 Unknown labels, and labels that map to the WHATWG `replacement` encoding (such as `iso-2022-kr`), are skipped.
@@ -226,7 +232,7 @@ When the label is rejected, or decoding with it fails, the parser tries in turn:
 
 If neither works, invalid sequences become U+FFFD, decoded with the chosen encoding, or with UTF-8 if the label was rejected.
 
-Documents with a UTF-16 BOM, and genuine BOM-less UTF-16 (NUL-interleaved), are decoded as UTF-16.
+Documents with a UTF-16 BOM, and genuine BOM-less UTF-16 (NUL-interleaved), are decoded as UTF-16. Documents with a UTF-32 BOM are decoded as UTF-32 and report `utf-32le` or `utf-32be`; invalid units become U+FFFD.
 
 Decoding with a fallback or replacing a byte sets `bozo`, and `bozo_exception` describes the problem (unless the parser already recorded another one).
 

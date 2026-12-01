@@ -21,10 +21,11 @@
 ///
 /// ```
 /// use feedparser_rs::namespace::dublin_core;
-/// use feedparser_rs::FeedMeta;
+/// use feedparser_rs::{FeedMeta, ParserLimits};
 ///
 /// let mut feed = FeedMeta::default();
-/// dublin_core::handle_feed_element("creator", "John Doe", &mut feed);
+/// let limits = ParserLimits::default();
+/// dublin_core::handle_feed_element("creator", "John Doe", &mut feed, &limits);
 /// assert_eq!(feed.author.as_deref(), Some("John Doe"));
 /// ```
 /// Creative Commons license information

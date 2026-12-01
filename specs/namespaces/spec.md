@@ -59,7 +59,8 @@ WHEN a vocabulary below appears THE SYSTEM SHALL populate the listed fields.
 
 WHEN Dublin Core or Media RSS (and prefixed iTunes) use a non-standard prefix bound to the
 canonical URI THE SYSTEM SHALL still recognize them. The other vocabularies are matched by
-literal prefix. The public handlers in `namespace/cc.rs` are not called by any parser.
+literal prefix, except the Podcast namespace ([[podcast/spec]] FR-010). The public handlers in
+`namespace/cc.rs` are not called by any parser.
 
 **Priority**: should
 
@@ -70,6 +71,15 @@ EPSG codes and `srsDimension`; a coordinate count that does not match the dimens
 `bozo`. Envelope and MultiSurface forms are supported.
 
 **Priority**: should
+
+### FR-005
+
+WHEN the Dublin Core, Content or Media RSS handlers add to a collection THE SYSTEM SHALL stop at the
+`ParserLimits` value (`max_authors`, `max_contributors`, `max_tags` for tags and `dc_subject`,
+`max_content_blocks`) and drop extra items without `bozo`. The public handlers take the limits as a
+parameter.
+
+**Priority**: must
 
 ## 4. Non-Functional Requirements
 
@@ -89,12 +99,16 @@ Unknown elements are skipped without setting `bozo`, within the nesting limit.
 | Invalid coordinates | No location is produced |
 | Dublin Core value where a native value exists | Native `title`, summary, language, id are kept |
 | Unresolvable entity inside a geometry | `bozo` |
+| Self-closing text element in an RSS 2.0 item | Same as the empty open/close form ([[core-parsing/spec]] FR-017) |
+| Unresolvable entity in a Media RSS element without a dedicated handler (for example `media:keywords`) | `bozo`; `media:title`, `description`, `rating` and `credit` in RSS 2.0 set none (#588) |
+| Very long line or polygon | No point count limit (#596) |
 
 ## 7. Success Criteria
 
 `namespace_integration.rs`, `namespace_edge_cases.rs`, `test_georss_cc_namespaces.rs`,
 `test_media_namespace.rs`, `test_slash_wfw_namespaces.rs`, `test_thr_namespace.rs` and
-`test_threading_namespace.rs` pass.
+`test_threading_namespace.rs`, `test_acceptance_collection_limits.rs` and
+`test_namespace_text_bozo.rs` pass.
 
 ## 8. Agent Boundaries
 
@@ -109,7 +123,7 @@ Unknown elements are skipped without setting `bozo`, within the nesting limit.
 
 ## 9. Known Discrepancies and Open Items
 
-- Dublin Core, Content and Media RSS handlers do not apply collection limits (#554).
+- GeoRSS and GML line and polygon points have no count limit (#596).
 - `parser/namespace_detection.rs` holds prefix types marked unused; matching helpers actually
   live in `parser/common.rs`, although contributor instructions name the former.
 

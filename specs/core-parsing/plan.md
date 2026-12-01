@@ -33,6 +33,7 @@ graph TD
 | Decision | Choice | Rationale |
 |----------|--------|-----------|
 | XML reading | Streaming `quick-xml` events with reused buffers | Bounded memory, tolerant recovery |
+| Routing | Crate-private `Detected` enum with a closed dialect enum per root kind | A root kind cannot carry another kind's version |
 | Shared state | `XmlCtx` and `EntryCtx` in `parser/context.rs` | Keeps signatures under the argument limit |
 | Sanitization | Post-parse pass | One place for all formats |
 | Recovery | Record bozo, skip to the closing tag | A broken field must not corrupt siblings |
@@ -62,13 +63,14 @@ Unit tests inside modules; integration tests in `crates/feedparser-rs-core/tests
 |------|---------------|----------------|---------------------|
 | `parse(data)` | none | Same as `parse_with_options` with `ParseOptions::default()` | none |
 | `parse_with_limits(data, limits)` | none | Defaults with the given limits | none |
-| `parse_with_options(data, options)` | none | `Ok(ParsedFeed)`; `Err(InvalidFormat)` over the size limit | none |
+| `parse_with_options(data, options)` | none | `Ok(ParsedFeed)`; `Err(InvalidFormat)` over the size limit, before decoding | none |
+| `parse_str_with_options(text, options)` | none | Spec FR-016; `Err(InvalidFormat)` over the size limit; never panics | none |
 | `parser::parse_with_content_type(data, content_type, options)` (crate-private) | none | As `parse_with_options`, which passes no content type; the header takes part in decoding | none |
 | `parser::common::open_tag(event)` (crate-private) | none | `Some` exactly for `Start` and `Empty` events, with the matching `ElementForm` | none |
-| `detect_format(data)` | none | A `FeedVersion`, `Unknown` if unrecognized; never fails | JSON over 1 MiB is detected by substring (#552) |
+| `detect_format(data)` | none | A `FeedVersion`, `Unknown` if unrecognized; never fails; routes without validating | none |
 | `compat::normalize_version(v)` | none | Equals `v.as_str()` | none |
 | `compat::format_duration(s)` | none | `H:MM:SS` | none |
-| `compat::is_valid_version(s)` | none | Membership in a fixed list (incorrect for 0.91, #558) | none |
+| `compat::is_valid_version(s)` | none | True exactly for the non-empty `FeedVersion::as_str()` values (kept in step by an exhaustive test) | none |
 
 Public items also exported at the crate root: `FeedError`, `Result`, `ParseOptions`,
 `ParserLimits`, `LimitError`, the data types, `parse_explicit`, `SyndicationMeta`,

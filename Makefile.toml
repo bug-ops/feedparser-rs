@@ -317,7 +317,7 @@ args = ["outdated", "--workspace", "--root-deps-only"]
 [tasks.bench]
 description = "Run Rust benchmarks"
 command = "cargo"
-args = ["bench", "-p", "feedparser-rs-core"]
+args = ["bench", "-p", "feedparser-rs"]
 
 [tasks.bench-compare]
 description = "Compare Rust vs Python feedparser performance"
@@ -326,7 +326,7 @@ script = '''
 set -e
 
 echo "Running feedparser-rs benchmarks (Rust)..."
-cargo bench -p feedparser-rs-core
+cargo bench -p feedparser-rs
 
 echo ""
 echo "Running feedparser benchmarks (Python)..."

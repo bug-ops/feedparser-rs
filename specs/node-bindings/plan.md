@@ -21,7 +21,7 @@ napi-rs `cdylib` (`src/lib.rs`, `src/error.rs`, `build.rs`); pnpm; Biome for lin
 
 | Item | Preconditions | Postconditions | Undefined behaviour |
 |------|---------------|----------------|---------------------|
-| `parse(source)` | `Buffer` or `string` | `ParsedFeed`; throws per FR-004, FR-006 | none |
+| `parse(source)` | `Buffer` or `string` | `ParsedFeed`; throws per FR-004, FR-006; a `string` goes to `parse_str_with_options` | none |
 | `parseWithOptions(source, options?)` | same | Same with options | none |
 | `parseUrl(url, etag?, modified?, userAgent?)` | `string` | Fetch and parse | none |
 | `parseUrlWithOptions(.., options?)` | same | Same with options | none |

@@ -144,7 +144,7 @@ fn test_parse_with_content_type_keeps_parser_bozo_exception() -> Result<()> {
 fn test_decode_document_clean_strips_bom() {
     let decoded = decode_document(b"\xEF\xBB\xBF<a/>", None);
     assert_eq!(decoded.text, "<a/>");
-    assert_eq!(decoded.encoding.name(), "UTF-8");
+    assert_eq!(decoded.encoding.name(), "utf-8");
     assert!(matches!(decoded.outcome, DecodeOutcome::Clean));
 }
 
@@ -152,7 +152,7 @@ fn test_decode_document_clean_strips_bom() {
 fn test_decode_document_overridden_records_declared_encoding() {
     let decoded = decode_document("aÁ".as_bytes(), Some("text/xml; charset=shift_jis"));
     assert_eq!(decoded.text, "aÁ");
-    assert_eq!(decoded.encoding.name(), "UTF-8");
+    assert_eq!(decoded.encoding.name(), "utf-8");
     assert!(matches!(
         decoded.outcome,
         DecodeOutcome::Overridden { declared } if declared.name() == "Shift_JIS"
@@ -163,6 +163,6 @@ fn test_decode_document_overridden_records_declared_encoding() {
 fn test_decode_document_lossy_keeps_candidate_encoding() {
     let decoded = decode_document(b"\x83e\xFF", Some("text/xml; charset=shift_jis"));
     assert_eq!(decoded.text, "テ\u{FFFD}");
-    assert_eq!(decoded.encoding.name(), "Shift_JIS");
+    assert_eq!(decoded.encoding.name(), "shift_jis");
     assert!(matches!(decoded.outcome, DecodeOutcome::Lossy));
 }

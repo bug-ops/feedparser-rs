@@ -30,6 +30,11 @@ allow = [
 # Confidence threshold for license detection
 confidence-threshold = 0.8
 
+# libFuzzer, used only by the fuzz crate, is partly NCSA-licensed
+[[licenses.exceptions]]
+crate = "libfuzzer-sys"
+allow = ["NCSA"]
+
 # Clarifications for licenses that are complex
 [[licenses.clarify]]
 name = "ring"

@@ -54,7 +54,7 @@ WHEN the document is not valid JSON THE SYSTEM SHALL return an empty feed with `
 
 WHEN parsing feed fields THE SYSTEM SHALL map: `title`; `home_page_url` to `link`; `feed_url`
 to a `self` link; `description` to `subtitle`; `icon`; `favicon` to `logo`; `authors` or legacy
-`author`; `language`; `expired: true` to `ttl="0"`; `next_url`; `hubs` to `hub` links.
+`author`; `language` (up to 64 bytes); `expired: true` to `ttl="0"`; `next_url`; `hubs` to `hub` links.
 
 **Priority**: must
 
@@ -70,8 +70,9 @@ blocks typed `text/html` and `text/plain`; `summary`; `image` to an `enclosure` 
 
 ### FR-004
 
-WHEN an item has no authors THE SYSTEM SHALL inherit the feed authors; WHEN an item has no
-`language` it SHALL use the feed language for its text constructs.
+WHEN an item has no authors THE SYSTEM SHALL inherit the feed authors, within the size limit of
+[[safety/spec]] FR-010; WHEN an item has no `language` it SHALL use the feed language for its text
+constructs. A feed or item `language` longer than 64 bytes is treated as absent.
 
 **Priority**: must
 
@@ -102,6 +103,26 @@ WHEN the item count exceeds `max_entries` THE SYSTEM SHALL stop and set `bozo`.
 
 **Priority**: must
 
+### FR-009
+
+WHEN input starts (after ASCII whitespace) with `{` THE SYSTEM SHALL scan it, without building a
+document tree and without a size cap of its own, for the top-level `version` key. The last value
+read before the scan ends or meets its first syntax error decides: `https://jsonfeed.org/version/1`
+gives `json10`, `https://jsonfeed.org/version/1.1` gives `json11`; no value, a non-string value or
+any other string gives an unknown format. Escaped spellings of the key and URL match. Detection does
+not validate: trailing or malformed content does not change the result, and the parser reports it
+with `bozo` (FR-001).
+
+**Priority**: must
+
+### FR-010
+
+WHEN collections are filled THE SYSTEM SHALL truncate each at its own limit without `bozo`: authors
+`max_authors`, tags `max_tags`, feed links `max_links_per_feed`, entry links
+`max_links_per_entry`, content `max_content_blocks`, attachments `max_enclosures`.
+
+**Priority**: must
+
 ## 4. Non-Functional Requirements
 
 ### NFR-REL-001
@@ -128,12 +149,15 @@ Extension values are opaque and are not HTML-sanitized.
 | Nesting inside a value | Bounded by `serde_json`'s recursion limit during deserialization |
 | Custom objects inside `authors`, `attachments`, `hubs` | Not captured (known limitation, `TODO(critic)` in `parser/json.rs`) |
 | Unparseable date | Parsed value absent, raw string kept, no `bozo` |
+| Truncated or malformed JSON after a valid `version` | Reported as JSON Feed by detection; parsing gives `bozo`, "JSON parse error: ...", no entries |
+| Input over `max_feed_size_bytes` | `Err(InvalidFormat)` ([[core-parsing/spec]] FR-014) |
 
 ## 7. Success Criteria
 
 | ID | Metric | Target |
 |----|--------|--------|
 | SC-001 | JSON Feed fixtures in `tests/fixtures/json/` | parse as expected |
+| SC-002 | `test_acceptance_detection_decoding.rs`, `test_acceptance_collection_limits.rs` | pass |
 
 ## 8. Agent Boundaries
 
@@ -148,11 +172,10 @@ Extension values are opaque and are not HTML-sanitized.
 
 ## 9. Known Discrepancies and Open Items
 
-- Authors, tags, links, content and enclosures are bounded by `max_entries`, not by their own
-  limits (#554). `id`, `url`, `external_url` and date strings are not truncated.
-- Valid feeds over 1 MiB can be missed at detection (#552).
+- `id`, `url`, `external_url` and date strings are not truncated.
+- The parser builds a full `serde_json::Value` tree of the document (#594).
 - Decoding follows [[text-processing/spec]] FR-001 and FR-002: a header charset is ignored for
-  JSON bodies, but an `encoding=` text within the first 512 bytes is still honoured (#563).
+  JSON bodies, and JSON content is never read as an XML declaration.
 - Resolved from the former draft 003: value type is `serde_json::Value`; near-miss keys are
   ignored; a dedicated `max_json_extensions` limit exists; no extra nesting check; oversized
   values are excluded, not truncated. The draft excluded bindings; both bindings expose
