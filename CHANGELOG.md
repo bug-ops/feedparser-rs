@@ -19,7 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-- Release jobs no longer restore dependency caches, and Dependabot waits 7 days before version updates (#595)
+- Release jobs no longer restore dependency caches, and Dependabot waits 7 days before version updates (#595, #614)
 - **Breaking**: HTTP response bodies are capped, by default at 100 MB or at `max_feed_size_bytes` for `parse_url*` (#553, #597)
 - **Breaking**: namespace handlers take `&ParserLimits`, and per-collection limits apply in the JSON Feed parser and namespace handlers (#554, #597)
 - All GitHub Actions are pinned to commit SHAs, and `fuzz/Cargo.lock` is checked by dependabot and `cargo deny` (#561, #578, #597)
@@ -29,7 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- JSON Feed parser no longer materializes unread members, cutting peak memory (#594)
+- JSON Feed parser no longer materializes unread members, cutting peak memory (#594, #614)
 - **Breaking**: new `FeedVersion` variants `Rss093`, `Rss094` and `RssUnknown`; RSS 0.9 RDF feeds report `rss090` (#551, #581, #597)
 - **Breaking**: `compat::is_valid_version` accepts exactly the versions the parser emits and rejects `rss091` (#558, #597)
 - **Breaking**: input over `max_feed_size_bytes` returns an error before decoding, including input of unknown format; Python raises before parsing (#577, #597)
@@ -54,12 +54,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Unresolved entities in text read by the RSS and Atom parsers, including xhtml, set `bozo` (#588)
-- `xml:lang` on the `<rss>` root is honoured (#587)
-- An empty RSS 2.0 `<language>` or `<dc:language>` is ignored, so `feed.language` is `None` instead of an empty string (#587)
-- Self-closing `<entry/>` and `<item/>` produce an entry (#586)
-- Empty RSS 2.0 item title, link, description, date, author, category and Dublin Core elements, and empty RSS 1.0 item Dublin Core elements, no longer overwrite values or add empty persons and tags (#585)
-- Coding agent setup workflow is read by GitHub (#593)
+- Unresolved entities in text read by the RSS and Atom parsers, including xhtml, set `bozo` (#588, #614)
+- `xml:lang` on the `<rss>` root is honoured (#587, #614)
+- An empty RSS 2.0 `<language>` or `<dc:language>` is ignored, so `feed.language` is `None` instead of an empty string (#587, #614)
+- Self-closing `<entry/>` and `<item/>` produce an entry (#586, #614)
+- Empty RSS 2.0 item title, link, description, date, author, category and Dublin Core elements, and empty RSS 1.0 item Dublin Core elements, no longer overwrite values or add empty persons and tags (#585, #614)
+- Coding agent setup workflow is read by GitHub (#593, #614)
 - RSS documents with an unlisted `version` attribute are parsed (#551, #597)
 - Large JSON Feeds are recognized regardless of where the UTF-8 cut or the `version` member falls (#552, #580, #597)
 - Python and Node.js string input is no longer decoded a second time (#564, #597)
