@@ -37,14 +37,23 @@ related:
 - [x] T016: Self-closing elements consume no sibling (FR-012, FR-017) (#582, #583)
 - [x] T017: Keep the feed when a channel image has no URL (FR-007) (#584)
 - [x] T018: Restrict `skipDays` and bound inherited authors (FR-007, FR-011)
+- [x] T019: Self-closing and empty element handling (FR-018, FR-019) (#585, #586)
+- [x] T020: `xml:lang` on the `<rss>` root (FR-020) (#587)
+- [x] T021: `bozo` for unresolved entities in all text that is read (FR-006) (#588)
 
 ## Open
 
 - [ ] T011: Align crate docs with detection behaviour (#559)
-- [ ] T019: Self-closing and empty element handling (#585, #586)
-- [ ] T020: `xml:lang` on the `<rss>` root (#587)
-- [ ] T021: `bozo` for unresolved entities everywhere (#588)
 - [ ] T022: Split `parse_itunes_category` (NFR-MNT-001) (#592)
+- [ ] T023: Keep text after a nested child element (#600)
+- [ ] T024: Report entities in skipped elements (#601)
+- [ ] T025: `bozo` for xhtml without a `<div>` wrapper (#602)
+- [ ] T026: Empty elements in RSS 1.0 items, RSS channels and Atom entries (#603)
+- [ ] T027: Empty RSS 2.0 item namespace elements and fallbacks (#604)
+- [ ] T028: Empty `xml:lang` clears the inherited language everywhere (#605)
+- [ ] T029: RSS 1.0 `feed.language` from `dc:language` and root `xml:lang` (#612)
+- [ ] T030: Single depth decrement for over-limit items (#608)
+- [ ] T031: Remove redundant entity `bozo` plumbing (#609)
 
 ## See Also
 

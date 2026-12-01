@@ -22,10 +22,12 @@ related:
 - [x] T004: Detect JSON Feed from the whole document (FR-009) (#552, #580)
 - [x] T005: Enforce per-collection limits (FR-010) (#554)
 - [x] T006: Bound language length and inherited authors (FR-002, FR-004)
+- [x] T007: Parse without a full document tree (FR-011, NFR-PERF-001) (#594)
 
 ## Open
 
-- [ ] T007: Parse without a full document tree (#594)
+- [ ] T008: Bound extension values while reading them (#606)
+- [ ] T009: Apply `max_text_length` to every copied string (#607)
 
 ## See Also
 

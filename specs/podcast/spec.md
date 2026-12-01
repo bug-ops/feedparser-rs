@@ -180,6 +180,8 @@ time_splits }`, `PodcastValueTimeSplit`, `PodcastChat { server, protocol, accoun
 ## 9. Known Discrepancies and Open Items
 
 - `parse_itunes_category` exceeds the 100-line function limit (#592).
+- Empty `itunes:title`, `author`, `subtitle`, `summary` and `episodeType` item elements overwrite
+  earlier values, and `<itunes:author/>` can add an empty person (#604).
 - The draft required a childless split to be kept; the self-closing form is dropped.
 - The draft's open questions are resolved: `f64` fields; limits `max_podcast_chat` and
   `max_podcast_value_time_splits`; both recipients and `remoteItem` parsed. Item-level

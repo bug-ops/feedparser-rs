@@ -3,6 +3,7 @@
 //! This module eliminates code duplication by providing shared functionality
 //! for XML parsing operations used by both feed formats.
 
+use super::context::XmlReader;
 use crate::{
     ParserLimits,
     error::{FeedError, Result},
@@ -610,11 +611,12 @@ pub fn extract_namespaces(
 /// Read text content from current XML element (handles text and CDATA).
 ///
 /// Returns `(text, had_bozo)` where `had_bozo` is `true` if any unresolved
-/// entity references were encountered. Unlike feedparser-py (which treats all
-/// entities atomically and fails if any one fails), this implementation resolves
-/// each entity independently and signals bozo per-entity. This is a known deviation.
+/// entity references were encountered; they are also recorded on `reader`.
+/// Unlike feedparser-py (which treats all entities atomically and fails if any one
+/// fails), this implementation resolves each entity independently and signals bozo
+/// per-entity. This is a known deviation.
 pub fn read_text(
-    reader: &mut Reader<&[u8]>,
+    reader: &mut XmlReader<'_>,
     buf: &mut Vec<u8>,
     limits: &ParserLimits,
 ) -> Result<(String, bool)> {
@@ -630,9 +632,16 @@ pub fn read_text(
                 append_bytes(&mut text, e.as_ref(), limits.max_text_length)?;
             }
             Ok(Event::GeneralRef(e)) => {
-                let (resolved, is_bozo) = resolve_entity(&e);
-                had_bozo |= is_bozo;
-                append_bytes(&mut text, &resolved, limits.max_text_length)?;
+                if let Some(ch) = decode_entity(&e) {
+                    let mut utf8 = [0; 4];
+                    append_bytes(&mut text, ch.encode_utf8(&mut utf8), limits.max_text_length)?;
+                } else {
+                    had_bozo = true;
+                    reader.record_unresolved_entity();
+                    // Preserve the reference as written.
+                    let raw = format!("&{};", e.as_ref());
+                    append_bytes(&mut text, &raw, limits.max_text_length)?;
+                }
             }
             Ok(Event::End(_) | Event::Eof) => break,
             Err(e) => return Err(e.into()),
@@ -645,30 +654,22 @@ pub fn read_text(
     Ok((trimmed, had_bozo))
 }
 
-/// Resolve a general entity reference (numeric or named) to `(string, is_bozo)`.
-/// Returns `true` for `is_bozo` when the entity is unknown or invalid.
-fn resolve_entity(e: &BytesRef<'_>) -> (String, bool) {
-    // Try numeric character references first: &#038; &#x26; etc.
+/// Decode a numeric or predefined XML entity reference without allocating.
+///
+/// `None` means the reference is unknown or invalid (a bozo condition).
+fn decode_entity(e: &BytesRef<'_>) -> Option<char> {
     match e.resolve_char_ref() {
-        Ok(Some(ch)) => return (ch.to_string(), false),
-        Ok(None) => {} // Not a numeric reference; fall through to named entities.
-        Err(_) => {
-            // Invalid character reference — preserve as-is (bozo condition).
-            let name = e.as_ref();
-            return (format!("&{name};"), true);
-        }
-    }
-    // These are the only 5 allowed XML named entities
-    match e.as_ref() {
-        "amp" => ("&".to_string(), false),
-        "lt" => ("<".to_string(), false),
-        "gt" => (">".to_string(), false),
-        "quot" => ("\"".to_string(), false),
-        "apos" => ("'".to_string(), false),
-        other => {
-            // Unknown entity — preserve as-is (bozo condition).
-            (format!("&{other};"), true)
-        }
+        Ok(Some(ch)) => Some(ch),
+        // Not numeric: these are the only 5 predefined XML named entities.
+        Ok(None) => match e.as_ref() {
+            "amp" => Some('&'),
+            "lt" => Some('<'),
+            "gt" => Some('>'),
+            "quot" => Some('"'),
+            "apos" => Some('\''),
+            _ => None,
+        },
+        Err(_) => None,
     }
 }
 
@@ -681,6 +682,18 @@ fn append_bytes(text: &mut String, s: &str, max_len: usize) -> Result<()> {
     }
     text.push_str(s);
     Ok(())
+}
+
+/// Next event inside the current element; a self-closing one has none.
+pub fn read_child_event<'b>(
+    reader: &mut XmlReader<'_>,
+    buf: &'b mut Vec<u8>,
+    is_empty: bool,
+) -> quick_xml::Result<Event<'b>> {
+    if is_empty {
+        return Ok(Event::Eof);
+    }
+    reader.read_event_into(buf)
 }
 
 /// Skip unknown element and all its children (enforces nesting depth limits)
@@ -758,7 +771,7 @@ const GML_DIMS_MISMATCH_BOZO: &str =
 /// per the depth-accounting convention used throughout this module (the
 /// caller increments depth before dispatching).
 pub fn parse_georss_where(
-    reader: &mut Reader<&[u8]>,
+    reader: &mut XmlReader<'_>,
     buf: &mut Vec<u8>,
     limits: &ParserLimits,
     depth: usize,
@@ -906,7 +919,7 @@ type GmlCoordText = (Option<String>, bool, usize);
 /// subsequent members are parsed (to keep depth accounting balanced) but
 /// their coordinates are discarded.
 fn find_gml_coord_text(
-    reader: &mut Reader<&[u8]>,
+    reader: &mut XmlReader<'_>,
     buf: &mut Vec<u8>,
     limits: &ParserLimits,
     depth: usize,
@@ -985,7 +998,7 @@ type EnvelopeCorners = (Option<(String, String)>, bool, usize);
 /// element takes precedence over `root_dims` (the value read from the
 /// `gml:Envelope` start tag).
 fn find_gml_envelope_corners(
-    reader: &mut Reader<&[u8]>,
+    reader: &mut XmlReader<'_>,
     buf: &mut Vec<u8>,
     limits: &ParserLimits,
     depth: usize,
@@ -1047,7 +1060,7 @@ fn find_gml_envelope_corners(
 ///
 /// Returns `Err` only if the collected content exceeds `limits.max_text_length`.
 pub fn read_xhtml_content(
-    reader: &mut Reader<&[u8]>,
+    reader: &mut XmlReader<'_>,
     buf: &mut Vec<u8>,
     limits: &ParserLimits,
 ) -> Result<(String, bool)> {
@@ -1073,7 +1086,7 @@ pub fn read_xhtml_content(
 /// fields. See issue #70.
 #[inline]
 pub fn read_xhtml_content_str(
-    reader: &mut Reader<&[u8]>,
+    reader: &mut XmlReader<'_>,
     buf: &mut Vec<u8>,
     limits: &ParserLimits,
 ) -> Result<String> {
@@ -1085,7 +1098,7 @@ pub fn read_xhtml_content_str(
 /// Reads events until the matching closing tag (depth 0) and writes each event
 /// as raw XML. On error, returns whatever was collected so far.
 fn serialize_inner_xml(
-    reader: &mut Reader<&[u8]>,
+    reader: &mut XmlReader<'_>,
     buf: &mut Vec<u8>,
     limits: &ParserLimits,
 ) -> Result<String> {
@@ -1112,6 +1125,9 @@ fn serialize_inner_xml(
                     let _ = writer.write_event(Event::Text(e));
                 }
                 Ok(Event::GeneralRef(e)) => {
+                    if decode_entity(&e).is_none() {
+                        reader.record_unresolved_entity();
+                    }
                     // #316: &apos; and &quot; must decode to literal characters.
                     // &amp;, &lt;, &gt; must remain escaped in HTML output.
                     // All other entity refs are re-emitted verbatim.
@@ -1159,14 +1175,12 @@ fn serialize_inner_xml(
     Ok(result)
 }
 
-/// Read text content, discarding the bozo signal.
+/// Read text content for call sites that do not need the per-read bozo flag.
 ///
-/// Use this at call sites where `ParsedFeed` is not in scope and bozo
-/// propagation to the feed level is not yet implemented, such as entry-level
-/// fields (title, summary, content, author, etc.). See #70.
+/// Unresolvable entities are still recorded on `reader` and reach the feed.
 #[inline]
 pub fn read_text_str(
-    reader: &mut Reader<&[u8]>,
+    reader: &mut XmlReader<'_>,
     buf: &mut Vec<u8>,
     limits: &ParserLimits,
 ) -> Result<String> {
@@ -1261,7 +1275,7 @@ pub fn build_media_content(
 }
 
 /// Skip to end of specified element (for attribute-only elements like `<link>`)
-pub fn skip_to_end(reader: &mut Reader<&[u8]>, buf: &mut Vec<u8>, tag: &[u8]) -> Result<()> {
+pub fn skip_to_end(reader: &mut XmlReader<'_>, buf: &mut Vec<u8>, tag: &[u8]) -> Result<()> {
     loop {
         match reader.read_event_into(buf) {
             Ok(Event::End(e)) if e.local_name().as_ref().as_bytes() == tag => break,
@@ -1307,7 +1321,7 @@ const MAX_DRAIN_EVENTS: u32 = 1_000_000;
 /// residual case is narrow enough (an error nested inside a self-nesting
 /// container, which is itself rare in real-world feeds) to accept rather than
 /// chase further.
-pub fn skip_to_end_qualified(reader: &mut Reader<&[u8]>, buf: &mut Vec<u8>, tag: &[u8]) {
+pub fn skip_to_end_qualified(reader: &mut XmlReader<'_>, buf: &mut Vec<u8>, tag: &[u8]) {
     let mut nested: u32 = 0;
     for _ in 0..MAX_DRAIN_EVENTS {
         match reader.read_event_into(buf) {
@@ -1357,7 +1371,7 @@ mod tests {
     #[test]
     fn test_read_text_basic() {
         let xml = b"<title>Test Title</title>";
-        let mut reader = Reader::from_reader(&xml[..]);
+        let mut reader = XmlReader::new(&xml[..]);
         let mut buf = Vec::new();
         let limits = ParserLimits::default();
 
@@ -1380,7 +1394,7 @@ mod tests {
     #[test]
     fn test_read_text_exceeds_limit() {
         let xml = b"<title>This is a very long title</title>";
-        let mut reader = Reader::from_reader(&xml[..]);
+        let mut reader = XmlReader::new(&xml[..]);
         let mut buf = Vec::new();
         let limits = ParserLimits {
             max_text_length: 10,
@@ -1405,7 +1419,7 @@ mod tests {
     #[test]
     fn test_read_text_numeric_char_ref() {
         let xml = b"<guid>https://example.com/?post_type=webcomic1&#038;p=3172</guid>";
-        let mut reader = Reader::from_reader(&xml[..]);
+        let mut reader = XmlReader::new(&xml[..]);
         let mut buf = Vec::new();
         let limits = ParserLimits::default();
 
@@ -1427,7 +1441,7 @@ mod tests {
     #[test]
     fn test_read_text_amp_entity() {
         let xml = b"<guid>https://example.com/?a=1&amp;b=2</guid>";
-        let mut reader = Reader::from_reader(&xml[..]);
+        let mut reader = XmlReader::new(&xml[..]);
         let mut buf = Vec::new();
         let limits = ParserLimits::default();
 
@@ -1449,7 +1463,7 @@ mod tests {
     #[test]
     fn test_read_text_hex_char_ref() {
         let xml = b"<guid>https://example.com/?a=1&#x26;b=2</guid>";
-        let mut reader = Reader::from_reader(&xml[..]);
+        let mut reader = XmlReader::new(&xml[..]);
         let mut buf = Vec::new();
         let limits = ParserLimits::default();
 
@@ -1471,7 +1485,7 @@ mod tests {
     #[test]
     fn test_read_text_multiple_entities() {
         let xml = b"<guid>https://example.com/?a=1&amp;b=2&amp;c=3</guid>";
-        let mut reader = Reader::from_reader(&xml[..]);
+        let mut reader = XmlReader::new(&xml[..]);
         let mut buf = Vec::new();
         let limits = ParserLimits::default();
 
@@ -1494,7 +1508,7 @@ mod tests {
     fn test_read_text_unknown_entity_preserved() {
         // Unknown entities should be kept verbatim, not cause errors (bozo pattern).
         let xml = b"<guid>https://example.com/?a=1&customEntity;b=2</guid>";
-        let mut reader = Reader::from_reader(&xml[..]);
+        let mut reader = XmlReader::new(&xml[..]);
         let mut buf = Vec::new();
         let limits = ParserLimits::default();
 
@@ -1517,7 +1531,7 @@ mod tests {
     fn test_read_text_mixed_valid_and_unknown_entities() {
         // Mix of standard and unknown entities — all should resolve without error.
         let xml = b"<title>AT&amp;T&unknown;rocks</title>";
-        let mut reader = Reader::from_reader(&xml[..]);
+        let mut reader = XmlReader::new(&xml[..]);
         let mut buf = Vec::new();
         let limits = ParserLimits::default();
 
@@ -1537,7 +1551,7 @@ mod tests {
     }
 
     /// Advance `reader` past the first Start event and return a fresh reader ready for `read_text`.
-    fn advance_past_start(reader: &mut Reader<&[u8]>, buf: &mut Vec<u8>) {
+    fn advance_past_start(reader: &mut XmlReader<'_>, buf: &mut Vec<u8>) {
         loop {
             match reader.read_event_into(buf) {
                 Ok(Event::Start(_)) => break,
@@ -1553,7 +1567,7 @@ mod tests {
     fn test_read_text_malformed_hex_char_ref() {
         // &#x; (no hex digits after x) must be preserved verbatim, not cause an error.
         let xml = b"<guid>pre&#x;suf</guid>";
-        let mut reader = Reader::from_reader(&xml[..]);
+        let mut reader = XmlReader::new(&xml[..]);
         let mut buf = Vec::new();
         advance_past_start(&mut reader, &mut buf);
         let (text, had_bozo) = read_text(&mut reader, &mut buf, &ParserLimits::default()).unwrap();
@@ -1565,7 +1579,7 @@ mod tests {
     fn test_read_text_malformed_decimal_char_ref() {
         // &#; (no digits at all) must be preserved verbatim, not cause an error.
         let xml = b"<guid>pre&#;suf</guid>";
-        let mut reader = Reader::from_reader(&xml[..]);
+        let mut reader = XmlReader::new(&xml[..]);
         let mut buf = Vec::new();
         advance_past_start(&mut reader, &mut buf);
         let (text, had_bozo) = read_text(&mut reader, &mut buf, &ParserLimits::default()).unwrap();
@@ -1577,7 +1591,7 @@ mod tests {
     fn test_read_text_empty_entity_name() {
         // &; (empty entity name) must be preserved verbatim, not cause an error.
         let xml = b"<guid>pre&;suf</guid>";
-        let mut reader = Reader::from_reader(&xml[..]);
+        let mut reader = XmlReader::new(&xml[..]);
         let mut buf = Vec::new();
         advance_past_start(&mut reader, &mut buf);
         let (text, had_bozo) = read_text(&mut reader, &mut buf, &ParserLimits::default()).unwrap();
@@ -1585,7 +1599,7 @@ mod tests {
         assert!(had_bozo);
     }
 
-    fn advance_past_start_xhtml(reader: &mut Reader<&[u8]>, buf: &mut Vec<u8>) {
+    fn advance_past_start_xhtml(reader: &mut XmlReader<'_>, buf: &mut Vec<u8>) {
         loop {
             match reader.read_event_into(buf) {
                 Ok(Event::Start(_)) => break,
@@ -1600,7 +1614,7 @@ mod tests {
     #[test]
     fn test_read_xhtml_content_preserves_markup() {
         let xml = b"<content type=\"xhtml\"><div xmlns=\"http://www.w3.org/1999/xhtml\"><p>Hello <b>world</b></p></div></content>";
-        let mut reader = Reader::from_reader(&xml[..]);
+        let mut reader = XmlReader::new(&xml[..]);
         let mut buf = Vec::new();
         advance_past_start_xhtml(&mut reader, &mut buf);
         let (result, had_bozo) =
@@ -1612,7 +1626,7 @@ mod tests {
     #[test]
     fn test_read_xhtml_content_no_outer_div() {
         let xml = b"<content type=\"xhtml\"><div xmlns=\"http://www.w3.org/1999/xhtml\"><p>Hello <b>world</b></p></div></content>";
-        let mut reader = Reader::from_reader(&xml[..]);
+        let mut reader = XmlReader::new(&xml[..]);
         let mut buf = Vec::new();
         advance_past_start_xhtml(&mut reader, &mut buf);
         let (result, had_bozo) =
@@ -1625,7 +1639,7 @@ mod tests {
     fn test_read_xhtml_content_empty() {
         let xml =
             b"<content type=\"xhtml\"><div xmlns=\"http://www.w3.org/1999/xhtml\"></div></content>";
-        let mut reader = Reader::from_reader(&xml[..]);
+        let mut reader = XmlReader::new(&xml[..]);
         let mut buf = Vec::new();
         advance_past_start_xhtml(&mut reader, &mut buf);
         let (result, had_bozo) =
@@ -1638,7 +1652,7 @@ mod tests {
     fn test_read_xhtml_content_no_div_wrapper_no_panic() {
         // Malformed: no <div> wrapper at all — must return empty and signal bozo
         let xml = b"<content type=\"xhtml\"></content>";
-        let mut reader = Reader::from_reader(&xml[..]);
+        let mut reader = XmlReader::new(&xml[..]);
         let mut buf = Vec::new();
         advance_past_start_xhtml(&mut reader, &mut buf);
         let (result, had_bozo) =
@@ -1650,7 +1664,7 @@ mod tests {
     #[test]
     fn test_read_xhtml_content_nested_elements() {
         let xml = b"<content type=\"xhtml\"><div xmlns=\"http://www.w3.org/1999/xhtml\"><ul><li>A</li><li>B</li></ul></div></content>";
-        let mut reader = Reader::from_reader(&xml[..]);
+        let mut reader = XmlReader::new(&xml[..]);
         let mut buf = Vec::new();
         advance_past_start_xhtml(&mut reader, &mut buf);
         let (result, had_bozo) =
@@ -1666,7 +1680,7 @@ mod tests {
     fn test_read_xhtml_content_preserves_entities() {
         // Bug #215: &amp; and &lt; must survive the round-trip through serialize_inner_xml
         let xml = b"<content type=\"xhtml\"><div xmlns=\"http://www.w3.org/1999/xhtml\"><p>Tom &amp; Jerry &lt;rocks&gt;</p></div></content>";
-        let mut reader = Reader::from_reader(&xml[..]);
+        let mut reader = XmlReader::new(&xml[..]);
         let mut buf = Vec::new();
         advance_past_start_xhtml(&mut reader, &mut buf);
         let (result, had_bozo) =
@@ -1690,7 +1704,7 @@ mod tests {
     fn test_read_xhtml_content_apos_and_quot_decoded() {
         // #316: &apos; must become ' and &quot; must become " in xhtml output
         let xml = b"<content type=\"xhtml\"><div xmlns=\"http://www.w3.org/1999/xhtml\"><p>it&apos;s a &quot;test&quot;</p></div></content>";
-        let mut reader = Reader::from_reader(&xml[..]);
+        let mut reader = XmlReader::new(&xml[..]);
         let mut buf = Vec::new();
         advance_past_start_xhtml(&mut reader, &mut buf);
         let (result, had_bozo) =
@@ -1717,7 +1731,7 @@ mod tests {
     #[test]
     fn test_skip_element_basic() {
         let xml = b"<parent><child>content</child></parent>";
-        let mut reader = Reader::from_reader(&xml[..]);
+        let mut reader = XmlReader::new(&xml[..]);
         let mut buf = Vec::new();
         let limits = ParserLimits::default();
         let depth = 1;
@@ -1740,7 +1754,7 @@ mod tests {
     #[test]
     fn test_resolve_entity_valid_named() {
         let xml = b"<t>&amp;</t>";
-        let mut reader = Reader::from_reader(&xml[..]);
+        let mut reader = XmlReader::new(&xml[..]);
         let mut buf = Vec::new();
         advance_past_start(&mut reader, &mut buf);
         let (text, had_bozo) = read_text(&mut reader, &mut buf, &ParserLimits::default()).unwrap();
@@ -1751,7 +1765,7 @@ mod tests {
     #[test]
     fn test_resolve_entity_valid_numeric() {
         let xml = b"<t>&#38;</t>";
-        let mut reader = Reader::from_reader(&xml[..]);
+        let mut reader = XmlReader::new(&xml[..]);
         let mut buf = Vec::new();
         advance_past_start(&mut reader, &mut buf);
         let (text, had_bozo) = read_text(&mut reader, &mut buf, &ParserLimits::default()).unwrap();
@@ -1762,7 +1776,7 @@ mod tests {
     #[test]
     fn test_resolve_entity_unknown_named() {
         let xml = b"<t>&foo;</t>";
-        let mut reader = Reader::from_reader(&xml[..]);
+        let mut reader = XmlReader::new(&xml[..]);
         let mut buf = Vec::new();
         advance_past_start(&mut reader, &mut buf);
         let (text, had_bozo) = read_text(&mut reader, &mut buf, &ParserLimits::default()).unwrap();
@@ -1773,7 +1787,7 @@ mod tests {
     #[test]
     fn test_read_text_returns_bozo_on_unknown_entity() {
         let xml = b"<t>hello &custom; world</t>";
-        let mut reader = Reader::from_reader(&xml[..]);
+        let mut reader = XmlReader::new(&xml[..]);
         let mut buf = Vec::new();
         advance_past_start(&mut reader, &mut buf);
         let (text, had_bozo) = read_text(&mut reader, &mut buf, &ParserLimits::default()).unwrap();
@@ -1784,7 +1798,7 @@ mod tests {
     #[test]
     fn test_read_text_no_bozo_on_standard_entities() {
         let xml = b"<t>a&amp;b&lt;c&gt;</t>";
-        let mut reader = Reader::from_reader(&xml[..]);
+        let mut reader = XmlReader::new(&xml[..]);
         let mut buf = Vec::new();
         advance_past_start(&mut reader, &mut buf);
         let (text, had_bozo) = read_text(&mut reader, &mut buf, &ParserLimits::default()).unwrap();
@@ -1795,7 +1809,7 @@ mod tests {
     #[test]
     fn test_read_text_mixed_entities_bozo() {
         let xml = b"<t>&amp;&unknown;</t>";
-        let mut reader = Reader::from_reader(&xml[..]);
+        let mut reader = XmlReader::new(&xml[..]);
         let mut buf = Vec::new();
         advance_past_start(&mut reader, &mut buf);
         let (text, had_bozo) = read_text(&mut reader, &mut buf, &ParserLimits::default()).unwrap();
@@ -1804,7 +1818,7 @@ mod tests {
     }
 
     fn parse_namespaces_from_element(xml: &[u8], limits: &ParserLimits) -> ParsedFeed {
-        let mut reader = Reader::from_reader(xml);
+        let mut reader = XmlReader::new(xml);
         let mut buf = Vec::new();
         let mut feed = init_feed(crate::types::FeedVersion::Rss20);
         loop {
@@ -1968,7 +1982,7 @@ mod tests {
     #[test]
     fn test_read_text_strips_null_bytes() {
         let xml = b"<title>Hello\x00World</title>";
-        let mut reader = Reader::from_reader(&xml[..]);
+        let mut reader = XmlReader::new(&xml[..]);
         let mut buf = Vec::new();
         let limits = ParserLimits::default();
 

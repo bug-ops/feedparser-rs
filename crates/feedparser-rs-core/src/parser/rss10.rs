@@ -16,17 +16,14 @@ use crate::{
     types::{Entry, FeedVersion, Image, ParsedFeed, TextConstruct, TextType},
     util::base_url::BaseUrlContext,
 };
-use quick_xml::{
-    Reader,
-    events::{BytesStart, Event},
-};
+use quick_xml::events::{BytesStart, Event};
 
 use super::common::{
     EVENT_BUFFER_CAPACITY, LimitedCollectionExt, check_depth, extract_namespaces, extract_xml_base,
     extract_xml_lang, init_feed, is_dc_tag, is_geo_tag, is_georss_tag, is_syn_tag, is_thr_tag,
-    open_tag, parse_georss_where, read_text, read_text_str, skip_element,
+    open_tag, parse_georss_where, read_child_event, read_text, read_text_str, skip_element,
 };
-use super::context::{EntryCtx, XmlCtx};
+use super::context::{EntryCtx, XmlCtx, XmlReader};
 use super::rss::{handle_channel_podcast, handle_item_podcast, parse_item_ns_text};
 
 /// Per-RDF-root parse context: XML plumbing plus the mutable xml:base/xml:lang
@@ -104,7 +101,7 @@ pub fn parse_rss10_with_options(
         .check_feed_size(data.len())
         .map_err(|e| FeedError::InvalidFormat(e.to_string()))?;
 
-    let mut reader = Reader::from_reader(data);
+    let mut reader = XmlReader::new(data);
 
     let mut feed = init_feed(FeedVersion::Rss10);
     let mut buf = Vec::with_capacity(EVENT_BUFFER_CAPACITY);
@@ -151,6 +148,8 @@ pub fn parse_rss10_with_options(
         }
         ctx.xml.buf.clear();
     }
+
+    reader.report_unresolved_entity(&mut feed);
 
     Ok(feed)
 }
@@ -242,7 +241,7 @@ fn handle_rdf_channel(
 
 /// Parse a top-level `<item>` element (RSS 1.0 items are siblings of `<channel>`).
 ///
-/// Decrements `depth` exactly once on every exit path (`is_empty`, depth-exceeded,
+/// Decrements `depth` exactly once on every exit path (depth-exceeded,
 /// entry-limit, normal) — this is the only branch of [`dispatch_rdf_element`] that
 /// owns its own decrement, since the caller passes `depth` through unchanged.
 fn parse_rdf_item(
@@ -252,18 +251,16 @@ fn parse_rdf_item(
     feed: &mut ParsedFeed,
     depth: &mut usize,
 ) -> Result<()> {
-    if is_empty {
-        *depth = depth.saturating_sub(1);
-        return Ok(());
-    }
-
+    // A self-closing <item/> has no content to skip or read.
     if *depth > ctx.xml.limits.max_nesting_depth {
         feed.bozo = true;
         feed.bozo_exception = Some(format!(
             "XML nesting depth {} exceeds maximum {}",
             depth, ctx.xml.limits.max_nesting_depth
         ));
-        skip_element(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, *depth)?;
+        if !is_empty {
+            skip_element(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, *depth)?;
+        }
         *depth = depth.saturating_sub(1);
         return Ok(());
     }
@@ -289,13 +286,10 @@ fn parse_rdf_item(
         .map_or_else(|| ctx.base.child(), |b| ctx.base.child_with_base(b));
 
     // Check entry limit (inline to avoid borrow issues)
-    if feed.entries.is_at_limit(ctx.xml.limits.max_entries) {
-        feed.bozo = true;
-        feed.bozo_exception = Some(format!(
-            "Entry limit exceeded: {}",
-            ctx.xml.limits.max_entries
-        ));
-        skip_element(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, *depth)?;
+    if !feed.admits_entry(ctx.xml.limits) {
+        if !is_empty {
+            skip_element(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, *depth)?;
+        }
         *depth = depth.saturating_sub(1);
         return Ok(());
     }
@@ -307,6 +301,7 @@ fn parse_rdf_item(
         effective_item_lang,
         &item_base_ctx,
         &feed.namespaces,
+        is_empty,
     ) {
         Ok((entry, item_bozo, bozo_reason)) => {
             if item_bozo && !feed.bozo {
@@ -330,7 +325,7 @@ fn parse_rdf_item(
 
 /// Parse <channel> element (feed metadata)
 fn parse_channel(
-    reader: &mut Reader<&[u8]>,
+    reader: &mut XmlReader<'_>,
     feed: &mut ParsedFeed,
     limits: &ParserLimits,
     depth: &mut usize,
@@ -490,6 +485,7 @@ fn parse_item(
     lang: Option<&str>,
     base_ctx: &BaseUrlContext,
     namespaces: &HashMap<String, String>,
+    is_empty: bool,
 ) -> Result<(Entry, bool, Option<&'static str>)> {
     let mut entry = Entry::with_capacity();
     entry.id = item_id.map(std::convert::Into::into);
@@ -504,7 +500,7 @@ fn parse_item(
     };
 
     loop {
-        match ctx.xml.reader.read_event_into(ctx.xml.buf) {
+        match read_child_event(ctx.xml.reader, ctx.xml.buf, is_empty) {
             Ok(ref event) if let Some((e, form)) = open_tag(event) => {
                 let is_empty = form.is_empty();
                 // NOTE: Allocation here is necessary due to borrow checker constraints.
@@ -700,7 +696,7 @@ fn parse_rss10_item_ns_geo_thr(
 
 /// Parse <image> element
 fn parse_image(
-    reader: &mut Reader<&[u8]>,
+    reader: &mut XmlReader<'_>,
     buf: &mut Vec<u8>,
     limits: &ParserLimits,
     depth: &mut usize,

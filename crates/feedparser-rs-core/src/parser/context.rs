@@ -5,12 +5,65 @@
 //! parameters through every RSS/Atom/RSS 1.0 helper function, keeping their
 //! signatures under clippy's `too_many_arguments` threshold.
 
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    ops::{Deref, DerefMut},
+};
 
 use quick_xml::Reader;
 
 use crate::ParserLimits;
+use crate::types::ParsedFeed;
 use crate::util::base_url::BaseUrlContext;
+
+/// The XML reader of one document plus what text reads learned about it.
+///
+/// Text helpers record unresolvable entities here, so a caller that only wants
+/// the text cannot lose the bozo signal. Dereferences to the quick-xml reader.
+pub struct XmlReader<'d> {
+    inner: Reader<&'d [u8]>,
+    unresolved_entity: bool,
+}
+
+impl<'d> XmlReader<'d> {
+    /// Creates a reader over `data`.
+    pub fn new(data: &'d [u8]) -> Self {
+        Self {
+            inner: Reader::from_reader(data),
+            unresolved_entity: false,
+        }
+    }
+
+    /// Records that a text read met an entity it could not resolve.
+    pub const fn record_unresolved_entity(&mut self) {
+        self.unresolved_entity = true;
+    }
+
+    /// Marks `feed` as bozo if any text read recorded an unresolvable entity.
+    ///
+    /// An earlier, more specific `bozo_exception` is kept.
+    pub fn report_unresolved_entity(&self, feed: &mut ParsedFeed) {
+        if self.unresolved_entity {
+            feed.bozo = true;
+            feed.bozo_exception
+                .get_or_insert_with(|| "Unresolvable entity in text".to_string());
+        }
+    }
+}
+
+impl<'d> Deref for XmlReader<'d> {
+    type Target = Reader<&'d [u8]>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.inner
+    }
+}
+
+impl DerefMut for XmlReader<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.inner
+    }
+}
 
 /// XML event-loop plumbing shared by every parser helper.
 ///
@@ -20,7 +73,7 @@ use crate::util::base_url::BaseUrlContext;
 /// parameters.
 pub struct XmlCtx<'r, 'd> {
     /// The XML event reader positioned at the current parse location.
-    pub reader: &'r mut Reader<&'d [u8]>,
+    pub reader: &'r mut XmlReader<'d>,
     /// Reusable buffer for `reader.read_event_into`; cleared between events.
     pub buf: &'r mut Vec<u8>,
     /// Parser resource limits (nesting depth, text length, entry count, ...).

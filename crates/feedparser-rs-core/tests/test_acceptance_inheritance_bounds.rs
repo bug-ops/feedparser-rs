@@ -102,6 +102,30 @@ fn inherited_value_shapes() -> [(&'static str, String); 6] {
     ]
 }
 
+/// Large members the JSON Feed parser never reads; a full DOM costs over 16 bytes per
+/// input byte here, which exceeds `PEAK_LIMIT`.
+fn unread_member_shapes() -> [(&'static str, String); 3] {
+    let zeros = format!("[{}0]", "0,".repeat(1024 * 1024));
+    let item = r#"{"id":"1"}"#;
+    let items = vec![item; ENTRIES].join(",");
+    let rest = vec![item; ENTRIES - 1].join(",");
+
+    [
+        (
+            "unknown feed member",
+            json(&format!(r#""x":{zeros},"#), &items),
+        ),
+        (
+            "mistyped feed member",
+            json(&format!(r#""description":{zeros},"#), &items),
+        ),
+        (
+            "unknown item member",
+            json("", &format!(r#"{{"id":"1","x":{zeros}}},{rest}"#)),
+        ),
+    ]
+}
+
 /// Relative links resolved against a base just under the cap.
 ///
 /// Each `<link href="x"/>` is 16 input bytes and yields one resolved URL of at
@@ -128,7 +152,10 @@ fn resolved_links_shape() -> (String, usize) {
 fn test_peak_heap_is_proportional_to_input() -> Result<()> {
     let mut over = Vec::new();
 
-    for (name, data) in inherited_value_shapes() {
+    for (name, data) in inherited_value_shapes()
+        .into_iter()
+        .chain(unread_member_shapes())
+    {
         let (peak, entries) = peak_bytes(&data)?;
         assert_eq!(entries, ENTRIES, "{name}");
         if peak >= PEAK_LIMIT {

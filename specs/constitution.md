@@ -48,7 +48,7 @@ All parsing logic lives in the core crate; bindings only convert options and res
 - `Err` is reserved for conditions outside tolerant parsing (size limit, HTTP failure).
   Current exceptions are listed in [[core-parsing/spec]].
 - Every collection and text field fed by input is bounded by `ParserLimits`.
-  Known gap: #596.
+  Known gaps: #596, #606, #607.
 - Dates are parsed only by `util/date.rs::parse_date`.
 
 ## IV. Code Style and Lints
@@ -80,11 +80,17 @@ CI (`.github/workflows/ci.yml`) additionally runs `cargo deny`, doctests, Python
 Node.js tests, generated-binding drift check, coverage and an MSRV check. Rust tests run on
 Linux, macOS and Windows. Fuzzing runs in a separate, non-required workflow ([[safety/spec]]).
 
-Workflows and the Copilot setup steps pin every action to a full commit SHA with a version comment.
-The jobs of `ci.yml` save Rust caches only on `main`.
+Workflows pin every action to a full commit SHA with a version comment. The jobs of `ci.yml` and
+the Copilot setup workflow save Rust caches only on `main`.
 
-Open tooling gaps: Copilot setup steps skip the Python crate in clippy (#567) and live where GitHub
-does not read them (#593); publish jobs use dependency caches and Dependabot has no cooldown (#595).
+The coding agent setup is `.github/workflows/copilot-setup-steps.yml` with a job named
+`copilot-setup-steps` (`contents: read`, 45 minute timeout). It runs on manual dispatch, and on
+pushes to `main` and pull requests that change that file. `release.yml` restores no dependency or
+build caches. Dependabot waits 7 days before version updates in every ecosystem.
+
+Open tooling gaps: Copilot setup steps skip the Python crate in clippy (#567) and can save a
+cargo-make cache on pull requests (#613); the release workflow grants write and OIDC permissions to
+every job (#610) and installs an unpinned npm version (#611).
 
 ## VI. Security
 

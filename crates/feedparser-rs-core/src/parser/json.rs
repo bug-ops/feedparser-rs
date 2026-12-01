@@ -2,6 +2,8 @@
 //!
 //! Specification: <https://www.jsonfeed.org/version/1.1/>
 
+mod project;
+
 use crate::{
     ParserLimits,
     error::{FeedError, Result},
@@ -36,14 +38,15 @@ pub fn parse_json_feed_with_limits(data: &[u8], limits: ParserLimits) -> Result<
 
     let mut feed = ParsedFeed::new();
 
-    let json: Value = match serde_json::from_slice(data) {
-        Ok(v) => v,
+    let projected = match project::project(data, &limits) {
+        Ok(projected) => projected,
         Err(e) => {
             feed.bozo = true;
             feed.bozo_exception = Some(format!("JSON parse error: {e}"));
             return Ok(feed);
         }
     };
+    let json = Value::Object(projected.fields);
 
     let version = json
         .get("version")
@@ -62,36 +65,73 @@ pub fn parse_json_feed_with_limits(data: &[u8], limits: ParserLimits) -> Result<
 
     parse_feed_metadata(&json, &mut feed.feed, &limits);
 
-    // Feed-level language for fallback in items
-    let feed_lang = json
-        .get("language")
-        .and_then(|v| v.as_str())
-        .filter(|s| !s.is_empty() && s.len() <= MAX_LANGUAGE_TAG_LEN);
+    feed.entries = projected.entries;
+    inherit_feed_defaults(&mut feed.entries, &json, &feed.feed.authors);
+
+    // Set last so it overrides the unknown-version message.
+    if projected.entries_over_limit {
+        feed.bozo = true;
+        feed.bozo_exception = Some(format!(
+            "Entry count exceeds limit of {}",
+            limits.max_entries
+        ));
+    }
+
+    Ok(feed)
+}
+
+/// Applies the feed-level language and authors to entries that carry none. Runs after
+/// all entries are built because `items` may precede `language` and `authors`.
+fn inherit_feed_defaults(entries: &mut [Entry], json: &Value, feed_authors: &[Person]) {
+    let feed_lang = language_tag(json);
 
     // Over the cap no item inherits: the feed keeps its authors.
     let inheritable_authors: &[Person] =
-        if inheritable_author_bytes(&feed.feed.authors, None) <= MAX_INHERITED_AUTHOR_BYTES {
-            &feed.feed.authors
+        if inheritable_author_bytes(feed_authors, None) <= MAX_INHERITED_AUTHOR_BYTES {
+            feed_authors
         } else {
             &[]
         };
 
-    if let Some(items) = json.get("items").and_then(|v| v.as_array()) {
-        for (idx, item) in items.iter().enumerate() {
-            if idx >= limits.max_entries {
-                feed.bozo = true;
-                feed.bozo_exception = Some(format!(
-                    "Entry count exceeds limit of {}",
-                    limits.max_entries
-                ));
-                break;
+    for entry in entries {
+        if entry.language.is_none()
+            && let Some(lang) = feed_lang
+        {
+            set_entry_language(entry, lang);
+        }
+
+        // JSON Feed spec: inherit feed-level authors when entry has none
+        if entry.authors.is_empty()
+            && let Some(first) = inheritable_authors.first()
+        {
+            entry.authors = inheritable_authors.to_vec();
+            if entry.author.is_none() {
+                entry.author.clone_from(&first.name);
+                entry.author_detail = Some(first.clone());
             }
-            feed.entries
-                .push(parse_item(item, &limits, feed_lang, inheritable_authors));
         }
     }
+}
 
-    Ok(feed)
+/// The `language` member of a feed or item, if it is a usable tag.
+fn language_tag(json: &Value) -> Option<&str> {
+    json.get("language")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty() && s.len() <= MAX_LANGUAGE_TAG_LEN)
+}
+
+/// Sets the language of an entry and of every text construct it carries.
+fn set_entry_language(entry: &mut Entry, lang: &str) {
+    entry.language = Some(lang.into());
+    for detail in [&mut entry.title_detail, &mut entry.summary_detail]
+        .into_iter()
+        .flatten()
+    {
+        detail.language = Some(lang.into());
+    }
+    for content in &mut entry.content {
+        content.language = Some(lang.into());
+    }
 }
 
 /// Returns `true` if `key` matches the JSON Feed extension naming rule: `_`
@@ -145,10 +185,10 @@ fn exceeds_serialized_size(value: &Value, max_len: usize) -> bool {
 /// input (FR-007).
 ///
 /// Nesting inside a captured value is not re-checked here: `serde_json`
-/// 1.x's `from_slice` enforces a 128-level recursion limit
-/// (`disable_recursion_limit: false`, `remaining_depth: 128`) during the
-/// initial deserialization at the top of [`parse_json_feed_with_limits`], so
-/// any `Value` reachable here already satisfies that bound.
+/// 1.x enforces a 128-level recursion limit
+/// (`disable_recursion_limit: false`, `remaining_depth: 128`) while
+/// [`project::project`] reads the document, so any `Value` reachable here
+/// already satisfies that bound.
 ///
 // TODO(critic): JSON Feed permits custom objects at any depth; only feed-root
 // and item-root scopes are captured here, not nested scopes like `authors[]`,
@@ -172,6 +212,13 @@ fn extract_json_extensions(json: &Value, limits: &ParserLimits) -> HashMap<Strin
         extensions.insert(key.clone(), value.clone());
     }
     extensions
+}
+
+/// The URL of a usable hub. The projection filters by it too, so capped hubs stay in step.
+fn hub_url<'a>(hub: &'a Value, limits: &ParserLimits) -> Option<&'a str> {
+    hub.get("url")
+        .and_then(Value::as_str)
+        .filter(|url| !url.is_empty() && url.len() <= limits.max_text_length)
 }
 
 fn parse_feed_metadata(json: &Value, feed: &mut FeedMeta, limits: &ParserLimits) {
@@ -252,10 +299,7 @@ fn parse_feed_metadata(json: &Value, feed: &mut FeedMeta, limits: &ParserLimits)
 
     if let Some(hubs) = json.get("hubs").and_then(|v| v.as_array()) {
         for hub in hubs {
-            if let Some(url) = hub.get("url").and_then(|v| v.as_str())
-                && !url.is_empty()
-                && url.len() <= limits.max_text_length
-            {
+            if let Some(url) = hub_url(hub, limits) {
                 let hub_type = hub
                     .get("type")
                     .and_then(|v| v.as_str())
@@ -271,31 +315,27 @@ fn parse_feed_metadata(json: &Value, feed: &mut FeedMeta, limits: &ParserLimits)
     feed.json_extensions = extract_json_extensions(json, limits);
 }
 
-fn parse_item(
-    json: &Value,
-    limits: &ParserLimits,
-    feed_lang: Option<&str>,
-    feed_authors: &[Person],
-) -> Entry {
+fn parse_item(json: &Value, limits: &ParserLimits) -> Entry {
     let mut entry = Entry::default();
 
-    // Determine effective language: item-level overrides feed-level; empty clears it
-    let item_lang = json
-        .get("language")
-        .and_then(|v| v.as_str())
-        .filter(|s| !s.is_empty() && s.len() <= MAX_LANGUAGE_TAG_LEN);
-    let effective_lang = item_lang.or(feed_lang);
-
     // Order is mandatory: group 1's and group 3's links share a `max_links_per_entry` cap,
-    // so swapping them would change which links survive truncation on a capped
-    // feed. Group 4's author-inheritance block reads `entry.authors.is_empty()`,
-    // so it must run immediately after its own `parse_authors` call.
+    // so swapping them would change which links survive truncation on a capped feed.
     parse_item_identity(json, &mut entry, limits);
-    parse_item_text(json, &mut entry, limits, effective_lang);
+    parse_item_text(json, &mut entry, limits);
     parse_item_media_and_dates(json, &mut entry, limits);
-    parse_item_authors(json, &mut entry, limits, feed_authors);
-    parse_item_tags_and_lang(json, &mut entry, limits, effective_lang);
+    parse_authors(
+        json,
+        &mut entry.author,
+        &mut entry.author_detail,
+        &mut entry.authors,
+        limits,
+    );
+    parse_item_tags(json, &mut entry, limits);
     parse_item_extensions(json, &mut entry, limits);
+
+    if let Some(lang) = language_tag(json) {
+        set_entry_language(&mut entry, lang);
+    }
 
     entry
 }
@@ -322,12 +362,7 @@ fn parse_item_identity(json: &Value, entry: &mut Entry, limits: &ParserLimits) {
 }
 
 /// Parse item text fields: title, `content_html`, `content_text`, summary.
-fn parse_item_text(
-    json: &Value,
-    entry: &mut Entry,
-    limits: &ParserLimits,
-    effective_lang: Option<&str>,
-) {
+fn parse_item_text(json: &Value, entry: &mut Entry, limits: &ParserLimits) {
     if let Some(title) = json.get("title").and_then(|v| v.as_str()) {
         let truncated = truncate_to_length(title, limits.max_text_length);
         // See feed title in parse_feed_metadata: treated as potentially unsafe
@@ -335,7 +370,7 @@ fn parse_item_text(
         entry.set_title(TextConstruct {
             value: truncated,
             content_type: crate::types::TextType::Html,
-            language: effective_lang.map(Into::into),
+            language: None,
             base: None,
         });
     }
@@ -346,7 +381,7 @@ fn parse_item_text(
             Content {
                 value: text,
                 content_type: Some("text/html".into()),
-                language: effective_lang.map(Into::into),
+                language: None,
                 base: None,
                 src: None,
             },
@@ -360,7 +395,7 @@ fn parse_item_text(
             Content {
                 value: text,
                 content_type: Some("text/plain".into()),
-                language: effective_lang.map(Into::into),
+                language: None,
                 base: None,
                 src: None,
             },
@@ -374,7 +409,7 @@ fn parse_item_text(
         entry.set_summary(TextConstruct {
             value: truncated,
             content_type: crate::types::TextType::Html,
-            language: effective_lang.map(Into::into),
+            language: None,
             base: None,
         });
     }
@@ -419,40 +454,8 @@ fn parse_item_media_and_dates(json: &Value, entry: &mut Entry, limits: &ParserLi
     }
 }
 
-/// Parse item authors, including feed-level inheritance when the entry has none.
-fn parse_item_authors(
-    json: &Value,
-    entry: &mut Entry,
-    limits: &ParserLimits,
-    feed_authors: &[Person],
-) {
-    parse_authors(
-        json,
-        &mut entry.author,
-        &mut entry.author_detail,
-        &mut entry.authors,
-        limits,
-    );
-
-    // JSON Feed spec: inherit feed-level authors when entry has none
-    if entry.authors.is_empty() && !feed_authors.is_empty() {
-        entry.authors = feed_authors.to_vec();
-        if entry.author.is_none()
-            && let Some(first) = feed_authors.first()
-        {
-            entry.author.clone_from(&first.name);
-            entry.author_detail = Some(first.clone());
-        }
-    }
-}
-
-/// Parse item tags and set the entry-level language.
-fn parse_item_tags_and_lang(
-    json: &Value,
-    entry: &mut Entry,
-    limits: &ParserLimits,
-    effective_lang: Option<&str>,
-) {
+/// Parse item tags.
+fn parse_item_tags(json: &Value, entry: &mut Entry, limits: &ParserLimits) {
     if let Some(tags) = json.get("tags").and_then(|v| v.as_array()) {
         for tag_val in tags {
             if let Some(tag_str) = tag_val.as_str() {
@@ -461,11 +464,6 @@ fn parse_item_tags_and_lang(
                     .try_push_limited(Tag::new(tag_str), limits.max_tags);
             }
         }
-    }
-
-    // Set entry.language from item-level field (effective_lang already set on constructs above)
-    if let Some(lang) = effective_lang {
-        entry.language = Some(lang.into());
     }
 }
 
@@ -1498,5 +1496,94 @@ mod tests {
         let feed = parse_json_feed(json.as_bytes()).unwrap();
         assert!(feed.bozo);
         assert!(feed.feed.json_extensions.is_empty());
+    }
+
+    #[test]
+    fn test_expired_sets_zero_ttl() {
+        let json = br#"{"version": "https://jsonfeed.org/version/1.1", "expired": true}"#;
+
+        let feed = parse_json_feed(json).unwrap();
+        assert_eq!(feed.feed.ttl.as_deref(), Some("0"));
+    }
+
+    #[test]
+    fn test_late_feed_language_and_authors_apply_to_entries() {
+        let json = br#"{
+            "version": "https://jsonfeed.org/version/1.1",
+            "items": [{"title": "t", "summary": "s", "content_text": "c"}, 5],
+            "authors": [{"name": "Feed Author"}],
+            "language": "de"
+        }"#;
+
+        let feed = parse_json_feed(json).unwrap();
+        let entry = &feed.entries[0];
+        assert_eq!(entry.language.as_deref(), Some("de"));
+        assert_eq!(
+            entry.title_detail.as_ref().unwrap().language.as_deref(),
+            Some("de")
+        );
+        assert_eq!(
+            entry.summary_detail.as_ref().unwrap().language.as_deref(),
+            Some("de")
+        );
+        assert_eq!(entry.content[0].language.as_deref(), Some("de"));
+        for entry in &feed.entries {
+            assert_eq!(entry.author.as_deref(), Some("Feed Author"));
+        }
+    }
+
+    #[test]
+    fn test_duplicate_members_keep_last_occurrence() {
+        let json = br#"{
+            "version": "https://jsonfeed.org/version/1.1",
+            "title": "first",
+            "title": 5,
+            "items": [{"id": "1"}, {"id": "2"}],
+            "items": [{"id": "3", "id": "4"}]
+        }"#;
+        let limits = ParserLimits {
+            max_entries: 1,
+            ..ParserLimits::default()
+        };
+
+        let feed = parse_json_feed_with_limits(json, limits).unwrap();
+        assert!(feed.feed.title.is_none());
+        assert_eq!(feed.entries.len(), 1);
+        assert_eq!(feed.entries[0].id.as_deref(), Some("4"));
+        assert!(!feed.bozo);
+    }
+
+    #[test]
+    fn test_invalid_value_past_entry_limit_discards_everything() {
+        let json = br#"{
+            "version": "https://jsonfeed.org/version/1.1",
+            "title": "Test",
+            "items": [{"id": "1"}, {"x": "\ud800"}]
+        }"#;
+        let limits = ParserLimits {
+            max_entries: 1,
+            ..ParserLimits::default()
+        };
+
+        let feed = parse_json_feed_with_limits(json, limits).unwrap();
+        assert!(feed.bozo);
+        assert!(feed.entries.is_empty());
+        assert!(feed.feed.title.is_none());
+    }
+
+    #[test]
+    fn test_named_author_past_cap_still_sets_author() {
+        let json = br#"{
+            "version": "https://jsonfeed.org/version/1.1",
+            "authors": [{}, {}, {"name": "late"}]
+        }"#;
+        let limits = ParserLimits {
+            max_authors: 1,
+            ..ParserLimits::default()
+        };
+
+        let feed = parse_json_feed_with_limits(json, limits).unwrap();
+        assert_eq!(feed.feed.author.as_deref(), Some("late"));
+        assert_eq!(feed.feed.authors.len(), 1);
     }
 }
