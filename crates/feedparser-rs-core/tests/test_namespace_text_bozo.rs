@@ -61,6 +61,7 @@ fn test_unknown_entity_in_rss_item_extension_text_sets_bozo() -> Result<()> {
         "georss:point",
         "slash:comments",
         "wfw:commentRss",
+        "thr:total",
     ] {
         assert_bozo(&rss20(&format!("<{element}>&nosuch;</{element}>")))?;
     }
