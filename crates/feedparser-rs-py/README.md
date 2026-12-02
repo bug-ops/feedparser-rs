@@ -15,6 +15,7 @@ High-performance RSS/Atom/JSON Feed parser for Python with feedparser-compatible
 - **Sanitized by default**: HTML-bearing fields are sanitized against XSS unless explicitly disabled via `sanitize_html=False`
 - **Multi-format**: RSS 0.9x/1.0/2.0, Atom 0.3/1.0, JSON Feed 1.0/1.1
 - **Podcast support**: iTunes and Podcast 2.0 namespace extensions (Podcast 2.0 in RSS 2.0, RSS 1.0 and Atom)
+- **Entry images**: `entry.image` from `itunes:image` or the JSON Feed item `image`
 - **JSON Feed extensions**: `_`-prefixed custom objects (e.g. `_cast`) captured as `feed.json_extensions`/`entry.json_extensions` dicts; authors, attachments (enclosures) and hubs (links) carry their own `json_extensions`, sanitized the same way, and `keys()` of these types always lists `json_extensions`
 - **feedparser-compatible**: Dict-style access, field aliases, same API patterns
 - **DoS protection**: Built-in resource limits
@@ -196,6 +197,17 @@ print(d.items[0].guid)  # → d.entries[0].id
 | `entry.guid` | `entry.id` |
 | `entry.description` | `entry.summary` |
 | `entry.issued` | `entry.published` |
+
+## Upgrading to 0.8
+
+- `ParserLimits` takes keyword-only arguments (`ParserLimits(100)` raises `TypeError`) and covers every core limit. Its default `max_feed_size_bytes` is 104857600.
+- Fetch failures raise `FetchError` subclasses. They are still `RuntimeError`s, so existing `except RuntimeError` handlers keep working.
+- `entry["created"]` and `entry.get("created")` return the raw feed date string, like `entry.created`. Unparseable dates return the raw string instead of `None`.
+- `keys()`, `values()`, `items()` and `in` of `Person`, `Link` and `Enclosure` always include `json_extensions`.
+- A `str` containing lone surrogates raises `UnicodeEncodeError` instead of `TypeError`.
+- Input over `max_feed_size_bytes` raises before parsing.
+
+See the [changelog](https://github.com/bug-ops/feedparser-rs/blob/main/CHANGELOG.md) for every change.
 
 ## Advanced Usage
 

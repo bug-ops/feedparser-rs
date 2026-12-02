@@ -463,8 +463,6 @@ Dates are `jiff::Timestamp` (UTC).
 
 ## 9. Known Discrepancies and Open Items
 
-- `lib.rs` describes JSON Feed detection as a `version` starting with `https://jsonfeed.org`;
-  only the two URLs of [[json-feed/spec]] FR-009 match (#559).
 - Empty elements outside the FR-019 list may still overwrite values or block fallbacks.
 - Child markup is dropped from prose fields, so the text of adjacent block elements is glued
   together (#621).

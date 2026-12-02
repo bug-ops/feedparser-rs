@@ -28,6 +28,7 @@ d.entries[0].published_parsed  # NOT d.entries[0].publication_date
 2. **Flat Structure**: Avoid deep nesting (matches Python feedparser's dict-like access)
 3. **Value Types**: Use `String`, not `&str` (owned data, no lifetime complexity)
 4. **Standard Types**: Use `jiff::Timestamp` for dates, not custom types
+5. **`#[non_exhaustive]`**: Every public struct and enum carries it (`clippy::exhaustive_structs` and `exhaustive_enums` warn otherwise); give structs `Default` or a `new` constructor, and give option types `with_*` builders
 
 ## Type Categories
 
