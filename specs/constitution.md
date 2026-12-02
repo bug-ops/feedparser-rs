@@ -35,7 +35,7 @@ All parsing logic lives in the core crate; bindings only convert options and res
 
 ## II. Technology Stack
 
-- Rust edition 2024, MSRV 1.100.0, workspace version 0.7.2.
+- Rust edition 2024, MSRV 1.100.0, workspace version 0.8.0.
 - XML: `quick-xml`; JSON: `serde_json`; encodings: `encoding_rs`; dates: `jiff`;
   sanitization: `ammonia`; HTTP: `reqwest` (blocking, `rustls`).
 - Dependency versions are declared only in the root `[workspace.dependencies]`.
@@ -105,8 +105,8 @@ tarball; run steps use `shell: bash` so `pipefail` applies ([[node-bindings/spec
 Every workflow checkout sets `persist-credentials: false`, and the npm publish job installs no
 dependencies while it holds the OIDC grant (#625, #626).
 
-Open tooling gaps: Copilot setup steps skip the Python crate in clippy (#567) and can save a
-cargo-make cache on pull requests (#613).
+Copilot setup steps run clippy over the whole workspace and save the cargo cache only on `main`
+(#567, #613).
 
 ## VI. Security
 

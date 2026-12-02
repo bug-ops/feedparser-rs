@@ -14,6 +14,7 @@ Drop-in replacement for Python's `feedparser` library, offering 10-100x performa
 - **Tolerant**: Handles malformed feeds with bozo flag (like feedparser)
 - **Sanitized by default**: HTML-bearing fields are sanitized against XSS unless explicitly disabled via `parseWithOptions`
 - **Multi-format**: RSS 0.9x/1.0/2.0, Atom 0.3/1.0, JSON Feed 1.0/1.1
+- **Entry images**: `entry.image` from `itunes:image` or the JSON Feed item `image`
 - **JSON Feed extensions**: `_`-prefixed custom objects (e.g. `_cast`) captured as `feed.jsonExtensions`/`entry.jsonExtensions`; authors (`Person`), attachments (`Enclosure`) and hubs (`Link`) carry their own `jsonExtensions`, sanitized the same way
 - **HTTP fetching**: Built-in URL fetching with compression support
 - **TypeScript**: Full TypeScript definitions included
@@ -356,6 +357,15 @@ if (entry.publishedParsed) {
   console.log(date.toISOString());
 }
 ```
+
+## Upgrading to 0.8
+
+- `ParseOptions.limits` replaces `maxSize`. Passing `maxSize` now throws `InvalidArg`.
+- `parseUrl` and `parseUrlWithOptions` return Promises that reject with `FetchError` errors carrying a per-variant `code`, plus `status`, `url`, `limit` and `isTimeout` where they apply.
+- The `Person`, `Link` and `Enclosure` types require `jsonExtensions`.
+- The package ships all five platform binaries; the Linux binaries target glibc 2.17.
+
+See the [changelog](https://github.com/bug-ops/feedparser-rs/blob/main/CHANGELOG.md) for every change.
 
 ## Performance
 

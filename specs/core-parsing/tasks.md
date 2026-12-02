@@ -15,7 +15,7 @@ related:
 # Tasks: Core Parsing
 
 > [!info]
-> Ticked items were verified in the code at `460bf69` or by the change that ticked them.
+> Ticked items were verified in the code at v0.8.0 or by the change that ticked them.
 
 ## Implemented
 
@@ -62,11 +62,11 @@ related:
 - [x] T042: RSS 1.0 nesting overflow sets `bozo` and resynchronises instead of `Err` (FR-023) (#654)
 - [x] T043: Pre-reserve `min(max_entries, data_len / 1024)` entries in all four parsers (NFR-PERF-002) (#591); partial: RSS (61.3 MB) and Atom (49.1 MB) peaks at 9000 entries stay above the pre-#574 RSS 40.6 MB, JSON Feed meets its target
 - [x] T044: Keep bare `&` in text with `bozo` (FR-006) (#662)
+- [x] T011: Align crate docs and Copilot instructions with detection, limits and MSRV (#559, #658)
 - [x] T045: Resync after `SyntaxError`, implied-end second pass, nested `textInput` (FR-023) (#663)
 
 ## Open
 
-- [ ] T011: Align crate docs with detection behaviour (#559)
 - [ ] T031: Remove redundant entity `bozo` plumbing (#609)
 - [ ] T034: Separate the text of adjacent block elements in prose fields (#621)
 

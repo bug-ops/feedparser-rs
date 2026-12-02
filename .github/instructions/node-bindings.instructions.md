@@ -319,7 +319,7 @@ const DEFAULT_MAX_FEED_SIZE: usize = 100 * 1024 * 1024; // 100 MB
 #[napi]
 pub fn parse_with_options(
     source: Either<Buffer, String>,
-    max_size: Option<u32>,  // Allow user to customize
+    options: Option<ParseOptions>,  // `limits` carries the user's ParserLimits; `maxSize` was removed
 ) -> Result<ParsedFeed>
 ```
 

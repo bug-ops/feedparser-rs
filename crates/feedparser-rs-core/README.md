@@ -20,6 +20,7 @@ This is the core parsing library that powers the Python and Node.js bindings.
 - **Podcast support**: iTunes and Podcast 2.0 namespace extensions (Podcast 2.0 in RSS 2.0, RSS 1.0 and Atom, under any prefix bound to its URI)
 - **Namespace extensions**: Dublin Core, Media RSS (`media:title`, `media:description`, `media:content`, `media:thumbnail`, `media:credit`, `media:copyright`, `media:rating`, `media:keywords`), Syndication, GeoRSS, Creative Commons
 - **JSON Feed extension objects**: generic capture of underscore-prefixed custom objects (e.g. `_cast`) at feed- and item-level and on authors, attachments and hubs via `json_extensions`
+- **Entry images**: `Entry::image` from `itunes:image` and the JSON Feed item `image`
 - **Well-tested**: 91%+ test coverage with real-world feed fixtures
 
 ## Installation
@@ -32,7 +33,7 @@ Or add to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-feedparser-rs = "0.7"
+feedparser-rs = "0.8"
 ```
 
 > [!IMPORTANT]
@@ -138,7 +139,7 @@ To disable HTTP support and reduce dependencies:
 
 ```toml
 [dependencies]
-feedparser-rs = { version = "0.7", default-features = false }
+feedparser-rs = { version = "0.8", default-features = false }
 ```
 
 ## Character Encoding
@@ -167,6 +168,20 @@ If neither works, invalid sequences become U+FFFD, decoded with the chosen encod
 Documents with a UTF-16 BOM, and genuine BOM-less UTF-16 (NUL-interleaved), are decoded as UTF-16. Documents with a UTF-32 BOM are decoded as UTF-32 and report `utf-32le` or `utf-32be`; invalid units become U+FFFD.
 
 Decoding with a fallback or replacing a byte sets `bozo`, and `bozo_exception` describes the problem (unless the parser already recorded another one).
+
+## Upgrading to 0.8
+
+0.8 is a breaking release. The changes that most often need code edits:
+
+- **`#[non_exhaustive]` types.** Output types, `ParserLimits`, `ParseOptions`, `FeedHttpResponse`, `FeedError`, `LimitError`, `FeedVersion` and `GeoType` can no longer be built with struct literals or matched exhaustively. Use `Default`, the `with_*` builders or the new `new` constructors (for example `Image::new`, `Enclosure::new`), and add a wildcard arm when matching enums.
+- **Errors.** `FeedError::Http` is now `FeedError::Fetch(FetchError)`. `FeedError::XmlError` holds an opaque `XmlParseError`; `FeedError::JsonError`, `FeedError::UrlError` and the `From` impls for dependency errors are gone.
+- **Dates.** `chrono::DateTime<Utc>` became `jiff::Timestamp` (see [Dates](#dates)).
+- **Limits.** `max_text_length` and `max_attribute_length` count bytes, XML text over the limit is truncated instead of dropped, and HTTP bodies are capped at 100 MB by default.
+- **Removed.** `ParsedFeed::check_entry_limit`, `FeedHttpResponse::encoding` and `FeedHttpResponse::extract_charset_from_content_type` (use `util::encoding::extract_charset_from_content_type`).
+- **Versions.** `FeedVersion` gains `Rss093`, `Rss094` and `RssUnknown`; `<rss>` without a usable `version` reports `rss`.
+- **MSRV** is 1.100.0.
+
+The [changelog](../../CHANGELOG.md) lists every change with its pull request.
 
 ## Dates
 

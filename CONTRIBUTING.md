@@ -106,6 +106,7 @@ If you do not have this agent, describe the functional changes and any deviation
 - Run `cargo make fmt` before committing
 - All code must pass `cargo make clippy` without warnings
 - `unsafe_code` is denied workspace-wide and the workspace contains no `unsafe` blocks; `feedparser-rs-core` and `feedparser-rs-py` also set `#![forbid(unsafe_code)]`
+- Public types are `#[non_exhaustive]`: `#![warn(clippy::exhaustive_structs, clippy::exhaustive_enums)]` in `feedparser-rs-core` flags new ones that are not. Add `#[non_exhaustive]` and a `new` constructor or `with_*` builders, or an `#[expect(.., reason = "..")]` that explains why the type is deliberately closed
 - Follow [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/)
 - Use `thiserror` for error types
 - Prefer `&str` over `String` in function parameters where possible
@@ -165,6 +166,7 @@ Use `#[allow(.., reason = "..")]` only where `expect` cannot be fulfilled, for e
 - [ ] Linting passes (`cargo make lint`)
 - [ ] Documentation updated if needed
 - [ ] CHANGELOG.md updated for notable changes
+- [ ] Public API breaks carry the `breaking-change` label
 
 ## Testing
 
@@ -189,6 +191,10 @@ Test feeds are located in `tests/fixtures/`. When adding support for new feed qu
 2. Add a test that uses the fixture
 3. Implement the fix
 4. Verify the test passes
+
+## Public API Compatibility
+
+The `Semver Checks` CI job runs `cargo-semver-checks` on `feedparser-rs` against the pull request's base commit. Without the `breaking-change` label the pull request may add API but must not break it. A pull request that breaks the public API needs the `breaking-change` label, a `!` in the commit type (for example `fix!:`) and a `**Breaking**` entry in `CHANGELOG.md`. The job runs when the core crate, the CI configuration or the root manifests change.
 
 ## Fuzzing
 
@@ -279,6 +285,19 @@ Releases are automated via GitHub Actions. Maintainers tag releases following [S
 - MAJOR: Breaking API changes
 - MINOR: New features, MSRV increases
 - PATCH: Bug fixes, documentation
+
+Before 1.0.0, a breaking change bumps the MINOR version. For a release:
+
+1. Bump the version in every manifest (workspace `Cargo.toml`, `crates/feedparser-rs-node/package.json`, `crates/feedparser-rs-py/pyproject.toml`) and refresh the lockfiles.
+2. Move the `[Unreleased]` entries of `CHANGELOG.md` under the new version.
+3. Regenerate the Node.js bindings and commit the diff, because `index.js` embeds the version and the `test-node-verify-generated` CI job fails otherwise:
+
+   ```bash
+   cd crates/feedparser-rs-node && pnpm install --frozen-lockfile && pnpm run build
+   git add index.js index.d.ts
+   ```
+
+4. Check that the MSRV still holds: `cargo +1.100.0 check --workspace`.
 
 ## Getting Help
 

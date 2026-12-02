@@ -63,7 +63,7 @@ Or add to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-feedparser-rs = "0.7"
+feedparser-rs = "0.8"
 ```
 
 > [!IMPORTANT]
@@ -207,6 +207,16 @@ const remoteFeed = await parseUrl('https://example.com/feed.xml');
 
 See [Node.js API documentation](crates/feedparser-rs-node/README.md) for complete reference.
 
+## Upgrading to 0.8
+
+0.8 is a breaking release. The main migration points:
+
+- **Rust:** public output types, `ParserLimits`, `ParseOptions` and the error enums are `#[non_exhaustive]`: build them with `Default`, `with_*` builders or `new` constructors, and add a wildcard arm when matching. `FeedError::Http` became `FeedError::Fetch(FetchError)`, and `chrono::DateTime<Utc>` became `jiff::Timestamp`. See [`feedparser-rs-core`](crates/feedparser-rs-core#upgrading-to-08).
+- **Python:** `ParserLimits` takes keyword-only arguments, fetch failures raise `FetchError` subclasses (still `RuntimeError`), and `entry["created"]` returns the raw date string. See the [Python README](crates/feedparser-rs-py/README.md#upgrading-to-08).
+- **Node.js:** `ParseOptions.limits` replaces `maxSize`, and `parseUrl` rejects with `FetchError`. See the [Node.js README](crates/feedparser-rs-node/README.md#upgrading-to-08).
+
+New in 0.8: `Entry::image`, typed `FetchError`, `ParserLimits` and `ParseOptions` builders, UTF-32 decoding, and `json_extensions` on authors, attachments and hubs. The [changelog](CHANGELOG.md) lists every change.
+
 ## Character Encoding
 
 Strings passed to the Python and Node.js bindings, and to `parse_str_with_options` in Rust, are already decoded: they are not decoded again, a declared encoding is ignored and `encoding` is `utf-8`.
@@ -246,7 +256,7 @@ To disable HTTP support and reduce dependencies:
 
 ```toml
 [dependencies]
-feedparser-rs = { version = "0.7", default-features = false }
+feedparser-rs = { version = "0.8", default-features = false }
 ```
 
 ## Workspace Structure
