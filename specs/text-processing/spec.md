@@ -31,7 +31,9 @@ AS A consumer I WANT legacy encodings and date formats understood SO THAT old fe
 
 WHEN parsing bytes THE SYSTEM SHALL first decode a document with a UTF-32LE or UTF-32BE byte
 order mark as UTF-32 (checked before the UTF-16 marks; invalid scalar values and a partial trailing
-unit become U+FFFD and set `bozo`; FR-002 fallbacks do not apply). Otherwise it SHALL choose the
+unit become U+FFFD and set `bozo`; FR-002 fallbacks do not apply). A document without a BOM that
+starts with `3C 00 00 00` (UTF-32LE) or `00 00 00 3C` (UTF-32BE) is decoded the same way, checked
+after the BOM and before the UTF-16 heuristics and any header or declaration label (#590). Otherwise it SHALL choose the
 encoding by BOM, then the HTTP `Content-Type` charset (only when fetched over HTTP), then the XML
 declaration, then UTF-8, using `encoding_rs` labels. The declaration is honoured only as a
 `<?xml ... ?>` at the start of the document (ASCII whitespace may precede it) that closes within the
@@ -143,7 +145,7 @@ workspace-wide.
 |----------|-----------|
 | Ambiguous `01/02/2024` | First matching format wins: month first |
 | UTF-32 BOM | Decoded; `encoding` is `utf-32le` or `utf-32be`; `bozo` only for invalid units: "document is not valid utf-32le; invalid bytes were replaced" (or `utf-32be`) |
-| UTF-32 without a BOM | Not sniffed (#590) |
+| UTF-32 without a BOM, starting with `<` as `3C 00 00 00` or `00 00 00 3C` | Sniffed and decoded as UTF-32, before the UTF-16 heuristics (FR-001) |
 | `encoding=` outside a leading XML declaration | Ignored |
 | Declared encoding on `parse_str_with_options` input | Ignored ([[core-parsing/spec]] FR-016) |
 | HTTP `charset` differs from the XML declaration | The header wins unless contradicted or undecodable (FR-002) |
@@ -178,7 +180,6 @@ workspace-wide.
 - The public `detect_encoding`, `detect_encoding_with_hint`, `convert_to_utf8` and
   `detect_and_convert` do not apply the fallback chain of FR-002; the parser uses its own
   crate-private decoder.
-- UTF-32 without a byte order mark is not detected (#590).
 - "Timezone preservation" is limited to the raw `*_str` fields; parsed values are UTC.
 
 ## See Also

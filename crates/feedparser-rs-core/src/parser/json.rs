@@ -86,12 +86,20 @@ pub fn parse_json_feed_with_limits(data: &[u8], limits: ParserLimits) -> Result<
 fn inherit_feed_defaults(entries: &mut [Entry], json: &Value, feed_authors: &[Person]) {
     let feed_lang = language_tag(json);
 
-    // Over the cap no item inherits: the feed keeps its authors.
-    let inheritable_authors: &[Person] =
+    // Over the cap no item inherits: the feed keeps its authors. Extensions are not
+    // inherited: `inheritable_author_bytes` does not count them, so copying them into
+    // every entry would multiply up to the whole extension budget by the entry count.
+    let inheritable_authors: Vec<Person> =
         if inheritable_author_bytes(feed_authors, None) <= MAX_INHERITED_AUTHOR_BYTES {
             feed_authors
+                .iter()
+                .map(|person| Person {
+                    json_extensions: HashMap::new(),
+                    ..person.clone()
+                })
+                .collect()
         } else {
-            &[]
+            Vec::new()
         };
 
     for entry in entries {
@@ -105,7 +113,7 @@ fn inherit_feed_defaults(entries: &mut [Entry], json: &Value, feed_authors: &[Pe
         if entry.authors.is_empty()
             && let Some(first) = inheritable_authors.first()
         {
-            entry.authors = inheritable_authors.to_vec();
+            entry.authors.clone_from(&inheritable_authors);
             if entry.author.is_none() {
                 entry.author.clone_from(&first.name);
                 entry.author_detail = Some(first.clone());
@@ -230,6 +238,7 @@ fn parse_feed_metadata(json: &Value, feed: &mut FeedMeta, limits: &ParserLimits)
                     .map(Into::into);
                 let mut link = Link::hub(url);
                 link.link_type = hub_type;
+                link.json_extensions = extension_members(hub);
                 let _ = feed.links.try_push_limited(link, limits.max_links_per_feed);
             }
         }
@@ -372,7 +381,7 @@ fn parse_item_media_and_dates(json: &Value, entry: &mut Entry, limits: &ParserLi
 
     if let Some(attachments) = json.get("attachments").and_then(|v| v.as_array()) {
         for attachment in attachments {
-            if let Some(enclosure) = Enclosure::parse_from(attachment) {
+            if let Some(enclosure) = parse_attachment(attachment) {
                 let _ = entry
                     .enclosures
                     .try_push_limited(enclosure, limits.max_enclosures);
@@ -406,7 +415,7 @@ fn parse_authors(
 ) {
     if let Some(authors_arr) = json.get("authors").and_then(Value::as_array) {
         for author_val in authors_arr {
-            if let Some(parsed) = Person::parse_from(author_val) {
+            if let Some(parsed) = parse_person(author_val) {
                 if author.is_none() && parsed.name.is_some() {
                     author.clone_from(&parsed.name);
                     *author_detail = Some(parsed.clone());
@@ -414,11 +423,35 @@ fn parse_authors(
                 let _ = authors.try_push_limited(parsed, limits.max_authors);
             }
         }
-    } else if let Some(parsed) = json.get("author").and_then(Person::parse_from) {
+    } else if let Some(parsed) = json.get("author").and_then(parse_person) {
         author.clone_from(&parsed.name);
         *author_detail = Some(parsed.clone());
         let _ = authors.try_push_limited(parsed, limits.max_authors);
     }
+}
+
+/// The `_`-prefixed members of a JSON Feed author, attachment or hub object, which the
+/// projection has already bounded.
+fn extension_members(object: &Value) -> HashMap<String, Value> {
+    object
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(key, _)| is_json_extension_key(key))
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect()
+}
+
+fn parse_person(author: &Value) -> Option<Person> {
+    let mut person = Person::parse_from(author)?;
+    person.json_extensions = extension_members(author);
+    Some(person)
+}
+
+fn parse_attachment(attachment: &Value) -> Option<Enclosure> {
+    let mut enclosure = Enclosure::parse_from(attachment)?;
+    enclosure.json_extensions = extension_members(attachment);
+    Some(enclosure)
 }
 
 #[cfg(test)]

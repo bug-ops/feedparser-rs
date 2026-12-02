@@ -100,6 +100,7 @@ pub fn parse_rss_person(text: &str) -> Person {
                 email: Some(Email::new(email_part.to_string())),
                 uri: None,
                 avatar: None,
+                ..Person::default()
             };
         }
     }
@@ -120,6 +121,7 @@ pub fn parse_rss_person(text: &str) -> Person {
                 email: Some(Email::new(email_part.to_string())),
                 uri: None,
                 avatar: None,
+                ..Person::default()
             };
         }
     }
@@ -131,6 +133,7 @@ pub fn parse_rss_person(text: &str) -> Person {
             email: Some(Email::new(text.to_string())),
             uri: None,
             avatar: None,
+            ..Person::default()
         }
     } else {
         Person::from_name(text)

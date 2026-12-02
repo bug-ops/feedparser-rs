@@ -30,9 +30,11 @@ related:
 - [x] T012: Byte-accurate truncation of JSON strings (FR-012) (#618)
 - [x] T013: Item `image` to `Entry.image` (FR-003) (#635)
 
+- [x] T011: Capture extensions inside authors, attachments and hubs, without copying them to inheriting entries (FR-013) (#623)
+
 ## Open
 
-- [ ] T011: Capture extensions inside authors, attachments and hubs (#623)
+(none)
 
 ## See Also
 

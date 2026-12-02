@@ -31,9 +31,11 @@ related:
 - [x] T013: Truncate over-length XML text instead of dropping the field (FR-006)
 - [x] T014: Keep CDATA and self-closed elements in xhtml content (FR-010) (#640)
 
+- [x] T011: Sniff UTF-32 without a byte order mark (FR-001) (#590)
+
 ## Open
 
-- [ ] T011: Sniff UTF-32 without a byte order mark (#590)
+(none)
 
 ## See Also
 

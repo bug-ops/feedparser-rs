@@ -28,9 +28,12 @@ related:
 - [x] T011: Empty iTunes elements in RSS items and Atom entries (#619)
 - [x] T013: Atom `itunes:owner`/`itunes:author` promotion as in RSS 2.0 (FR-003) (#631)
 - [x] T014: `Entry.image` from `itunes:image` (FR-013) (#635)
+- [x] T015: Emit every nested `itunes:category` as a tag within `max_tags` (FR-001) (#655)
+- [x] T016: Process the children of a textless `itunes:category` as top-level categories, iteratively (FR-001) (#656)
+- [x] T017: Pin feed-level `itunes:image` over RSS `<image>` in any order, deviation from Python (FR-003) (#657)
 
 - [x] T012: Keep funding and soundbite text after child elements (#622)
-- [x] T009: `parse_itunes_category` under the function limit, 38 lines (#592)
+- [x] T009: `parse_itunes_category` under the function limit (#592)
 
 ## See Also
 

@@ -57,8 +57,10 @@ related:
 - [x] T030: Single depth decrement for over-limit items (FR-021) (#608)
 - [x] T035: Remove `ParsedFeed::check_entry_limit`, `XmlEvents`, `namespace_detection.rs` and the buffer helpers; `skip_element` takes `&mut XmlReader` (#624, #638)
 - [x] T040: `<rss version="0.90">` and versionless `<rss>` report `rss` (FR-002) (#589)
-- [x] T022: `parse_itunes_category` under the function limit, 38 lines (NFR-MNT-001) (#592)
+- [x] T022: `parse_itunes_category` under the function limit (NFR-MNT-001) (#592)
 - [x] T041: Bound Atom xhtml by depth and length while reading (FR-022) (#643)
+- [x] T042: RSS 1.0 nesting overflow sets `bozo` and resynchronises instead of `Err` (FR-023) (#654)
+- [x] T043: Pre-reserve `min(max_entries, data_len / 1024)` entries in all four parsers (NFR-PERF-002) (#591); partial: RSS (61.3 MB) and Atom (49.1 MB) peaks at 9000 entries stay above the pre-#574 RSS 40.6 MB, JSON Feed meets its target
 
 ## Open
 

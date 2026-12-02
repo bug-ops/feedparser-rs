@@ -20,10 +20,11 @@ use quick_xml::events::{BytesStart, Event};
 
 use super::common::{
     EVENT_BUFFER_CAPACITY, LimitedCollectionExt, admit_or_skip_entry, check_depth,
-    collect_attributes, extract_namespaces, extract_xml_base, extract_xml_lang, init_feed,
-    is_dc_tag, is_geo_coordinate, is_geo_tag, is_georss_tag, is_media_tag, is_syn_tag, is_thr_tag,
-    keeps_earlier_value, open_tag, parse_georss_where, read_child_event, read_dc_text, read_prose,
-    read_prose_str, read_text, read_text_str, skip_element,
+    collect_attributes, entry_capacity_hint, extract_namespaces, extract_xml_base,
+    extract_xml_lang, init_feed, is_dc_tag, is_geo_coordinate, is_geo_tag, is_georss_tag,
+    is_media_tag, is_syn_tag, is_thr_tag, keeps_earlier_value, open_tag, parse_georss_where,
+    read_child_event, read_dc_text, read_prose, read_prose_str, read_text, read_text_str,
+    skip_element, skip_to_end_qualified,
 };
 use super::context::{EntryCtx, XmlCtx, XmlReader};
 use super::media::parse_feed_media;
@@ -107,6 +108,8 @@ pub fn parse_rss10_with_options(
     let mut reader = XmlReader::with_limits(data, &limits);
 
     let mut feed = init_feed(FeedVersion::Rss10);
+    feed.entries
+        .reserve(entry_capacity_hint(data.len(), &limits));
     let mut buf = Vec::with_capacity(EVENT_BUFFER_CAPACITY);
     let mut depth: usize = 1;
     let mut ctx = RdfCtx {
@@ -129,7 +132,7 @@ pub fn parse_rss10_with_options(
 
                 depth += 1;
 
-                dispatch_rdf_element(&mut ctx, &element, is_empty, &mut feed, &mut depth)?;
+                dispatch_rdf_element(&mut ctx, &element, is_empty, &mut feed, &mut depth);
             }
             Ok(Event::End(_)) => {
                 depth = depth.saturating_sub(1);
@@ -175,7 +178,7 @@ fn dispatch_rdf_element(
     is_empty: bool,
     feed: &mut ParsedFeed,
     depth: &mut usize,
-) -> Result<()> {
+) {
     let name = element.local_name();
     let full_name = element.name();
 
@@ -185,7 +188,7 @@ fn dispatch_rdf_element(
         handle_rdf_channel(ctx, element, is_empty, feed, depth);
         *depth = depth.saturating_sub(1);
     } else if name.as_ref() == "item" {
-        parse_rdf_item(ctx, element, is_empty, feed, depth)?;
+        parse_rdf_item(ctx, element, is_empty, feed, depth);
         *depth = depth.saturating_sub(1);
     } else if name.as_ref() == "image" {
         if !is_empty
@@ -197,17 +200,46 @@ fn dispatch_rdf_element(
     } else if name.as_ref() == "textinput" || name.as_ref() == "textInput" {
         // Skip textinput element (rarely used); self-closing refs need no skip
         if !is_empty {
-            skip_element(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, *depth)?;
+            skip_or_resync(ctx, element, feed, *depth);
         }
         *depth = depth.saturating_sub(1);
     } else {
         // Skip unknown elements at RDF level; self-closing tags need no skip
         if !is_empty {
-            skip_element(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, *depth)?;
+            skip_or_resync(ctx, element, feed, *depth);
         }
         *depth = depth.saturating_sub(1);
     }
-    Ok(())
+}
+
+/// Skip the open `element` and its subtree; on failure (nesting overflow or ill-formed
+/// XML while skipping) record bozo and drain to the element's closing tag instead of
+/// aborting the feed.
+///
+/// An earlier bozo description is kept (first error wins), as in RSS 2.0 and Atom.
+fn skip_or_resync(ctx: &mut RdfCtx, element: &BytesStart<'_>, feed: &mut ParsedFeed, depth: usize) {
+    let Err(err) = skip_element(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, depth) else {
+        return;
+    };
+    resync_after_skip_error(ctx, element, feed, &err);
+}
+
+/// Record `err` as bozo (first error wins) and drain to `element`'s closing tag.
+fn resync_after_skip_error(
+    ctx: &mut RdfCtx,
+    element: &BytesStart<'_>,
+    feed: &mut ParsedFeed,
+    err: &FeedError,
+) {
+    if !feed.bozo {
+        feed.bozo_exception = Some(err.to_string());
+    }
+    feed.bozo = true;
+    skip_to_end_qualified(
+        ctx.xml.reader,
+        ctx.xml.buf,
+        element.name().as_ref().as_bytes(),
+    );
 }
 
 /// Handle the `<rdf:RDF>` root element: namespaces, xml:lang, xml:base.
@@ -258,7 +290,7 @@ fn parse_rdf_item(
     is_empty: bool,
     feed: &mut ParsedFeed,
     depth: &mut usize,
-) -> Result<()> {
+) {
     // A self-closing <item/> has no content to skip or read.
     if *depth > ctx.xml.limits.max_nesting_depth {
         feed.bozo = true;
@@ -267,9 +299,9 @@ fn parse_rdf_item(
             depth, ctx.xml.limits.max_nesting_depth
         ));
         if !is_empty {
-            skip_element(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, *depth)?;
+            skip_or_resync(ctx, element, feed, *depth);
         }
-        return Ok(());
+        return;
     }
 
     // Extract rdf:about as item ID first (before releasing borrow on buf)
@@ -296,12 +328,17 @@ fn parse_rdf_item(
         .map_or_else(|| ctx.base.child(), |b| ctx.base.child_with_base(b));
 
     let admitted = if is_empty {
-        feed.admits_entry(ctx.xml.limits)
+        Ok(feed.admits_entry(ctx.xml.limits))
     } else {
-        admit_or_skip_entry(feed, ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, *depth)?
+        admit_or_skip_entry(feed, ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, *depth)
     };
-    if !admitted {
-        return Ok(());
+    match admitted {
+        Ok(true) => {}
+        Ok(false) => return,
+        Err(err) => {
+            resync_after_skip_error(ctx, element, feed, &err);
+            return;
+        }
     }
 
     match parse_item(
@@ -329,7 +366,6 @@ fn parse_rdf_item(
             feed.bozo_exception = Some(err.to_string());
         }
     }
-    Ok(())
 }
 
 /// Parse <channel> element (feed metadata)
@@ -1296,7 +1332,7 @@ mod tests {
             advance_past_start(ctx.xml.reader, ctx.xml.buf);
             let mut feed = ParsedFeed::new();
             let mut depth = 3;
-            parse_rdf_item(&mut ctx, &element, false, &mut feed, &mut depth).unwrap();
+            parse_rdf_item(&mut ctx, &element, false, &mut feed, &mut depth);
             assert_eq!(depth, 3, "max_entries={max_entries} max_depth={max_depth}");
         }
     }
@@ -1321,8 +1357,66 @@ mod tests {
         advance_past_start(ctx.xml.reader, ctx.xml.buf);
         let mut feed = ParsedFeed::new();
         let mut depth = 3;
-        dispatch_rdf_element(&mut ctx, &element, false, &mut feed, &mut depth).unwrap();
+        dispatch_rdf_element(&mut ctx, &element, false, &mut feed, &mut depth);
         assert_eq!(depth, 2);
         assert_eq!(feed.entries.len(), 1);
+    }
+
+    const RDF_NS: &str = r#"xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns="http://purl.org/rss/1.0/""#;
+
+    #[test]
+    fn test_rss10_deep_unknown_rdf_element_resyncs_with_bozo() {
+        let xml = format!(
+            r#"<rdf:RDF {RDF_NS}><channel rdf:about="x"><title>T</title></channel><item rdf:about="i"><title>I</title></item><x><a><b><c><d/></c></b></a></x><item rdf:about="j"><title>J</title></item></rdf:RDF>"#
+        );
+        let limits = ParserLimits::default().with_max_nesting_depth(4);
+        let feed = parse_rss10_with_limits(xml.as_bytes(), limits).unwrap();
+        assert!(feed.bozo);
+        assert!(feed.bozo_exception.is_some());
+        assert_eq!(feed.feed.title.as_deref(), Some("T"));
+        assert_eq!(feed.entries.len(), 2);
+        assert_eq!(feed.entries[1].title.as_deref(), Some("J"));
+    }
+
+    #[test]
+    fn test_rss10_deep_over_limit_item_resyncs_with_bozo() {
+        let xml = format!(
+            r#"<rdf:RDF {RDF_NS}><channel rdf:about="x"><title>T</title></channel><item rdf:about="i"><title>I</title></item><item rdf:about="j"><a><b><c><d/></c></b></a></item><image rdf:about="m"><url>http://example.com/l.png</url></image></rdf:RDF>"#
+        );
+        let limits = ParserLimits::default()
+            .with_max_entries(1)
+            .with_max_nesting_depth(4);
+        let feed = parse_rss10_with_limits(xml.as_bytes(), limits).unwrap();
+        assert!(feed.bozo);
+        assert_eq!(feed.entries.len(), 1);
+        assert_eq!(feed.entries[0].title.as_deref(), Some("I"));
+        assert_eq!(
+            feed.feed.image.as_ref().map(|i| &*i.url),
+            Some("http://example.com/l.png")
+        );
+    }
+
+    #[test]
+    fn test_rss10_self_closing_over_depth_item_sets_bozo_and_continues() {
+        let xml =
+            format!(r#"<rdf:RDF {RDF_NS}><item rdf:about="i"/><channel rdf:about="x"/></rdf:RDF>"#);
+        let limits = ParserLimits::default().with_max_nesting_depth(2);
+        let feed = parse_rss10_with_limits(xml.as_bytes(), limits).unwrap();
+        assert!(feed.bozo);
+        assert!(feed.entries.is_empty());
+        assert_eq!(feed.feed.id.as_deref(), Some("x"));
+    }
+
+    #[test]
+    fn test_rss10_deep_textinput_resyncs_with_bozo() {
+        let xml = format!(
+            r#"<rdf:RDF {RDF_NS}><channel rdf:about="x"><title>T</title></channel><textinput><a><b><c><d/></c></b></a></textinput><item rdf:about="j"><title>J</title></item></rdf:RDF>"#
+        );
+        let limits = ParserLimits::default().with_max_nesting_depth(4);
+        let feed = parse_rss10_with_limits(xml.as_bytes(), limits).unwrap();
+        assert!(feed.bozo);
+        assert_eq!(feed.feed.title.as_deref(), Some("T"));
+        assert_eq!(feed.entries.len(), 1);
+        assert_eq!(feed.entries[0].title.as_deref(), Some("J"));
     }
 }

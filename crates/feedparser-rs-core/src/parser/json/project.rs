@@ -10,7 +10,9 @@
 
 use super::extensions::{Extensions, Memory, MemoryBudget};
 use super::{hub_url, is_json_extension_key, parse_item};
-use crate::{ParserLimits, types::Entry, util::text::truncate_to_length};
+use crate::{
+    ParserLimits, parser::common::entry_capacity_hint, types::Entry, util::text::truncate_to_length,
+};
 use serde::de::{DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Value};
 use std::fmt;
@@ -37,6 +39,7 @@ pub(super) struct Projected {
 #[derive(Clone, Copy)]
 struct Context<'a> {
     limits: &'a ParserLimits,
+    entries_hint: usize,
     extension_memory: &'a MemoryBudget,
 }
 
@@ -46,6 +49,7 @@ pub(super) fn project(data: &[u8], limits: &ParserLimits) -> serde_json::Result<
     let extension_memory = MemoryBudget::new(limits);
     let context = Context {
         limits,
+        entries_hint: entry_capacity_hint(data.len(), limits),
         extension_memory: &extension_memory,
     };
     let projected = Walk(Root(context)).deserialize(&mut de)?;
@@ -221,9 +225,7 @@ impl ObjectKind {
     /// The members read by `parser/json.rs` and the `ParseFrom<&Value>` impls.
     fn member(self, key: &str) -> Option<Member> {
         let shape = match (self, key) {
-            (Self::Feed | Self::Item, key) if is_json_extension_key(key) => {
-                return Some(Member::Extension);
-            }
+            (_, key) if is_json_extension_key(key) => return Some(Member::Extension),
             (Self::Feed, "version") => Shape::Version,
             (Self::Feed, "title" | "description")
             | (Self::Item, "title" | "content_html" | "content_text" | "summary")
@@ -283,22 +285,69 @@ impl ArrayKind {
     }
 }
 
-/// Reads an object of `kind`: its typed members and, for feeds and items, its extensions.
+/// What reading one object yields.
+#[derive(Default)]
+struct Read {
+    /// The typed members.
+    object: Map<String, Value>,
+    /// The object's own `_`-prefixed members.
+    extensions: Extensions,
+    /// Share of the extension budget held by extensions nested in the typed members.
+    nested: Memory,
+}
+
+impl Read {
+    fn memory(&self) -> Memory {
+        let mut total = self.nested;
+        total += self.extensions.memory();
+        total
+    }
+}
+
+/// Typed members of one object. Only members that hold extension memory are tracked
+/// (a handful at most), so that a duplicate key gives the replaced member's share back.
+#[derive(Default)]
+struct Members {
+    object: Map<String, Value>,
+    held: Vec<(String, Memory)>,
+}
+
+impl Members {
+    /// `insert` keeps the last occurrence of a duplicate key.
+    fn insert(&mut self, key: String, (value, memory): (Value, Memory), budget: &MemoryBudget) {
+        if let Some(at) = self.held.iter().position(|(held, _)| *held == key) {
+            budget.release(self.held.swap_remove(at).1);
+        }
+        if !memory.is_zero() {
+            self.held.push((key.clone(), memory));
+        }
+        self.object.insert(key, value);
+    }
+
+    fn memory(&self) -> Memory {
+        let mut total = Memory::default();
+        for (_, memory) in &self.held {
+            total += *memory;
+        }
+        total
+    }
+}
+
+/// Reads an object of `kind`: its typed members and its extensions.
 fn read_object<'de, A: MapAccess<'de>>(
     mut map: A,
     kind: ObjectKind,
     context: Context<'_>,
-) -> Result<(Map<String, Value>, Extensions), A::Error> {
-    let mut object = Map::new();
+) -> Result<Read, A::Error> {
+    let mut members = Members::default();
     let mut extensions = Extensions::default();
     while let Some(read) = map.next_key_seed(Key(|key: &str| {
         kind.member(key).map(|member| (key.to_owned(), member))
     }))? {
         match read {
-            // `insert` keeps the last occurrence of a duplicate key.
             Some((key, Member::Typed(shape))) => {
-                let value = map.next_value_seed(Walk(Field { shape, context }))?;
-                object.insert(key, value);
+                let field = map.next_value_seed(Walk(Field { shape, context }))?;
+                members.insert(key, field, context.extension_memory);
             }
             Some((key, Member::Extension)) => {
                 extensions.read(&mut map, key, context.limits, context.extension_memory)?;
@@ -306,7 +355,12 @@ fn read_object<'de, A: MapAccess<'de>>(
             None => map.next_value_seed(Walk(Skip))?,
         }
     }
-    Ok((object, extensions))
+    let nested = members.memory();
+    Ok(Read {
+        object: members.object,
+        extensions,
+        nested,
+    })
 }
 
 /// Builds the pruned [`Value`] of one member or array element.
@@ -316,23 +370,27 @@ struct Field<'l> {
     context: Context<'l>,
 }
 
-impl<'de> Projection<'de> for Field<'_> {
-    type Output = Value;
+/// A pruned value and the extension budget held by everything nested in it.
+type Pruned = (Value, Memory);
 
-    fn scalar(self, scalar: Scalar<'_>) -> Value {
+impl<'de> Projection<'de> for Field<'_> {
+    type Output = Pruned;
+
+    fn scalar(self, scalar: Scalar<'_>) -> Pruned {
         let max_len = self.context.limits.max_text_length;
-        match (self.shape, scalar) {
+        let value = match (self.shape, scalar) {
             (Shape::Object(_) | Shape::Array(_), _) => Value::Null,
             (Shape::Text, Scalar::Str(v)) => truncate_to_length(v, max_len).into(),
             (Shape::Token, Scalar::Str(v)) if v.len() > max_len => Value::Null,
             (Shape::Version, Scalar::Str(v)) => truncate_to_length(v, MAX_VERSION_LEN).into(),
             _ => scalar.into(),
-        }
+        };
+        (value, Memory::default())
     }
 
-    fn seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Value, A::Error> {
+    fn seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Pruned, A::Error> {
         let Shape::Array(kind) = self.shape else {
-            return Skip.seq(seq).map(|()| Value::Null);
+            return Skip.seq(seq).map(|()| Pruned::default());
         };
         let element = Self {
             shape: kind.element(),
@@ -340,9 +398,12 @@ impl<'de> Projection<'de> for Field<'_> {
         };
         let cap = kind.cap(self.context.limits);
         let mut kept = Vec::new();
+        let mut memory = Memory::default();
         let mut has_named_author = false;
-        while let Some(value) = seq.next_element_seed(Walk(element))? {
+        while let Some((value, held)) = seq.next_element_seed(Walk(element))? {
+            let budget = self.context.extension_memory;
             if !kind.accepts(&value) {
+                budget.release(held);
                 continue;
             }
             // The first named author becomes `author` even when it is past the cap.
@@ -350,30 +411,36 @@ impl<'de> Projection<'de> for Field<'_> {
                 && value.get("name").is_some_and(Value::is_string);
             if kept.len() < cap || (named && !has_named_author) {
                 has_named_author |= named;
+                memory += held;
                 kept.push(value);
+            } else {
+                budget.release(held);
             }
         }
-        Ok(Value::Array(kept))
+        Ok((Value::Array(kept), memory))
     }
 
-    fn map<A: MapAccess<'de>>(self, map: A) -> Result<Value, A::Error> {
+    fn map<A: MapAccess<'de>>(self, map: A) -> Result<Pruned, A::Error> {
         let Shape::Object(kind) = self.shape else {
-            return Skip.map(map).map(|()| Value::Null);
+            return Skip.map(map).map(|()| Pruned::default());
         };
-        read_object(map, kind, self.context).map(|(object, _)| Value::Object(object))
+        let read = read_object(map, kind, self.context)?;
+        let memory = read.memory();
+        let mut object = read.object;
+        object.extend(read.extensions.into_map());
+        Ok((Value::Object(object), memory))
     }
 }
 
-/// One element of `items`; anything but an object reads as `null`.
+/// One element of `items`; anything but an object reads as an empty one.
 #[derive(Clone, Copy)]
 struct Item<'l>(Context<'l>);
 
 impl<'de> Projection<'de> for Item<'_> {
-    type Output = (Value, Extensions);
+    type Output = Read;
 
-    fn map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Output, A::Error> {
+    fn map<A: MapAccess<'de>>(self, map: A) -> Result<Read, A::Error> {
         read_object(map, ObjectKind::Item, self.0)
-            .map(|(object, extensions)| (Value::Object(object), extensions))
     }
 }
 
@@ -389,12 +456,17 @@ impl<'de> Projection<'de> for Items<'_> {
     fn seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<(), A::Error> {
         let item = Item(self.context);
         let limits = self.context.limits;
+        self.projected.entries.reserve(self.context.entries_hint);
         while self.projected.entries.len() < limits.max_entries {
-            let Some((value, extensions)) = seq.next_element_seed(Walk(item))? else {
+            let Some(read) = seq.next_element_seed(Walk(item))? else {
                 return Ok(());
             };
-            self.projected.entries_memory += extensions.memory();
-            let entry = parse_item(&value, extensions.into_map(), limits);
+            self.projected.entries_memory += read.memory();
+            let entry = parse_item(
+                &Value::Object(read.object),
+                read.extensions.into_map(),
+                limits,
+            );
             self.projected.entries.push(entry);
         }
         while seq.next_element_seed(Walk(Skip))?.is_some() {
@@ -418,6 +490,7 @@ impl<'de> Projection<'de> for Root<'_> {
     fn map<A: MapAccess<'de>>(self, mut map: A) -> Result<Projected, A::Error> {
         let context = self.0;
         let mut projected = Projected::default();
+        let mut members = Members::default();
         while let Some(key) = map.next_key_seed(Key(|key: &str| {
             if key == "items" {
                 return RootKey::Items;
@@ -441,8 +514,8 @@ impl<'de> Projection<'de> for Root<'_> {
                     }))?;
                 }
                 RootKey::Member(key, Member::Typed(shape)) => {
-                    let value = map.next_value_seed(Walk(Field { shape, context }))?;
-                    projected.fields.insert(key, value);
+                    let field = map.next_value_seed(Walk(Field { shape, context }))?;
+                    members.insert(key, field, context.extension_memory);
                 }
                 RootKey::Member(key, Member::Extension) => {
                     let memory = context.extension_memory;
@@ -453,6 +526,7 @@ impl<'de> Projection<'de> for Root<'_> {
                 RootKey::Unused => map.next_value_seed(Walk(Skip))?,
             }
         }
+        projected.fields = members.object;
         Ok(projected)
     }
 }

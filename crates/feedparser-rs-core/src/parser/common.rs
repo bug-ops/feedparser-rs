@@ -61,6 +61,22 @@ pub fn init_feed(version: FeedVersion) -> ParsedFeed {
     feed
 }
 
+/// Input bytes per reserved entry. An `Entry` is about 2 KiB, so this keeps the reservation
+/// near twice the input size, which the heap-proportionality tests allow; a smaller value
+/// would let a large input without entries reserve far more than it parses into.
+const ENTRY_BYTES_ESTIMATE: usize = 1024;
+
+/// Entries to reserve for an input of `data_len` bytes: proportional to the input, so a
+/// small feed reserves next to nothing, and never more than `limits.max_entries`.
+///
+/// Growing the entry vector from empty by doubling holds the old and the new buffer at
+/// once and peaks well above the final size (#591). A low estimate only means the vector
+/// still grows, from a larger start.
+#[inline]
+pub fn entry_capacity_hint(data_len: usize, limits: &ParserLimits) -> usize {
+    limits.max_entries.min(data_len / ENTRY_BYTES_ESTIMATE)
+}
+
 /// Build a `summary_detail`-style `TextConstruct` from a content block.
 ///
 /// Used when `entry.summary` is back-filled from `entry.content[0]` (RSS
@@ -2169,6 +2185,14 @@ mod tests {
         let (text, had_bozo) = read_text(&mut reader, &mut buf, &ParserLimits::default()).unwrap();
         assert_eq!(text, "a&b<c>");
         assert!(!had_bozo);
+    }
+
+    #[test]
+    fn entry_capacity_hint_follows_input_size_within_the_entry_limit() {
+        let limits = ParserLimits::default().with_max_entries(100);
+        assert_eq!(entry_capacity_hint(0, &limits), 0);
+        assert_eq!(entry_capacity_hint(5 * 1024 + 7, &limits), 5);
+        assert_eq!(entry_capacity_hint(usize::MAX, &limits), 100);
     }
 
     #[test]

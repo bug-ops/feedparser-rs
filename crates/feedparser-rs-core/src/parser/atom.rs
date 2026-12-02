@@ -18,13 +18,13 @@ use quick_xml::events::{BytesStart, Event, attributes::Attribute};
 
 use super::common::{
     EVENT_BUFFER_CAPACITY, FromAttributes, LimitedCollectionExt, MAX_INHERITED_AUTHOR_BYTES,
-    MAX_LANGUAGE_TAG_LEN, admit_or_skip_entry, check_depth, collect_attributes, extract_namespaces,
-    extract_xml_base, extract_xml_lang, inheritable_author_bytes, init_feed, is_content_tag,
-    is_dc_tag, is_geo_coordinate, is_geo_tag, is_georss_tag, is_itunes_tag, is_media_tag,
-    is_slash_tag, is_thr_tag, is_wfw_tag, keeps_earlier_value, open_tag, parse_georss_where,
-    read_child_event, read_dc_text, read_prose, read_prose_str, read_text, read_text_str,
-    read_xhtml_content, skip_element, skip_to_end, skip_to_end_qualified,
-    text_construct_from_content,
+    MAX_LANGUAGE_TAG_LEN, admit_or_skip_entry, check_depth, collect_attributes,
+    entry_capacity_hint, extract_namespaces, extract_xml_base, extract_xml_lang,
+    inheritable_author_bytes, init_feed, is_content_tag, is_dc_tag, is_geo_coordinate, is_geo_tag,
+    is_georss_tag, is_itunes_tag, is_media_tag, is_slash_tag, is_thr_tag, is_wfw_tag,
+    keeps_earlier_value, open_tag, parse_georss_where, read_child_event, read_dc_text, read_prose,
+    read_prose_str, read_text, read_text_str, read_xhtml_content, skip_element, skip_to_end,
+    skip_to_end_qualified, text_construct_from_content,
 };
 use super::context::{EntryCtx, XmlCtx, XmlReader};
 use super::itunes::{
@@ -110,6 +110,8 @@ pub fn parse_atom10_with_options(
     let mut reader = XmlReader::with_limits(data, &limits);
 
     let mut feed = init_feed(FeedVersion::Atom10);
+    feed.entries
+        .reserve(entry_capacity_hint(data.len(), &limits));
     let mut buf = Vec::with_capacity(EVENT_BUFFER_CAPACITY);
     let mut depth: usize = 1;
     let mut base_ctx = BaseUrlContext::new().with_resolve(resolve_relative_uris);
@@ -1067,6 +1069,7 @@ fn parse_entry_link_or_category(
                             enclosure_type: link.link_type.clone(),
                             title: None,
                             duration: None,
+                            ..Enclosure::default()
                         },
                         ctx.xml.limits.max_enclosures,
                     );
@@ -1447,6 +1450,7 @@ fn parse_person(
         email,
         uri,
         avatar: None,
+        ..Person::default()
     })
 }
 

@@ -178,30 +178,27 @@ fn parse_itunes_owner(
     Ok(owner)
 }
 
-/// Reads the nested `<itunes:category>` of an open category, first one wins.
-fn read_subcategory(xml: &mut XmlCtx, namespaces: &HashMap<String, String>) -> Option<String> {
+/// Reads every nested `<itunes:category>` text of an open category, in document order.
+///
+/// The count is bounded by `max_tags`; categories without `text` are skipped.
+fn read_subcategories(xml: &mut XmlCtx, namespaces: &HashMap<String, String>) -> Vec<String> {
     let max = xml.limits.max_attribute_length;
-    let text_of = |e: &quick_xml::events::BytesStart<'_>| {
-        let (attrs, _) = collect_attributes(e);
-        find_attribute(&attrs, b"text").map(|v| truncate_to_length(v, max))
-    };
-    let mut subcategory: Option<String> = None;
+    let max_tags = xml.limits.max_tags;
+    let mut subcategories: Vec<String> = Vec::new();
     let mut nesting = 0usize;
     loop {
-        match xml.reader.read_event_into(xml.buf) {
+        let full = subcategories.len() >= max_tags;
+        let found = match xml.reader.read_event_into(xml.buf) {
             Ok(Event::Start(e))
                 if is_itunes_tag(e.name().as_ref().as_bytes(), b"category", namespaces) =>
             {
                 nesting += 1;
-                if nesting == 1 {
-                    subcategory = text_of(&e);
-                }
+                (!full).then(|| e.into_owned())
             }
             Ok(Event::Empty(e))
-                if subcategory.is_none()
-                    && is_itunes_tag(e.name().as_ref().as_bytes(), b"category", namespaces) =>
+                if is_itunes_tag(e.name().as_ref().as_bytes(), b"category", namespaces) =>
             {
-                subcategory = text_of(&e);
+                (!full).then(|| e.into_owned())
             }
             Ok(Event::End(e))
                 if is_itunes_tag(e.name().as_ref().as_bytes(), b"category", namespaces) =>
@@ -210,18 +207,82 @@ fn read_subcategory(xml: &mut XmlCtx, namespaces: &HashMap<String, String>) -> O
                     break;
                 }
                 nesting -= 1;
+                None
             }
             Ok(Event::Eof) | Err(_) => break,
-            _ => {}
+            _ => None,
+        };
+        if let Some(e) = found {
+            let (attrs, _) = collect_attributes(&e);
+            if let Some(text) = find_attribute(&attrs, b"text") {
+                subcategories.push(truncate_to_length(text, max));
+            }
         }
         xml.buf.clear();
     }
-    subcategory
+    subcategories
 }
 
-/// Parses `<itunes:category>` with its optional subcategory into tags and categories.
+/// The `text` of a category element, truncated to `max_attribute_length`.
+fn category_text(xml: &XmlCtx, attrs: Attrs) -> String {
+    find_attribute(attrs, b"text")
+        .map_or_default(|v| truncate_to_length(v, xml.limits.max_attribute_length))
+}
+
+/// Processes the children of a textless `<itunes:category>` as top-level categories.
 ///
-/// A category without a `text` attribute is ignored, as in Python feedparser.
+/// Textless descendants are walked with an explicit counter, not recursion, so the stack
+/// stays flat however deep `max_nesting_depth` allows the chain to go.
+fn parse_orphan_subcategories(
+    xml: &mut XmlCtx,
+    namespaces: &HashMap<String, String>,
+    feed: &mut FeedMeta,
+    depth: usize,
+) -> Result<()> {
+    let max_depth = xml.limits.max_nesting_depth;
+    let mut open = 1usize;
+    while open > 0 {
+        let (attrs, is_empty) = match xml.reader.read_event_into(xml.buf) {
+            Ok(Event::Start(e))
+                if is_itunes_tag(e.name().as_ref().as_bytes(), b"category", namespaces) =>
+            {
+                (collect_attributes(&e).0, false)
+            }
+            Ok(Event::Empty(e))
+                if is_itunes_tag(e.name().as_ref().as_bytes(), b"category", namespaces) =>
+            {
+                (collect_attributes(&e).0, true)
+            }
+            Ok(Event::End(e))
+                if is_itunes_tag(e.name().as_ref().as_bytes(), b"category", namespaces) =>
+            {
+                open -= 1;
+                xml.buf.clear();
+                continue;
+            }
+            Ok(Event::Eof) | Err(_) => break,
+            _ => {
+                xml.buf.clear();
+                continue;
+            }
+        };
+        xml.buf.clear();
+        let text = category_text(xml, &attrs);
+        if !text.is_empty() {
+            push_category(xml, namespaces, feed, text, is_empty);
+        } else if !is_empty {
+            open += 1;
+            check_depth(depth + open, max_depth)?;
+        }
+    }
+    Ok(())
+}
+
+/// Parses `<itunes:category>` with its nested subcategories into tags and categories.
+///
+/// Every nested subcategory becomes a tag; `ItunesCategory::subcategory` keeps the first.
+/// A category without a `text` attribute adds nothing itself, but its children are
+/// processed as top-level categories.
 fn parse_itunes_category(
     xml: &mut XmlCtx,
     attrs: Attrs,
@@ -230,22 +291,32 @@ fn parse_itunes_category(
     depth: usize,
     is_empty: bool,
 ) -> Result<()> {
-    let text = find_attribute(attrs, b"text")
-        .map_or_default(|v| truncate_to_length(v, xml.limits.max_attribute_length));
-    if text.is_empty() {
-        if !is_empty {
-            skip_element(xml.reader, xml.buf, xml.limits, depth)?;
-        }
-        return Ok(());
+    let text = category_text(xml, attrs);
+    if !text.is_empty() {
+        push_category(xml, namespaces, feed, text, is_empty);
+    } else if !is_empty {
+        parse_orphan_subcategories(xml, namespaces, feed, depth)?;
     }
-    let subcategory = if is_empty {
-        None
+    Ok(())
+}
+
+/// Reads the nested subcategories of a category with `text` and stores its tags and entry.
+fn push_category(
+    xml: &mut XmlCtx,
+    namespaces: &HashMap<String, String>,
+    feed: &mut FeedMeta,
+    text: String,
+    is_empty: bool,
+) {
+    let subcategories = if is_empty {
+        Vec::new()
     } else {
-        read_subcategory(xml, namespaces)
+        read_subcategories(xml, namespaces)
     };
 
     let max_tags = xml.limits.max_tags;
-    for term in std::iter::once(&text).chain(subcategory.as_ref()) {
+    let subcategory = subcategories.first().cloned();
+    for term in std::iter::once(&text).chain(&subcategories) {
         feed.tags.try_push_limited(
             Tag {
                 term: term.as_str().into(),
@@ -258,7 +329,6 @@ fn parse_itunes_category(
     itunes_feed_meta(feed)
         .categories
         .try_push_limited(ItunesCategory { text, subcategory }, max_tags);
-    Ok(())
 }
 
 /// Parses one iTunes element at item (RSS) or entry (Atom) level.
@@ -428,6 +498,7 @@ fn promote_owner(feed: &mut FeedMeta, owner: Option<&ItunesOwner>, itunes_author
             email: owner.email.as_deref().map(Email::new),
             uri: None,
             avatar: None,
+            ..Person::default()
         });
     }
     if feed.author.is_some() {
@@ -440,6 +511,7 @@ fn promote_owner(feed: &mut FeedMeta, owner: Option<&ItunesOwner>, itunes_author
             email: owner.and_then(|o| o.email.as_deref()).map(Email::new),
             uri: None,
             avatar: None,
+            ..Person::default()
         };
         feed.author.clone_from(&person.name);
         feed.author_detail = Some(person.clone());

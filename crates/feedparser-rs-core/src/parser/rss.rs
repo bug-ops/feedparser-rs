@@ -24,9 +24,9 @@ use quick_xml::events::{BytesStart, Event};
 
 use super::common::{
     EVENT_BUFFER_CAPACITY, LimitedCollectionExt, MALFORMED_ATTRIBUTES_ERROR, admit_or_skip_entry,
-    check_depth, collect_attributes, extract_namespaces, extract_xml_lang, find_attribute,
-    init_feed, is_content_tag, is_dc_tag, is_geo_coordinate, is_geo_tag, is_georss_tag,
-    is_media_tag, is_podcast_tag, is_slash_tag, is_syn_tag, is_thr_tag, is_wfw_tag,
+    check_depth, collect_attributes, entry_capacity_hint, extract_namespaces, extract_xml_lang,
+    find_attribute, init_feed, is_content_tag, is_dc_tag, is_geo_coordinate, is_geo_tag,
+    is_georss_tag, is_media_tag, is_podcast_tag, is_slash_tag, is_syn_tag, is_thr_tag, is_wfw_tag,
     keeps_earlier_value, open_tag, parse_georss_where, podcast_feed_meta, read_child_event,
     read_dc_text, read_item_prose, read_item_text, read_prose, read_prose_str, read_text,
     read_text_str, skip_element, skip_to_end_qualified, text_construct_from_content,
@@ -114,6 +114,8 @@ pub fn parse_rss20_with_options(
     let mut reader = XmlReader::with_limits(data, &limits);
 
     let mut feed = init_feed(FeedVersion::Rss20);
+    feed.entries
+        .reserve(entry_capacity_hint(data.len(), &limits));
     let mut buf = Vec::with_capacity(EVENT_BUFFER_CAPACITY);
     let mut depth: usize = 1;
     let mut base_ctx = BaseUrlContext::new().with_resolve(resolve_relative_uris);
@@ -580,6 +582,7 @@ fn parse_enclosure(attrs: &[(Vec<u8>, String)], limits: &ParserLimits) -> Option
             enclosure_type: enc_type.map(Into::into),
             title: None,
             duration: None,
+            ..Enclosure::default()
         })
     }
 }

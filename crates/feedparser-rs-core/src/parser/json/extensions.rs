@@ -1,13 +1,12 @@
 //! Capture of `_`-prefixed extension members, bounded while the document streams.
 //!
+//! Scopes are the feed, each item, and each object of `authors[]`, `attachments[]` and
+//! `hubs[]`; objects nested in other values are not scopes.
 //! A scope keeps at most `max_json_extensions` values, and a value is built only while
 //! its compact serialization fits in `max_text_length`, its weighted node count in
 //! [`max_nodes`] and its estimated memory in the document's [`MemoryBudget`].
 //! Dropping one never sets bozo.
 //! Nesting is already bounded by `serde_json`'s 128-level recursion limit.
-
-// TODO(#623): JSON Feed permits custom objects at any depth; only feed-root and item-root
-// scopes are captured, not `authors[]`, `attachments[]` or `hubs[]` (MVP limitation).
 
 use super::project::{Key, Projection, Scalar, Skip, Walk};
 use crate::ParserLimits;
@@ -37,6 +36,12 @@ fn max_nodes(max_text_length: usize) -> usize {
 /// Estimated bytes of memory held by captured values.
 #[derive(Clone, Copy, Default)]
 pub(super) struct Memory(usize);
+
+impl Memory {
+    pub(super) const fn is_zero(self) -> bool {
+        self.0 == 0
+    }
+}
 
 impl AddAssign for Memory {
     fn add_assign(&mut self, other: Self) {
@@ -366,6 +371,84 @@ mod tests {
             .collect();
         assert_eq!(kept, [1, 1, 0]);
         assert!(projected.extensions.into_map().is_empty());
+    }
+
+    fn parse(document: &str, limits: &ParserLimits) -> crate::ParsedFeed {
+        super::super::parse_json_feed_with_limits(document.as_bytes(), *limits).unwrap_or_default()
+    }
+
+    #[test]
+    fn authors_attachments_and_hubs_keep_their_extensions() {
+        let feed = parse(
+            r#"{"version":"https://jsonfeed.org/version/1.1",
+                "authors":[{"name":"a","_x":1,"plain":2}],
+                "hubs":[{"url":"https://h","_hub":{"k":[true]}}],
+                "items":[{"authors":[{"name":"b","_y":"v"}],
+                          "attachments":[{"url":"https://a","_att":null}]}]}"#,
+            &ParserLimits::default(),
+        );
+        assert_eq!(feed.feed.authors[0].json_extensions.len(), 1);
+        assert_eq!(feed.feed.authors[0].json_extensions["_x"], 1);
+        let hub = feed
+            .feed
+            .links
+            .iter()
+            .find(|l| l.rel.as_deref() == Some("hub"));
+        assert_eq!(
+            hub.map(|l| l.json_extensions["_hub"].clone()),
+            Some(serde_json::json!({"k": [true]}))
+        );
+        let entry = &feed.entries[0];
+        assert_eq!(entry.authors[0].json_extensions["_y"], "v");
+        assert!(entry.enclosures[0].json_extensions["_att"].is_null());
+    }
+
+    #[test]
+    fn nested_scopes_apply_the_count_cap_each() {
+        let limits = ParserLimits {
+            max_json_extensions: 1,
+            ..ParserLimits::default()
+        };
+        let feed = parse(
+            r#"{"version":"https://jsonfeed.org/version/1.1",
+                "authors":[{"_b":1,"_a":2},{"_d":3,"_c":4}],"items":[]}"#,
+            &limits,
+        );
+        let kept: Vec<_> = feed
+            .feed
+            .authors
+            .iter()
+            .map(|a| a.json_extensions.keys().cloned().collect::<Vec<_>>())
+            .collect();
+        assert_eq!(kept, [["_a"], ["_c"]]);
+    }
+
+    #[test]
+    fn nested_extensions_share_the_document_budget_and_give_it_back() {
+        // The first extension is held by an author that is dropped with its replaced `items`.
+        let document = r#"{"version":"https://jsonfeed.org/version/1.1",
+            "items":[{"authors":[{"_a":1}]}],"items":[],"_b":2,"_c":3}"#;
+        let feed = parse(document, &budget(2 * NUMBER));
+        assert_eq!(feed.feed.json_extensions.len(), 2);
+
+        let over = r#"{"version":"https://jsonfeed.org/version/1.1",
+            "authors":[{"_a":1},{"_b":2},{"_c":3}]}"#;
+        let feed = parse(over, &budget(2 * NUMBER));
+        let kept: usize = feed
+            .feed
+            .authors
+            .iter()
+            .map(|a| a.json_extensions.len())
+            .sum();
+        assert_eq!(kept, 2);
+    }
+
+    #[test]
+    fn extensions_of_rejected_array_elements_give_their_budget_back() {
+        let document = r#"{"version":"https://jsonfeed.org/version/1.1",
+            "hubs":[{"_a":1,"url":""}],"_b":2,"_c":3}"#;
+        let feed = parse(document, &budget(2 * NUMBER));
+        assert_eq!(feed.feed.json_extensions.len(), 2);
     }
 
     #[test]
