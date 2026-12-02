@@ -33,6 +33,8 @@ pnpm add feedparser-rs
 
 The single `feedparser-rs` package contains the native binaries for every supported platform (macOS x64 and arm64, Linux x64 and arm64 glibc, Windows x64). There are no per-platform packages and no `optionalDependencies`, so installs work with `--omit=optional`, `--no-optional` and offline mirrors.
 
+The Linux binaries are built against glibc 2.17 and run on glibc 2.17 or later; the release workflow fails if a binary needs a newer glibc. musl-based distributions such as Alpine are not supported.
+
 ## Quick Start
 
 ```javascript
@@ -56,7 +58,7 @@ console.log(feed.entries[0].title);  // "Hello World"
 console.log(feed.version);  // "rss20"
 ```
 
-`version` is one of these for RSS: `rss090` (including Netscape RDF feeds), `rss091n`, `rss091u`, `rss092`, `rss093`, `rss094`, `rss20` (also for any `2.x` or a missing `version` attribute) and `rss` (any other `version` value); RSS 1.0 reports `rss10`.
+`version` is one of these for RSS: `rss090` (Netscape RDF feeds only), `rss091n`, `rss091u`, `rss092`, `rss093`, `rss094`, `rss20` (also for any `2.x`) and `rss` (a missing `version` attribute, `0.90` on `<rss>`, or any other `version` value); RSS 1.0 reports `rss10`.
 
 ## HTTP Fetching
 

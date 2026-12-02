@@ -86,19 +86,19 @@ match reader.read_event_into(&mut buf) {
 
 ```bash
 # Build core crate only
-cargo build -p feedparser-rs-core --all-features
+cargo build -p feedparser-rs --all-features
 
 # Test core crate
-cargo nextest run -p feedparser-rs-core --all-features
+cargo nextest run -p feedparser-rs --all-features
 
 # Lint core crate
-cargo clippy -p feedparser-rs-core --all-features -- -D warnings
+cargo clippy -p feedparser-rs --all-features -- -D warnings
 
 # Format code
 cargo fmt --all
 
 # Run benchmarks
-cargo bench -p feedparser-rs-core
+cargo bench -p feedparser-rs
 ```
 
 ## Resource Links

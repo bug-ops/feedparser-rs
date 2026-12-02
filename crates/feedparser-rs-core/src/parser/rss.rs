@@ -399,7 +399,7 @@ fn parse_channel_item(
     let admitted = if is_empty {
         Ok(feed.admits_entry(ctx.xml.limits))
     } else {
-        admit_or_skip_entry(feed, ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, depth)
+        admit_or_skip_entry(feed, ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, *depth)
     };
     match admitted {
         Ok(true) => {}
@@ -416,7 +416,6 @@ fn parse_channel_item(
             }
             feed.bozo = true;
             skip_to_end_qualified(ctx.xml.reader, ctx.xml.buf, b"item");
-            *depth = depth.saturating_sub(1);
             return;
         }
     }
@@ -910,7 +909,7 @@ fn parse_channel_podcast_a(
         let message = if is_empty {
             None
         } else {
-            let message_text = read_text_str(xml.reader, xml.buf, xml.limits)?;
+            let message_text = read_prose_str(xml.reader, xml.buf, xml.limits)?;
             if message_text.is_empty() {
                 None
             } else {
@@ -1804,7 +1803,7 @@ fn parse_podcast_soundbite(
         let title = if is_empty {
             None
         } else {
-            let text = read_text_str(xml.reader, xml.buf, xml.limits)?;
+            let text = read_prose_str(xml.reader, xml.buf, xml.limits)?;
             if text.is_empty() { None } else { Some(text) }
         };
 
@@ -7152,5 +7151,22 @@ mod tests {
             "bozo_exception should mention nesting depth: {:?}",
             feed.bozo_exception
         );
+    }
+
+    #[test]
+    fn test_parse_channel_depth_is_unchanged_after_over_limit_items() {
+        use super::super::common::advance_past_start;
+        let xml = b"<channel><item><title>1</title></item><item><title>2</title></item><item><title>3</title></item></channel>";
+        let mut reader = XmlReader::new(&xml[..]);
+        let mut buf = Vec::new();
+        advance_past_start(&mut reader, &mut buf);
+        let limits = ParserLimits::default().with_max_entries(1);
+        let mut feed = ParsedFeed::new();
+        let mut depth = 3;
+        let mut base = BaseUrlContext::new();
+        parse_channel(&mut reader, &mut feed, &limits, &mut depth, &mut base, None).unwrap();
+        assert_eq!(depth, 3);
+        assert_eq!(feed.entries.len(), 1);
+        assert!(feed.bozo);
     }
 }

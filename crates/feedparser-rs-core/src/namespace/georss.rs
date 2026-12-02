@@ -275,6 +275,28 @@ pub fn merge_geometry(target: &mut Option<Box<GeoLocation>>, loc: GeoLocation) {
     existing.srs_name = loc.srs_name;
 }
 
+/// Parses a `GeoRSS` Simple geometry element and merges it into `target`, capped at `max` points.
+///
+/// Every token is validated before the cap applies, so an invalid token anywhere rejects the
+/// geometry whatever `max` is.
+fn merge_simple_geometry(
+    tag: &[u8],
+    text: &str,
+    max: usize,
+    target: &mut Option<Box<GeoLocation>>,
+) {
+    let parsed = match tag {
+        b"point" => parse_point(text),
+        b"line" => parse_line(text),
+        b"polygon" => parse_polygon(text),
+        b"box" => parse_box(text),
+        _ => None,
+    };
+    if let Some(loc) = parsed.and_then(|loc| cap_points(loc, max)) {
+        merge_geometry(target, loc);
+    }
+}
+
 /// Parse `GeoRSS` element and update entry
 ///
 /// # Arguments
@@ -282,7 +304,7 @@ pub fn merge_geometry(target: &mut Option<Box<GeoLocation>>, loc: GeoLocation) {
 /// * `tag` - Element local name (e.g., "point", "line", "polygon", "box")
 /// * `text` - Element text content
 /// * `entry` - Entry to update
-/// * `_limits` - Parser limits (unused but kept for API consistency)
+/// * `limits` - Parser limits; `max_geo_points` caps the points of a geometry
 ///
 /// # Returns
 ///
@@ -291,31 +313,11 @@ pub fn handle_entry_element(
     tag: &[u8],
     text: &str,
     entry: &mut Entry,
-    _limits: &ParserLimits,
+    limits: &ParserLimits,
 ) -> bool {
     match tag {
-        b"point" => {
-            if let Some(loc) = parse_point(text) {
-                merge_geometry(&mut entry.r#where, loc);
-            }
-            true
-        }
-        b"line" => {
-            if let Some(loc) = parse_line(text) {
-                merge_geometry(&mut entry.r#where, loc);
-            }
-            true
-        }
-        b"polygon" => {
-            if let Some(loc) = parse_polygon(text) {
-                merge_geometry(&mut entry.r#where, loc);
-            }
-            true
-        }
-        b"box" => {
-            if let Some(loc) = parse_box(text) {
-                merge_geometry(&mut entry.r#where, loc);
-            }
+        b"point" | b"line" | b"polygon" | b"box" => {
+            merge_simple_geometry(tag, text, limits.max_geo_points, &mut entry.r#where);
             true
         }
         b"elev" => {
@@ -361,7 +363,7 @@ pub fn handle_entry_element(
 /// * `tag` - Element local name (e.g., "point", "line", "polygon", "box")
 /// * `text` - Element text content
 /// * `feed` - Feed metadata to update
-/// * `_limits` - Parser limits (unused but kept for API consistency)
+/// * `limits` - Parser limits; `max_geo_points` caps the points of a geometry
 ///
 /// # Returns
 ///
@@ -370,31 +372,11 @@ pub fn handle_feed_element(
     tag: &[u8],
     text: &str,
     feed: &mut FeedMeta,
-    _limits: &ParserLimits,
+    limits: &ParserLimits,
 ) -> bool {
     match tag {
-        b"point" => {
-            if let Some(loc) = parse_point(text) {
-                merge_geometry(&mut feed.r#where, loc);
-            }
-            true
-        }
-        b"line" => {
-            if let Some(loc) = parse_line(text) {
-                merge_geometry(&mut feed.r#where, loc);
-            }
-            true
-        }
-        b"polygon" => {
-            if let Some(loc) = parse_polygon(text) {
-                merge_geometry(&mut feed.r#where, loc);
-            }
-            true
-        }
-        b"box" => {
-            if let Some(loc) = parse_box(text) {
-                merge_geometry(&mut feed.r#where, loc);
-            }
+        b"point" | b"line" | b"polygon" | b"box" => {
+            merge_simple_geometry(tag, text, limits.max_geo_points, &mut feed.r#where);
             true
         }
         b"elev" => {
@@ -427,6 +409,25 @@ pub fn handle_feed_element(
         }
         _ => false,
     }
+}
+
+/// Truncates `loc.coordinates` to `max` points and re-applies the per-type minimum.
+///
+/// Returns `None` when fewer points than the geometry type needs remain, so the
+/// cap never turns a polygon into a shorter shape of another kind. Truncation is
+/// silent and may leave a polygon unclosed; validation of the discarded tokens
+/// has already happened, so validity does not depend on `max`.
+pub(crate) fn cap_points(mut loc: GeoLocation, max: usize) -> Option<GeoLocation> {
+    if loc.coordinates.len() > max {
+        loc.coordinates.truncate(max);
+        loc.coordinates.shrink_to_fit();
+    }
+    let min = match loc.geo_type {
+        GeoType::Line | GeoType::Box => 2,
+        GeoType::Polygon => 3,
+        GeoType::Point => 1,
+    };
+    (loc.coordinates.len() >= min).then_some(loc)
 }
 
 /// Parse georss:point element
@@ -955,6 +956,14 @@ mod tests {
         let bbox = GeoLocation::bbox(45.0, -72.0, 46.0, -71.0);
         assert_eq!(bbox.geo_type, GeoType::Box);
         assert_eq!(bbox.coordinates.len(), 2);
+    }
+
+    #[test]
+    fn test_cap_points_releases_the_truncated_capacity() {
+        let loc = GeoLocation::line(vec![(1.0, 1.0); 1_000]);
+        let capped = cap_points(loc, 10).expect("10 points keep a line");
+        assert_eq!(capped.coordinates.len(), 10);
+        assert!(capped.coordinates.capacity() < 100);
     }
 
     #[test]

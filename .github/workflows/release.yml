@@ -11,6 +11,8 @@ permissions:
 # A newer compiler's warnings must not fail a tag release (.cargo/config.toml denies them)
 env:
   CARGO_BUILD_WARNINGS: warn
+  # Highest GLIBC symbol version the npm linux-gnu binaries may require (checked after the build)
+  GLIBC_FLOOR: "2.17"
 
 # No dependency or build caches in this workflow: release artifacts are built from a clean state
 jobs:
@@ -204,10 +206,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # napi_cross_sha512 is the sha512 (hex) of the packed @napi-rs/cross-toolchain-* 1.0.5 tarball,
+          # equal to `npm view <pkg>@1.0.5 dist.integrity` decoded from base64
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
+            napi_cross_pkg: "@napi-rs/cross-toolchain-x64-target-x86_64"
+            napi_cross_sha512: c46db087c6bcd4e5bd9b8de34ea15b7e6b013704669dbff08f2bda95e3fa257bf671b4d0e51a3b0e2f07f31bb8e3822b3d47fae3af4feec66bf7db155e279287
           - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
+            napi_cross_pkg: "@napi-rs/cross-toolchain-arm64-target-aarch64"
+            napi_cross_sha512: f9afa51d6f9441881adbcdbca5f8f70a9274603cdbad46edfc8ce05eb68a4fda17040232c97635cdca7d8f5f799208814be9e2ec11f8ad04cf3f041e6973a196
           - os: macos-latest
             target: x86_64-apple-darwin
           - os: macos-latest
@@ -234,9 +242,77 @@ jobs:
       - name: Install dependencies
         working-directory: crates/feedparser-rs-node
         run: pnpm install --frozen-lockfile
+      - name: Provision verified cross toolchain
+        if: matrix.napi_cross_pkg
+        working-directory: crates/feedparser-rs-node
+        shell: bash
+        env:
+          PKG: ${{ matrix.napi_cross_pkg }}
+          PKG_SHA512: ${{ matrix.napi_cross_sha512 }}
+          TARGET: ${{ matrix.target }}
+          TOOLCHAIN_VERSION: "1.0.5"
+        run: |
+          set -euo pipefail
+          # The CLI downloads an unverified toolchain unless this exact version is already extracted
+          resolved="$(node -p "const fs=require('fs');const cli=fs.realpathSync('node_modules/@napi-rs/cli');require(require.resolve('@napi-rs/cross-toolchain/package.json',{paths:[cli]})).version")"
+          if [ "$resolved" != "$TOOLCHAIN_VERSION" ]; then
+            echo "::error::@napi-rs/cross-toolchain resolves to $resolved, pinned hashes are for $TOOLCHAIN_VERSION"
+            exit 1
+          fi
+          work="$RUNNER_TEMP/napi-cross"
+          mkdir -p "$work"
+          npm pack "$PKG@$TOOLCHAIN_VERSION" --pack-destination "$work"
+          shopt -s nullglob
+          tarballs=("$work"/*.tgz)
+          if [ "${#tarballs[@]}" -ne 1 ]; then
+            echo "::error::expected one packed toolchain tarball, found ${#tarballs[@]}"
+            exit 1
+          fi
+          echo "$PKG_SHA512  ${tarballs[0]}" | sha512sum -c -
+          dest="$HOME/.napi-rs/cross-toolchain/$TOOLCHAIN_VERSION/$TARGET"
+          mkdir -p "$dest"
+          tar -xzf "${tarballs[0]}" -C "$work" "package/$TARGET.tar.xz"
+          xz -dc "$work/package/$TARGET.tar.xz" | tar -x -C "$dest"
+          if [ ! -f "$dest/package.json" ]; then
+            echo "::error::extracted toolchain lacks package.json, the CLI would download it again unverified"
+            exit 1
+          fi
       - name: Build
         working-directory: crates/feedparser-rs-node
-        run: pnpm run build -- --target ${{ matrix.target }}
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          NAPI_CROSS_PKG: ${{ matrix.napi_cross_pkg }}
+        run: |
+          args=(--target "$TARGET")
+          if [ -n "$NAPI_CROSS_PKG" ]; then
+            args+=(--use-napi-cross)
+          fi
+          pnpm run build "${args[@]}"
+      - name: Check glibc floor
+        if: runner.os == 'Linux'
+        working-directory: crates/feedparser-rs-node
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          bins=(./*.node)
+          if [ "${#bins[@]}" -ne 1 ]; then
+            echo "::error::expected exactly one .node binary, found ${#bins[@]}"
+            exit 1
+          fi
+          syms="$(objdump -T "${bins[0]}")"
+          max="$(grep -o 'GLIBC_[0-9][0-9.]*' <<<"$syms" | sed 's/^GLIBC_//' | sort -Vu | tail -1 || true)"
+          if [ -z "$max" ]; then
+            echo "::error::no GLIBC_ symbol versions found in ${bins[0]}"
+            exit 1
+          fi
+          echo "${bins[0]} requires glibc $max (floor $GLIBC_FLOOR)"
+          top="$(printf '%s\n%s\n' "$GLIBC_FLOOR" "$max" | sort -V | tail -1)"
+          if [ "$top" != "$GLIBC_FLOOR" ]; then
+            echo "::error::${bins[0]} requires glibc $max, above the floor $GLIBC_FLOOR"
+            exit 1
+          fi
       - name: Test
         if: |
           (matrix.target == 'x86_64-unknown-linux-gnu' && matrix.os == 'ubuntu-latest') ||

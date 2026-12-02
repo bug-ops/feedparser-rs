@@ -446,12 +446,16 @@ pub struct ParsedFeed {
     /// Last-Modified header from HTTP response
     pub modified: Option<String>,
     /// HTTP response headers (if fetched from URL)
-    #[cfg(feature = "http")]
     pub headers: Option<HashMap<String, String>>,
 }
 
 impl From<CoreParsedFeed> for ParsedFeed {
     fn from(core: CoreParsedFeed) -> Self {
+        // `#[napi(object)]` ignores `cfg` on fields, so the field stays and is `None` without `http`.
+        #[cfg(feature = "http")]
+        let headers = core.headers;
+        #[cfg(not(feature = "http"))]
+        let headers = None;
         Self {
             feed: FeedMeta::from(core.feed),
             entries: {
@@ -468,8 +472,7 @@ impl From<CoreParsedFeed> for ParsedFeed {
             href: core.href,
             etag: core.etag,
             modified: core.modified,
-            #[cfg(feature = "http")]
-            headers: core.headers,
+            headers,
         }
     }
 }

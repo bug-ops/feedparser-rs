@@ -3,7 +3,7 @@
 //! This module eliminates code duplication by providing shared functionality
 //! for XML parsing operations used by both feed formats.
 
-use super::context::{XmlCtx, XmlEvents, XmlReader};
+use super::context::{XmlCtx, XmlReader};
 use crate::{
     ParserLimits,
     error::{FeedError, Result},
@@ -27,56 +27,6 @@ pub const EVENT_BUFFER_CAPACITY: usize = 1024;
 
 /// Initial capacity for text content (typical field size)
 pub const TEXT_BUFFER_CAPACITY: usize = 256;
-
-/// Creates a new event buffer with optimized capacity
-///
-/// This factory function provides a semantic way to create XML event buffers
-/// with consistent capacity across all parsers. Using this instead of direct
-/// `Vec::with_capacity()` calls makes it easier to tune buffer sizes in one place.
-///
-/// # Returns
-///
-/// A `Vec<u8>` pre-allocated with `EVENT_BUFFER_CAPACITY` (1024 bytes)
-///
-/// # Examples
-///
-/// ```ignore
-/// use feedparser_rs::parser::common::new_event_buffer;
-///
-/// let mut buf = new_event_buffer();
-/// assert!(buf.capacity() >= 1024);
-/// ```
-#[expect(dead_code, reason = "not yet adopted by the format parsers")]
-#[inline]
-#[must_use]
-pub fn new_event_buffer() -> Vec<u8> {
-    Vec::with_capacity(EVENT_BUFFER_CAPACITY)
-}
-
-/// Creates a new text buffer with optimized capacity
-///
-/// This factory function provides a semantic way to create text content buffers
-/// with consistent capacity across all parsers. Useful for accumulating text
-/// content from XML elements.
-///
-/// # Returns
-///
-/// A `String` pre-allocated with `TEXT_BUFFER_CAPACITY` (256 bytes)
-///
-/// # Examples
-///
-/// ```ignore
-/// use feedparser_rs::parser::common::new_text_buffer;
-///
-/// let mut text = new_text_buffer();
-/// assert!(text.capacity() >= 256);
-/// ```
-#[expect(dead_code, reason = "not yet adopted by the format parsers")]
-#[inline]
-#[must_use]
-pub fn new_text_buffer() -> String {
-    String::with_capacity(TEXT_BUFFER_CAPACITY)
-}
 
 /// Longest `xml:lang` or JSON Feed `language` value that is read; longer ones are
 /// treated as absent. RFC 5646 asks implementations to support 35 characters.
@@ -785,8 +735,8 @@ pub fn keeps_earlier_value(text: &str, current: Option<&str>) -> bool {
 }
 
 /// Skip unknown element and all its children (enforces nesting depth limits)
-pub fn skip_element<R: XmlEvents>(
-    reader: &mut R,
+pub fn skip_element(
+    reader: &mut XmlReader<'_>,
     buf: &mut Vec<u8>,
     limits: &ParserLimits,
     current_depth: usize,
@@ -794,7 +744,7 @@ pub fn skip_element<R: XmlEvents>(
     let mut local_depth: usize = 1;
 
     loop {
-        match reader.next_event(buf) {
+        match reader.read_event_into(buf) {
             Ok(Event::Start(_)) => {
                 local_depth += 1;
                 if current_depth + local_depth > limits.max_nesting_depth {
@@ -820,20 +770,22 @@ pub fn skip_element<R: XmlEvents>(
     Ok(())
 }
 
-/// [`ParsedFeed::check_entry_limit`] for an [`XmlReader`]: skips the entry if
-/// it does not fit.
+/// Admits one more entry, or sets bozo and skips the entry element when
+/// `limits.max_entries` is reached.
+///
+/// `depth` is the depth of the entry element itself. The caller's event loop owns the
+/// matching decrement, so this helper takes it by value and never changes it.
 pub fn admit_or_skip_entry(
     feed: &mut ParsedFeed,
     reader: &mut XmlReader<'_>,
     buf: &mut Vec<u8>,
     limits: &ParserLimits,
-    depth: &mut usize,
+    depth: usize,
 ) -> Result<bool> {
     if feed.admits_entry(limits) {
         return Ok(true);
     }
-    skip_element(reader, buf, limits, *depth)?;
-    *depth = depth.saturating_sub(1);
+    skip_element(reader, buf, limits, depth)?;
     Ok(false)
 }
 
@@ -870,7 +822,8 @@ const GML_DIMS_MISMATCH_BOZO: &str =
 /// an intermediate wrapper such as `gml:LinearRing`, which in turn wins over
 /// the geometry root's.
 /// Unrecognized nested elements are skipped tolerantly; malformed
-/// coordinate text yields `None` without aborting the parse.
+/// coordinate text yields `None` without aborting the parse. The geometry is capped
+/// at `limits.max_geo_points`.
 ///
 /// `depth` must already account for the `<georss:where>` start tag itself,
 /// per the depth-accounting convention used throughout this module (the
@@ -943,6 +896,7 @@ pub fn parse_georss_where(
         buf.clear();
     }
 
+    let geometry = geometry.and_then(|geo| georss::cap_points(geo, limits.max_geo_points));
     Ok((geometry, had_bozo, bozo_reason))
 }
 
@@ -1160,52 +1114,102 @@ fn find_gml_envelope_corners(
 /// are recorded on `reader`, which marks the feed as bozo. An XML error is recorded
 /// too and whatever was collected so far is returned.
 ///
-/// Content beyond `limits.max_text_length` is cut at a char boundary and recorded on `reader`.
+/// Limits apply while reading. Content beyond `limits.max_text_length` is cut at a char
+/// boundary and recorded on `reader`; once the budget is spent the rest is discarded
+/// unwritten. An element at or below `limits.max_nesting_depth` is dropped with its
+/// content and recorded on `reader`.
+///
+/// The reader's own event buffer still holds one whole text node, which the input size
+/// bounds, as on every read path.
 pub fn read_xhtml_content(
     reader: &mut XmlReader<'_>,
     buf: &mut Vec<u8>,
     limits: &ParserLimits,
 ) -> String {
-    let mut writer = quick_xml::Writer::new(Vec::with_capacity(TEXT_BUFFER_CAPACITY));
-    let mut wrapper = XhtmlWrapper::Pending;
-    let mut depth: usize = 0;
-    let mut open_voids: Vec<usize> = Vec::new();
+    let mut scan = XhtmlScan {
+        writer: quick_xml::Writer::new(Vec::with_capacity(TEXT_BUFFER_CAPACITY)),
+        wrapper: XhtmlWrapper::Pending,
+        depth: 0,
+        open_voids: Vec::new(),
+        dropped_from: None,
+    };
 
     loop {
         buf.clear();
         match reader.read_event_into(buf) {
-            Ok(Event::End(_)) if depth == 0 => break,
+            Ok(Event::End(_)) if scan.depth == 0 => break,
             Ok(Event::Eof) => break,
             Err(e) => {
                 reader.record_xml_error(&e);
-                if matches!(wrapper, XhtmlWrapper::Pending) {
+                if matches!(scan.wrapper, XhtmlWrapper::Pending) {
                     return String::new();
                 }
                 break;
             }
-            Ok(event) => {
-                let before = writer.get_ref().len();
-                let top_level = depth == 0;
-                let is_end = matches!(event, Event::End(_));
-                let output = xhtml_output_event(event, &mut depth, &mut open_voids);
-                let closes_top_level = is_end && depth == 0;
-                if let Some(event) = output {
-                    if top_level {
-                        wrapper.see_top_level(&event);
-                    }
-                    write_xhtml_event(&mut writer, event);
-                }
-                wrapper.mark(before, writer.get_ref().len(), closes_top_level);
-            }
+            Ok(event) => scan.step(reader, event, limits),
         }
     }
 
     finish_xhtml(
         reader,
-        writer.into_inner(),
-        &wrapper,
+        scan.writer.into_inner(),
+        &scan.wrapper,
         limits.max_text_length,
     )
+}
+
+/// State of one xhtml construct while it is read and serialized.
+struct XhtmlScan {
+    writer: quick_xml::Writer<Vec<u8>>,
+    wrapper: XhtmlWrapper,
+    depth: usize,
+    open_voids: Vec<usize>,
+    /// Level of the element whose content is dropped for exceeding the nesting limit.
+    dropped_from: Option<usize>,
+}
+
+impl XhtmlScan {
+    fn step(&mut self, reader: &mut XmlReader<'_>, event: Event<'_>, limits: &ParserLimits) {
+        let before = self.writer.get_ref().len();
+        let level = self.depth;
+        let is_end = matches!(event, Event::End(_));
+        if matches!(event, Event::Start(_))
+            && self.dropped_from.is_none()
+            && reader.depth() >= limits.max_nesting_depth
+        {
+            reader.record_excess_depth();
+            self.dropped_from = Some(level + 1);
+        }
+        let dropping = self.dropped_from.is_some();
+        let output = xhtml_output_event(event, &mut self.depth, &mut self.open_voids);
+        if is_end && self.dropped_from == Some(level) {
+            self.dropped_from = None;
+        }
+        if let Some(event) = output {
+            if level == 0 {
+                self.wrapper.see_top_level(&event);
+            }
+            if !dropping {
+                self.write(reader, event, limits.max_text_length);
+            }
+        }
+        self.wrapper.mark(
+            before,
+            self.writer.get_ref().len(),
+            is_end && self.depth == 0,
+        );
+    }
+
+    fn write(&mut self, reader: &mut XmlReader<'_>, event: Event<'_>, max_len: usize) {
+        let kept = self
+            .writer
+            .get_ref()
+            .len()
+            .saturating_sub(self.wrapper.content_start());
+        if write_xhtml_event(&mut self.writer, event, max_len.saturating_sub(kept)) {
+            reader.record_text_truncated(max_len);
+        }
+    }
 }
 
 /// Progress in finding the single `<div>` that wraps an xhtml construct.
@@ -1225,6 +1229,15 @@ enum XhtmlWrapper {
 }
 
 impl XhtmlWrapper {
+    /// Output offset where the wrapper's content starts, `0` while there is none.
+    const fn content_start(&self) -> usize {
+        match self {
+            Self::Open(start) => *start,
+            Self::Closed(inner) => inner.start,
+            _ => 0,
+        }
+    }
+
     /// Updates the state for an event that is a direct child of the construct.
     fn see_top_level(&mut self, event: &Event<'_>) {
         let is_div = |e: &BytesStart<'_>| e.local_name().as_ref() == "div";
@@ -1296,8 +1309,18 @@ fn xhtml_output_event<'a>(
     }
 }
 
-/// Appends `event` to the serialized xhtml.
-fn write_xhtml_event(writer: &mut quick_xml::Writer<Vec<u8>>, event: Event<'_>) {
+/// Appends `event` to the serialized xhtml while at most `room` more content bytes fit.
+///
+/// Text and CDATA are cut at a char boundary to what is left of `room`. Returns whether
+/// content was discarded because the budget ran out.
+fn write_xhtml_event(
+    writer: &mut quick_xml::Writer<Vec<u8>>,
+    event: Event<'_>,
+    room: usize,
+) -> bool {
+    if room == 0 {
+        return discards_content(&event);
+    }
     match event {
         // #316: &apos; and &quot; must decode to literal characters.
         // &amp;, &lt;, &gt; must remain escaped in HTML output.
@@ -1315,10 +1338,17 @@ fn write_xhtml_event(writer: &mut quick_xml::Writer<Vec<u8>>, event: Event<'_>) 
             }
         }
         Event::PI(_) | Event::Decl(_) | Event::DocType(_) => {}
+        Event::Text(text) => {
+            let raw: &str = text.as_ref();
+            let kept = raw.get(..raw.floor_char_boundary(room)).unwrap_or_default();
+            writer.get_mut().extend_from_slice(kept.as_bytes());
+            return kept.len() < raw.len();
+        }
         Event::CData(data) => {
+            let raw: &str = data.as_ref();
+            let kept = raw.get(..raw.floor_char_boundary(room)).unwrap_or_default();
             let inner = writer.get_mut();
-            let text: &str = data.as_ref();
-            for ch in text.chars() {
+            for ch in kept.chars() {
                 match ch {
                     '&' => inner.extend_from_slice(b"&amp;"),
                     '<' => inner.extend_from_slice(b"&lt;"),
@@ -1326,6 +1356,7 @@ fn write_xhtml_event(writer: &mut quick_xml::Writer<Vec<u8>>, event: Event<'_>) 
                     other => inner.extend_from_slice(other.encode_utf8(&mut [0; 4]).as_bytes()),
                 }
             }
+            return kept.len() < raw.len();
         }
         // A self-closed non-void element would otherwise swallow the following siblings
         // once the markup is parsed as HTML.
@@ -1339,6 +1370,17 @@ fn write_xhtml_event(writer: &mut quick_xml::Writer<Vec<u8>>, event: Event<'_>) 
         other => {
             let _ = writer.write_event(other);
         }
+    }
+    false
+}
+
+/// Whether dropping `event` loses markup or text, not just whitespace or an end tag.
+fn discards_content(event: &Event<'_>) -> bool {
+    match event {
+        Event::Start(_) | Event::Empty(_) | Event::GeneralRef(_) => true,
+        Event::Text(text) => !text.trim().is_empty(),
+        Event::CData(data) => !data.as_ref().trim().is_empty(),
+        _ => false,
     }
 }
 
@@ -1586,6 +1628,20 @@ pub const fn open_tag<'e, 'a>(event: &'e Event<'a>) -> Option<(&'e BytesStart<'a
     }
 }
 
+/// Reads events until the first start tag has been consumed, leaving `reader` inside it.
+#[cfg(test)]
+pub(super) fn advance_past_start(reader: &mut XmlReader<'_>, buf: &mut Vec<u8>) {
+    loop {
+        match reader.read_event_into(buf) {
+            Ok(Event::Start(_)) => break,
+            Ok(Event::Eof) => panic!("Unexpected EOF"),
+            _ => {}
+        }
+        buf.clear();
+    }
+    buf.clear();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1668,7 +1724,7 @@ mod tests {
         let xml = "<content type=\"xhtml\"><div>éééééé</div></content>".as_bytes();
         let mut reader = XmlReader::new(xml);
         let mut buf = Vec::new();
-        advance_past_start_xhtml(&mut reader, &mut buf);
+        advance_past_start(&mut reader, &mut buf);
         let limits = ParserLimits {
             max_text_length: 5,
             ..ParserLimits::default()
@@ -1813,19 +1869,6 @@ mod tests {
         assert!(had_bozo);
     }
 
-    /// Advance `reader` past the first Start event and return a fresh reader ready for `read_text`.
-    fn advance_past_start(reader: &mut XmlReader<'_>, buf: &mut Vec<u8>) {
-        loop {
-            match reader.read_event_into(buf) {
-                Ok(Event::Start(_)) => break,
-                Ok(Event::Eof) => panic!("Unexpected EOF"),
-                _ => {}
-            }
-            buf.clear();
-        }
-        buf.clear();
-    }
-
     #[test]
     fn test_read_text_malformed_hex_char_ref() {
         // &#x; (no hex digits after x) must be preserved verbatim, not cause an error.
@@ -1862,24 +1905,12 @@ mod tests {
         assert!(had_bozo);
     }
 
-    fn advance_past_start_xhtml(reader: &mut XmlReader<'_>, buf: &mut Vec<u8>) {
-        loop {
-            match reader.read_event_into(buf) {
-                Ok(Event::Start(_)) => break,
-                Ok(Event::Eof) => panic!("Unexpected EOF"),
-                _ => {}
-            }
-            buf.clear();
-        }
-        buf.clear();
-    }
-
     #[test]
     fn test_read_xhtml_content_preserves_markup() {
         let xml = b"<content type=\"xhtml\"><div xmlns=\"http://www.w3.org/1999/xhtml\"><p>Hello <b>world</b></p></div></content>";
         let mut reader = XmlReader::new(&xml[..]);
         let mut buf = Vec::new();
-        advance_past_start_xhtml(&mut reader, &mut buf);
+        advance_past_start(&mut reader, &mut buf);
         let result = read_xhtml_content(&mut reader, &mut buf, &ParserLimits::default());
         assert_eq!(result, "<p>Hello <b>world</b></p>");
         assert!(!reader.missing_xhtml_div());
@@ -1890,7 +1921,7 @@ mod tests {
         let xml = b"<content type=\"xhtml\"><div xmlns=\"http://www.w3.org/1999/xhtml\"><p>Hello <b>world</b></p></div></content>";
         let mut reader = XmlReader::new(&xml[..]);
         let mut buf = Vec::new();
-        advance_past_start_xhtml(&mut reader, &mut buf);
+        advance_past_start(&mut reader, &mut buf);
         let result = read_xhtml_content(&mut reader, &mut buf, &ParserLimits::default());
         assert!(!result.contains("<div"), "outer <div> must be stripped");
         assert!(!reader.missing_xhtml_div());
@@ -1902,7 +1933,7 @@ mod tests {
             b"<content type=\"xhtml\"><div xmlns=\"http://www.w3.org/1999/xhtml\"></div></content>";
         let mut reader = XmlReader::new(&xml[..]);
         let mut buf = Vec::new();
-        advance_past_start_xhtml(&mut reader, &mut buf);
+        advance_past_start(&mut reader, &mut buf);
         let result = read_xhtml_content(&mut reader, &mut buf, &ParserLimits::default());
         assert_eq!(result, "");
         assert!(!reader.missing_xhtml_div());
@@ -1914,7 +1945,7 @@ mod tests {
         let xml = b"<content type=\"xhtml\"></content>";
         let mut reader = XmlReader::new(&xml[..]);
         let mut buf = Vec::new();
-        advance_past_start_xhtml(&mut reader, &mut buf);
+        advance_past_start(&mut reader, &mut buf);
         let result = read_xhtml_content(&mut reader, &mut buf, &ParserLimits::default());
         assert_eq!(result, "");
         assert!(reader.missing_xhtml_div());
@@ -1925,7 +1956,7 @@ mod tests {
         let xml = b"<content type=\"xhtml\"><!-- unterminated";
         let mut reader = XmlReader::new(&xml[..]);
         let mut buf = Vec::new();
-        advance_past_start_xhtml(&mut reader, &mut buf);
+        advance_past_start(&mut reader, &mut buf);
         let result = read_xhtml_content(&mut reader, &mut buf, &ParserLimits::default());
         assert_eq!(result, "");
         assert!(!reader.missing_xhtml_div());
@@ -1944,7 +1975,7 @@ mod tests {
         let xml = b"<content type=\"xhtml\"><div xmlns=\"http://www.w3.org/1999/xhtml\"><ul><li>A</li><li>B</li></ul></div></content>";
         let mut reader = XmlReader::new(&xml[..]);
         let mut buf = Vec::new();
-        advance_past_start_xhtml(&mut reader, &mut buf);
+        advance_past_start(&mut reader, &mut buf);
         let result = read_xhtml_content(&mut reader, &mut buf, &ParserLimits::default());
         assert!(result.contains("<ul>"));
         assert!(result.contains("<li>A</li>"));
@@ -1959,7 +1990,7 @@ mod tests {
         let xml = b"<content type=\"xhtml\"><div xmlns=\"http://www.w3.org/1999/xhtml\"><p>Tom &amp; Jerry &lt;rocks&gt;</p></div></content>";
         let mut reader = XmlReader::new(&xml[..]);
         let mut buf = Vec::new();
-        advance_past_start_xhtml(&mut reader, &mut buf);
+        advance_past_start(&mut reader, &mut buf);
         let result = read_xhtml_content(&mut reader, &mut buf, &ParserLimits::default());
         assert!(!reader.missing_xhtml_div());
         assert!(
@@ -1982,7 +2013,7 @@ mod tests {
         let xml = b"<content type=\"xhtml\"><div xmlns=\"http://www.w3.org/1999/xhtml\"><p>it&apos;s a &quot;test&quot;</p></div></content>";
         let mut reader = XmlReader::new(&xml[..]);
         let mut buf = Vec::new();
-        advance_past_start_xhtml(&mut reader, &mut buf);
+        advance_past_start(&mut reader, &mut buf);
         let result = read_xhtml_content(&mut reader, &mut buf, &ParserLimits::default());
         assert!(!reader.missing_xhtml_div());
         assert!(
@@ -2024,6 +2055,65 @@ mod tests {
 
         let result = skip_element(&mut reader, &mut buf, &limits, depth);
         assert!(result.is_ok());
+    }
+
+    fn skip_after_first_start(xml: &[u8]) -> (Result<()>, XmlReader<'_>, Vec<u8>) {
+        let mut reader = XmlReader::new(xml);
+        let mut buf = Vec::new();
+        advance_past_start(&mut reader, &mut buf);
+        let result = skip_element(&mut reader, &mut buf, &ParserLimits::default(), 1);
+        buf.clear();
+        (result, reader, buf)
+    }
+
+    #[test]
+    fn test_skip_element_leaves_the_following_sibling_next() {
+        let (result, mut reader, mut buf) = skip_after_first_start(b"<a><b>t</b><c/></a><s/>");
+        assert!(result.is_ok());
+        match reader.read_event_into(&mut buf) {
+            Ok(Event::Empty(e)) => assert_eq!(e.name().as_ref(), "s"),
+            other => panic!("expected <s/> next, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_skip_element_stops_at_end_of_input_inside_the_element() {
+        let (result, mut reader, mut buf) = skip_after_first_start(b"<a><b>text");
+        assert!(result.is_ok());
+        assert!(matches!(reader.read_event_into(&mut buf), Ok(Event::Eof)));
+    }
+
+    #[test]
+    fn test_skip_element_returns_the_xml_error_inside_the_element() {
+        let (result, _, _) = skip_after_first_start(b"<a><b>x & y</b></a>");
+        assert!(matches!(result, Err(FeedError::XmlError(_))), "{result:?}");
+    }
+
+    #[test]
+    fn test_skip_element_rejects_nesting_beyond_the_limit() {
+        let xml = b"<r><a><b><c></c></b></a></r>";
+        let mut reader = XmlReader::new(&xml[..]);
+        let mut buf = Vec::new();
+        advance_past_start(&mut reader, &mut buf);
+        let limits = ParserLimits::default().with_max_nesting_depth(2);
+        let result = skip_element(&mut reader, &mut buf, &limits, 1);
+        assert!(
+            matches!(result, Err(FeedError::InvalidFormat(_))),
+            "{result:?}"
+        );
+    }
+
+    #[test]
+    fn test_parse_georss_where_returns_the_gml_point() {
+        let xml = b"<where><gml:Point><gml:pos>45.256 -71.92</gml:pos></gml:Point></where>";
+        let mut reader = XmlReader::new(&xml[..]);
+        let mut buf = Vec::new();
+        advance_past_start(&mut reader, &mut buf);
+        let result = parse_georss_where(&mut reader, &mut buf, &ParserLimits::default(), 1);
+        assert_eq!(
+            result.ok(),
+            Some((Some(GeoLocation::point(45.256, -71.92)), false, None))
+        );
     }
 
     #[test]
@@ -2272,5 +2362,30 @@ mod tests {
 
         let (text, _bozo) = read_text(&mut reader, &mut buf, &limits).unwrap();
         assert_eq!(text, "HelloWorld");
+    }
+
+    fn admit_probe(xml: &[u8], limits: &ParserLimits) -> Result<bool> {
+        let mut reader = XmlReader::new(xml);
+        let mut buf = Vec::new();
+        advance_past_start(&mut reader, &mut buf);
+        advance_past_start(&mut reader, &mut buf);
+        let mut feed = ParsedFeed::new();
+        admit_or_skip_entry(&mut feed, &mut reader, &mut buf, limits, 3)
+    }
+
+    #[test]
+    fn test_admit_or_skip_entry_skips_the_over_limit_entry() {
+        let limits = ParserLimits::default().with_max_entries(0);
+        let admitted = admit_probe(b"<f><entry><a/></entry><s/></f>", &limits);
+        assert!(matches!(admitted, Ok(false)), "{admitted:?}");
+    }
+
+    #[test]
+    fn test_admit_or_skip_entry_reports_nesting_error_inside_over_limit_entry() {
+        let limits = ParserLimits::default()
+            .with_max_entries(0)
+            .with_max_nesting_depth(3);
+        let admitted = admit_probe(b"<f><entry><a><b/></a></entry></f>", &limits);
+        assert!(admitted.is_err(), "{admitted:?}");
     }
 }

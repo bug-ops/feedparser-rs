@@ -200,8 +200,7 @@ time_splits }`, `PodcastValueTimeSplit`, `PodcastChat { server, protocol, accoun
 
 ## 9. Known Discrepancies and Open Items
 
-- `parse_itunes_category` (now in `parser/itunes.rs`) exceeds the 100-line function limit (#592).
-- `podcast:funding` messages and `podcast:soundbite` titles end at the first child element (#622).
+- A nested `itunes:category` keeps only the first subcategory (#655); an `itunes:category` without `text` drops its nested categories (#656); `itunes:image` replaces the RSS `<image>` regardless of document order, a rule kept from #287 (#657).
 - The draft required a childless split to be kept; the self-closing form is dropped.
 - The draft's open questions are resolved: `f64` fields; limits `max_podcast_chat` and
   `max_podcast_value_time_splits`; both recipients and `remoteItem` parsed. Item-level

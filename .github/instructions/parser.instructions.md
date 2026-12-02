@@ -144,14 +144,13 @@ loop {
 1. **Version Detection**: RSS 0.9x, 1.0, 2.0 have different structures
    - RSS 2.0: `<rss version="2.0"><channel>...</channel></rss>`
    - RSS 1.0: `<rdf:RDF><channel>...</channel><item>...</item></rdf:RDF>` (items outside channel)
-   - RSS 0.9x: No version attribute
+   - RSS 0.9x: `<rss version="0.91">` to `0.94`; a missing `version` attribute reports `rss`
 
-2. **Date Formats**: Use RFC 2822 parser first, fallback to others
+2. **Date Formats**: Delegate to `util/date.rs::parse_date()`, which tries RFC 2822, RFC 3339 and other formats and returns `Option<jiff::Timestamp>`
    ```rust
-   let dt = DateTime::parse_from_rfc2822(date_str)
-       .ok()
-       .or_else(|| DateTime::parse_from_rfc3339(date_str).ok())
-       .map(|d| d.with_timezone(&Utc));
+   use crate::util::date::parse_date;
+
+   let published = parse_date(date_str);
    ```
 
 3. **Namespace Handling**: Extract iTunes, Dublin Core, Media RSS attributes
@@ -206,7 +205,7 @@ fn check_depth(current: usize, max: usize) -> Result<()> {
 
 ## Namespace Detection
 
-Use helpers from `parser/namespace_detection.rs`:
+Use helpers from `parser/common.rs`:
 
 ```rust
 if let Some(itunes_element) = is_itunes_tag(tag) {
@@ -264,7 +263,7 @@ match parse_date(&text) {
 }
 
 // ❌ WRONG - Inline date parsing duplicates logic
-let dt = DateTime::parse_from_rfc3339(&text).ok(); // Misses other formats
+let dt = text.parse::<jiff::Timestamp>().ok(); // Misses other formats
 ```
 
 ## Testing Requirements

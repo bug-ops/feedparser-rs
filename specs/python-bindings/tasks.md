@@ -30,9 +30,8 @@ related:
 - [x] T013: `FetchError` hierarchy (FR-006) (#634)
 - [x] T014: `entry.image` (FR-010) (#635)
 
-## Open
-
-- [ ] T009: Build without the `http` feature (#565)
+- [x] T009: Build without the `http` feature (#565)
+- [x] T015: Shared `geo_location_to_py_dict`; `doc = false` on the py lib (#566, #570)
 
 ## See Also
 

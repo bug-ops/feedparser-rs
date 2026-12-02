@@ -13,6 +13,7 @@ publish = false  # Published via maturin to PyPI
 [lib]
 name = "feedparser_rs"
 crate-type = ["cdylib"]
+doc = false
 
 [dependencies]
 feedparser-rs = { path = "../feedparser-rs-core" }

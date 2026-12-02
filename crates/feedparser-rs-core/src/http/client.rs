@@ -124,14 +124,11 @@ impl FeedHttpClient {
     ///
     /// User-Agent is truncated to 512 bytes to prevent header injection attacks.
     #[must_use]
-    pub fn with_user_agent(mut self, agent: String) -> Self {
+    pub fn with_user_agent(mut self, mut agent: String) -> Self {
         // Truncate to 512 bytes to prevent header injection
         const MAX_USER_AGENT_LEN: usize = 512;
-        self.user_agent = if agent.len() > MAX_USER_AGENT_LEN {
-            agent.chars().take(MAX_USER_AGENT_LEN).collect()
-        } else {
-            agent
-        };
+        agent.truncate(agent.floor_char_boundary(MAX_USER_AGENT_LEN));
+        self.user_agent = agent;
         self
     }
 
@@ -650,6 +647,25 @@ mod tests {
             .unwrap()
             .with_user_agent("CustomBot/1.0".to_string());
         assert_eq!(client.user_agent, "CustomBot/1.0");
+    }
+
+    #[test]
+    fn test_user_agent_truncated_to_512_bytes_at_char_boundary() {
+        let client = FeedHttpClient::new()
+            .unwrap()
+            .with_user_agent("é".repeat(300));
+        assert_eq!(client.user_agent, "é".repeat(256));
+
+        let client = FeedHttpClient::new()
+            .unwrap()
+            .with_user_agent("a".repeat(511) + "é");
+        assert_eq!(client.user_agent, "a".repeat(511));
+
+        let exact = "b".repeat(512);
+        let client = FeedHttpClient::new()
+            .unwrap()
+            .with_user_agent(exact.clone());
+        assert_eq!(client.user_agent, exact);
     }
 
     #[test]

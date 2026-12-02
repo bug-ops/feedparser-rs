@@ -6,6 +6,7 @@
 // lint sets unmodified — this crate has no proc-macro-generated `#[allow(clippy::all)]`
 // (unlike feedparser-rs-node's `#[napi]`), so `forbid` is safe here.
 #![forbid(clippy::too_many_arguments)]
+#![forbid(unsafe_code)]
 // Public API growth guard (#637): a public struct with all-public fields or a public enum
 // must be `#[non_exhaustive]`, or carry an `#[expect]` explaining why it is deliberately closed.
 #![warn(clippy::exhaustive_structs, clippy::exhaustive_enums)]
@@ -45,10 +46,10 @@
 //!
 //! | Format | Versions | Detection |
 //! |--------|----------|-----------|
-//! | RSS | 0.90 - 0.94, 2.x | `<rss>` element |
+//! | RSS | 0.91 - 0.94, 2.x | `<rss>` element |
 //! | RSS 1.0, 0.90 | RDF-based | `<rdf:RDF>` root |
 //! | Atom | 0.3, 1.0 | `<feed>` with Atom namespace |
-//! | JSON Feed | 1.0, 1.1 | `version` field starting with `https://jsonfeed.org` |
+//! | JSON Feed | 1.0, 1.1 | `version` field equal to `https://jsonfeed.org/version/1` or `https://jsonfeed.org/version/1.1` |
 //!
 //! ## Namespace Extensions
 //!

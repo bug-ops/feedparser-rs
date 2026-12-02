@@ -35,7 +35,8 @@ related:
 
 ## Open
 
-- [ ] T010: Count limit for GeoRSS and GML points (#596)
+- [x] T010: Count limit for GeoRSS and GML points (FR-006) (#596)
+- [x] T017: Remove the last `unsafe` block and forbid `unsafe_code` in the core and Python crates (#571)
 
 ## See Also
 

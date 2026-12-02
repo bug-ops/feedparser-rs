@@ -17,24 +17,6 @@ use crate::ParserLimits;
 use crate::types::ParsedFeed;
 use crate::util::base_url::BaseUrlContext;
 
-/// Source of XML events: a plain quick-xml reader or an [`XmlReader`].
-pub trait XmlEvents {
-    /// Reads the next event into `buf`.
-    fn next_event<'b>(&mut self, buf: &'b mut Vec<u8>) -> quick_xml::Result<Event<'b>>;
-}
-
-impl XmlEvents for Reader<&[u8]> {
-    fn next_event<'b>(&mut self, buf: &'b mut Vec<u8>) -> quick_xml::Result<Event<'b>> {
-        self.read_event_into(buf)
-    }
-}
-
-impl XmlEvents for XmlReader<'_> {
-    fn next_event<'b>(&mut self, buf: &'b mut Vec<u8>) -> quick_xml::Result<Event<'b>> {
-        self.read_event_into(buf)
-    }
-}
-
 /// The XML reader of one document plus the defects met while reading it.
 ///
 /// [`Self::read_event_into`] is the only way to read, so an unresolvable entity

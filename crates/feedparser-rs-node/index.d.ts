@@ -734,7 +734,7 @@ export interface ParserLimits {
   /**
    * Maximum HTML tag nesting depth accepted by HTML sanitization
    *
-   * `sanitize_html`'s underlying HTML5 tree builder exhibits quadratic-time
+   * The HTML sanitizer's underlying HTML5 tree builder exhibits quadratic-time
    * behavior on pathologically deep tag nesting within a single text field
    * (verified: multi-second slowdown from a single deeply nested `<div>`
    * chain). Content nested deeper than this is escaped as plain text
@@ -764,9 +764,9 @@ export interface ParserLimits {
    * an over-long key are dropped, without setting `bozo`.
    *
    * It also bounds the per-value serialized size of a captured JSON Feed
-   * extension object (see `max_json_extensions`) and its node count, to the larger of
-   * 1024 and `max_text_length / size_of::<Value>()`, `Value` being
-   * `serde_json::Value`. Every scalar, array and object is one node, and each object
+   * extension object (see the JSON Feed extension count limit) and its node count, to the larger of
+   * 1024 and this text length divided by the size of a `serde_json::Value`.
+   * Every scalar, array and object is one node, and each object
    * member adds weight for its key and slot (more for the first one, which
    * allocates). A value over either bound is dropped entirely rather than truncated.
    *
@@ -902,15 +902,28 @@ export interface ParserLimits {
    * Maximum estimated memory, in bytes, retained by all captured JSON Feed
    * extensions of one document
    *
-   * `max_json_extensions` and `max_text_length` bound each scope and value, but
+   * The extension count limit and the text length limit bound each scope and value, but
    * not their number across items. The estimate counts keys, strings and weighted
    * nodes. Values are admitted in document order: a value that does not fit in
    * what is left is dropped, without setting `bozo`. A single value can need about
-   * twice `max_text_length`, so raise both together.
+   * twice the text length limit, so raise both together.
    *
    * Default: 32 MB
    */
   maxJsonExtensionMemoryBytes?: number
+  /**
+   * Maximum number of points kept per `GeoRSS` or GML geometry
+   *
+   * Caps the coordinate list of a line, polygon, point or box read from `GeoRSS`
+   * Simple or GML elements. The coordinate text itself stays bounded by the text
+   * length limit. Excess points are dropped without setting `bozo`, so a polygon may
+   * be left unclosed. A geometry left with fewer points than its kind needs (1 for
+   * a point, 2 for a line or box, 3 for a polygon) is dropped. W3C Basic Geo
+   * latitude/longitude pairs always have one point and are not capped.
+   *
+   * Default: 10,000 points
+   */
+  maxGeoPoints?: number
 }
 
 /**

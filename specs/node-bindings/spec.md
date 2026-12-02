@@ -118,6 +118,11 @@ linux-x64-gnu is exercised), then publishes that same tarball with provenance. R
 with `shell: bash` (`pipefail`), so a failed `npm publish` fails the job; only the "already
 published" message is tolerated (#629).
 
+The Linux gnu binaries target glibc 2.17: they are built with `--use-napi-cross` using the
+`@napi-rs/cross-toolchain` 1.0.5 packages, installed from an sha512-pinned tarball, and a release
+gate fails when the highest `GLIBC_` symbol of a binary exceeds 2.17 or no such symbol is found.
+Measured maxima: aarch64 2.17, x86_64 2.16 (#648).
+
 ### NFR-MNT-001
 
 Committed `index.js` and `index.d.ts` match the generated output (checked in CI).
@@ -156,9 +161,7 @@ Ubuntu, Node.js 22 leg of `test-node`, including on Node-only pull requests.
 
 ## 9. Known Discrepancies and Open Items
 
-- Generated `index.d.ts` limit docs reuse the core text and mention snake_case names (P4 follow-up).
 - Other-platform binaries load only on their own runners; the release smoke test covers linux-x64-gnu.
-- The crate does not compile with `--no-default-features` (#568).
 - [NEEDS CLARIFICATION: the exact field set of each interface is not enumerated here;
   `index.d.ts` is authoritative.]
 

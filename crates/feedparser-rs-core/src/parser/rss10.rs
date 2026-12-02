@@ -19,9 +19,9 @@ use crate::{
 use quick_xml::events::{BytesStart, Event};
 
 use super::common::{
-    EVENT_BUFFER_CAPACITY, LimitedCollectionExt, check_depth, collect_attributes,
-    extract_namespaces, extract_xml_base, extract_xml_lang, init_feed, is_dc_tag,
-    is_geo_coordinate, is_geo_tag, is_georss_tag, is_media_tag, is_syn_tag, is_thr_tag,
+    EVENT_BUFFER_CAPACITY, LimitedCollectionExt, admit_or_skip_entry, check_depth,
+    collect_attributes, extract_namespaces, extract_xml_base, extract_xml_lang, init_feed,
+    is_dc_tag, is_geo_coordinate, is_geo_tag, is_georss_tag, is_media_tag, is_syn_tag, is_thr_tag,
     keeps_earlier_value, open_tag, parse_georss_where, read_child_event, read_dc_text, read_prose,
     read_prose_str, read_text, read_text_str, skip_element,
 };
@@ -152,7 +152,13 @@ pub fn parse_rss10_with_options(
         ctx.xml.buf.clear();
     }
 
+    let root_lang = ctx.lang;
     reader.report_defects(&mut feed);
+    // Deliberate deviation from Python feedparser, which ignores the root xml:lang here (#612).
+    // Applied last so that <dc:language> takes precedence over the root, as in RSS 2.0.
+    if feed.feed.language.is_none() {
+        feed.feed.language = root_lang.map(Into::into);
+    }
 
     Ok(feed)
 }
@@ -162,8 +168,7 @@ pub fn parse_rss10_with_options(
 ///
 /// Depth accounting: `depth` is already incremented by the caller for this event.
 /// `rdf:RDF` nets `+1` with no matching `-1` here (deferred to its `Event::End`);
-/// `item` decrements internally in [`parse_rdf_item`] on every exit path; every
-/// other branch decrements exactly once here.
+/// every other branch decrements exactly once here, and its helpers never touch `depth`.
 fn dispatch_rdf_element(
     ctx: &mut RdfCtx,
     element: &BytesStart<'_>,
@@ -181,6 +186,7 @@ fn dispatch_rdf_element(
         *depth = depth.saturating_sub(1);
     } else if name.as_ref() == "item" {
         parse_rdf_item(ctx, element, is_empty, feed, depth)?;
+        *depth = depth.saturating_sub(1);
     } else if name.as_ref() == "image" {
         if !is_empty
             && let Ok(image) = parse_image(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, depth)
@@ -244,9 +250,8 @@ fn handle_rdf_channel(
 
 /// Parse a top-level `<item>` element (RSS 1.0 items are siblings of `<channel>`).
 ///
-/// Decrements `depth` exactly once on every exit path (depth-exceeded,
-/// entry-limit, normal) — this is the only branch of [`dispatch_rdf_element`] that
-/// owns its own decrement, since the caller passes `depth` through unchanged.
+/// Leaves `depth` as it found it on every exit path; [`dispatch_rdf_element`] owns the
+/// single decrement.
 fn parse_rdf_item(
     ctx: &mut RdfCtx,
     element: &BytesStart<'_>,
@@ -264,7 +269,6 @@ fn parse_rdf_item(
         if !is_empty {
             skip_element(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, *depth)?;
         }
-        *depth = depth.saturating_sub(1);
         return Ok(());
     }
 
@@ -291,12 +295,12 @@ fn parse_rdf_item(
         .as_deref()
         .map_or_else(|| ctx.base.child(), |b| ctx.base.child_with_base(b));
 
-    // Check entry limit (inline to avoid borrow issues)
-    if !feed.admits_entry(ctx.xml.limits) {
-        if !is_empty {
-            skip_element(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, *depth)?;
-        }
-        *depth = depth.saturating_sub(1);
+    let admitted = if is_empty {
+        feed.admits_entry(ctx.xml.limits)
+    } else {
+        admit_or_skip_entry(feed, ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, *depth)?
+    };
+    if !admitted {
         return Ok(());
     }
 
@@ -325,7 +329,6 @@ fn parse_rdf_item(
             feed.bozo_exception = Some(err.to_string());
         }
     }
-    *depth = depth.saturating_sub(1);
     Ok(())
 }
 
@@ -1268,5 +1271,58 @@ mod tests {
         let entry = &feed.entries[0];
         assert!(entry.title_detail.as_ref().unwrap().language.is_none());
         assert!(entry.summary_detail.as_ref().unwrap().language.is_none());
+    }
+
+    #[test]
+    fn test_parse_rdf_item_leaves_depth_unchanged() {
+        use super::super::common::advance_past_start;
+        let xml = b"<item>x</item><s/>";
+        for (max_entries, max_depth) in [(0, 100), (10, 2)] {
+            let limits = ParserLimits::default()
+                .with_max_entries(max_entries)
+                .with_max_nesting_depth(max_depth);
+            let mut reader = XmlReader::new(&xml[..]);
+            let mut buf = Vec::new();
+            let element = BytesStart::new("item");
+            let mut ctx = RdfCtx {
+                xml: XmlCtx {
+                    reader: &mut reader,
+                    buf: &mut buf,
+                    limits: &limits,
+                },
+                base: BaseUrlContext::new(),
+                lang: None,
+            };
+            advance_past_start(ctx.xml.reader, ctx.xml.buf);
+            let mut feed = ParsedFeed::new();
+            let mut depth = 3;
+            parse_rdf_item(&mut ctx, &element, false, &mut feed, &mut depth).unwrap();
+            assert_eq!(depth, 3, "max_entries={max_entries} max_depth={max_depth}");
+        }
+    }
+
+    #[test]
+    fn test_dispatch_rdf_element_nets_minus_one_for_an_item() {
+        use super::super::common::advance_past_start;
+        let xml = b"<item><title>x</title></item><s/>";
+        let limits = ParserLimits::default();
+        let mut reader = XmlReader::new(&xml[..]);
+        let mut buf = Vec::new();
+        let element = BytesStart::new("item");
+        let mut ctx = RdfCtx {
+            xml: XmlCtx {
+                reader: &mut reader,
+                buf: &mut buf,
+                limits: &limits,
+            },
+            base: BaseUrlContext::new(),
+            lang: None,
+        };
+        advance_past_start(ctx.xml.reader, ctx.xml.buf);
+        let mut feed = ParsedFeed::new();
+        let mut depth = 3;
+        dispatch_rdf_element(&mut ctx, &element, false, &mut feed, &mut depth).unwrap();
+        assert_eq!(depth, 2);
+        assert_eq!(feed.entries.len(), 1);
     }
 }

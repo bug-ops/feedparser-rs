@@ -1,4 +1,5 @@
 //! `PyO3` bindings exposing the `feedparser-rs` core as the `feedparser_rs` Python module.
+#![forbid(unsafe_code)]
 
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyModule, PyString};
@@ -190,6 +191,13 @@ fn parse_with_limits(
 #[expect(
     clippy::too_many_arguments,
     reason = "forwards the keyword arguments of the Python signature one to one"
+)]
+#[cfg_attr(
+    not(feature = "http"),
+    expect(
+        unused_variables,
+        reason = "conditional-GET arguments only reach the fetcher with the http feature"
+    )
 )]
 fn parse_internal(
     py: Python<'_>,

@@ -33,6 +33,7 @@ LIMIT_FIELDS = [
     "max_podcast_value_time_splits",
     "max_json_extensions",
     "max_json_extension_memory_bytes",
+    "max_geo_points",
 ]
 
 DEFAULT_FEED_SIZE = 104857600

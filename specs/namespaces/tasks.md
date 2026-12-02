@@ -29,9 +29,7 @@ related:
 - [x] T012: Shared iTunes and Media RSS parsing for RSS 2.0 and Atom (FR-007) (#632)
 - [x] T013: RSS 1.0 channel elements by qualified name (FR-008) (#642)
 
-## Open
-
-- [ ] T007: Count limit for GeoRSS and GML points (#596)
+- [x] T007: Count limit for GeoRSS and GML points (FR-004) (#596)
 
 ## See Also
 

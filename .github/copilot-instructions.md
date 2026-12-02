@@ -52,7 +52,7 @@ fn collect_limited<T, I: Iterator<Item = T>>(iter: I, limit: usize) -> Vec<T> {
 - Apply new lifetime elision rules for cleaner signatures
 
 ### Safety Guidelines
-- `unsafe_code = "deny"` — avoid `unsafe`; an unavoidable use needs a scoped `#[expect(unsafe_code, reason = "..")]`
+- `unsafe_code = "deny"` at the workspace level (napi-derive emits `allow(unsafe_code)`, so `forbid` would break the node crate); the workspace contains no `unsafe` blocks, and `#![forbid(unsafe_code)]` is set in `feedparser-rs-core` and `feedparser-rs-py`. An unavoidable use needs a scoped `#[expect(unsafe_code, reason = "..")]`
 - Warnings fail every Cargo build (`build.warnings = "deny"` in `.cargo/config.toml`)
 - Suppress lints with `#[expect(lint, reason = "..")]`, not a bare `#[allow]`
 - `clippy::string_slice` and `clippy::unreachable` are denied
@@ -143,18 +143,18 @@ Always validate URLs through `is_safe_url()` before HTTP requests.
 
 ### XSS Protection (HTML Sanitization)
 Use `ammonia` for HTML content from feeds:
-- Allowed tags: `a, abbr, b, blockquote, br, code, div, em, h1-h6, hr, i, img, li, ol, p, pre, span, strong, ul`
-- Enforce `rel="nofollow noopener"` on links
+- Allowed tags: the `SAFE_TAGS` list in `crates/feedparser-rs-core/src/util/sanitize.rs` (text formatting, structure, headings, lists, tables, quotes, `pre`, `img`)
+- Enforce `rel="nofollow noopener noreferrer"` on links
 - Allow only `http`, `https`, `mailto` URL schemes
 - Never pass raw HTML to Python/Node.js bindings without sanitization
 
 ### DoS Protection
 Apply limits via `ParserLimits`:
-- `max_feed_size`: Default 50MB
+- `max_feed_size_bytes`: Default 100 MiB
 - `max_nesting_depth`: Default 100 levels
 - `max_entries`: Default 10,000 items
-- `max_text_length`: Default 1MB per text field
-- `max_attribute_length`: Default 10KB per attribute
+- `max_text_length`: Default 10 MiB per text field
+- `max_attribute_length`: Default 64 KiB per attribute
 
 ## Code Quality Standards
 

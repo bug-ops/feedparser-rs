@@ -4,7 +4,7 @@ use std::fmt;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum FeedVersion {
-    /// RSS 0.90
+    /// RSS 0.90 (Netscape RDF root only; `<rss version="0.90">` is `RssUnknown`)
     Rss090,
     /// RSS 0.91 Netscape (with Netscape DOCTYPE)
     Rss091Netscape,
@@ -16,7 +16,7 @@ pub enum FeedVersion {
     Rss093,
     /// RSS 0.94
     Rss094,
-    /// RSS with a version attribute that names no known release
+    /// RSS with a missing `version` attribute or one that names no known release (including `0.90`)
     RssUnknown,
     /// RSS 1.0 (RDF)
     Rss10,

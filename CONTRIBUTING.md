@@ -105,7 +105,7 @@ If you do not have this agent, describe the functional changes and any deviation
 
 - Run `cargo make fmt` before committing
 - All code must pass `cargo make clippy` without warnings
-- `unsafe_code` is denied
+- `unsafe_code` is denied workspace-wide and the workspace contains no `unsafe` blocks; `feedparser-rs-core` and `feedparser-rs-py` also set `#![forbid(unsafe_code)]`
 - Follow [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/)
 - Use `thiserror` for error types
 - Prefer `&str` over `String` in function parameters where possible
@@ -267,10 +267,10 @@ feedparser-rs/
 
 - `src/lib.rs` — Public API
 - `src/parser/` — Format-specific parsers (RSS, Atom, JSON Feed)
-- `src/feed.rs` — Data structures
-- `src/date.rs` — Date parsing
-- `src/sanitize.rs` — HTML sanitization
-- `src/encoding.rs` — Character encoding detection
+- `src/types/` — Data structures
+- `src/util/date.rs` — Date parsing
+- `src/util/sanitize.rs` — HTML sanitization
+- `src/util/encoding.rs` — Character encoding detection
 
 ## Release Process
 
