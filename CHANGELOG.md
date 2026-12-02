@@ -44,7 +44,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - RSS 1.0 feed language falls back to the root `xml:lang`; lower peak memory: entry pre-reservation is bounded and the JSON Feed parser no longer materializes unread members (#574, #591, #594, #597, #612, #614, #658, #661)
 - Linux npm binaries target glibc 2.17 with a sha512-pinned cross toolchain; the npm package ships all five platform binaries and publishes the tarball that passed a clean-install check (#628, #648, #652, #658)
 - Stricter lints: `#![forbid(unsafe_code)]` in core and Python crates, no `unsafe` left, Python bindings inherit workspace lints; CI covers Node Rust tests, Python lints and binding caches; Python metadata lists 3.14 (#528, #543, #545-#549, #571, #573, #579, #597, #638, #658)
-- Dependency and GitHub Actions bumps (#526, #527, #530, #537, #538, #598, #599, #615, #616)
+- Dependency and GitHub Actions bumps (#526, #527, #530, #537, #538, #598, #599, #615, #616, #677)
 
 ### Fixed
 
