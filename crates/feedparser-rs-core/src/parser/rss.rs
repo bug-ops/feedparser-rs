@@ -32,7 +32,7 @@ use super::common::{
     read_text_str, skip_element, skip_to_end_qualified, text_construct_from_content,
 };
 use super::{
-    context::{EntryCtx, XmlCtx, XmlReader},
+    context::{EntryCtx, ItemName, ItemScope, XmlCtx, XmlReader, parse_with_implied_ends},
     itunes::{
         apply_itunes_entry_promotions, apply_itunes_feed_promotions, parse_feed_itunes,
         parse_item_itunes,
@@ -111,11 +111,29 @@ pub fn parse_rss20_with_options(
         .check_feed_size(data.len())
         .map_err(|e| FeedError::InvalidFormat(e.to_string()))?;
 
-    let mut reader = XmlReader::with_limits(data, &limits);
+    let scope = ItemScope {
+        item: "item",
+        naming: ItemName::Qualified,
+        container: "channel",
+        barrier: None,
+    };
+    Ok(parse_with_implied_ends(scope, |implied| {
+        parse_rss20_pass(data, &limits, resolve_relative_uris, implied)
+    }))
+}
+
+/// One parsing pass; also reports whether the reader had to resynchronise.
+fn parse_rss20_pass(
+    data: &[u8],
+    limits: &ParserLimits,
+    resolve_relative_uris: bool,
+    implied: Option<ItemScope>,
+) -> (ParsedFeed, bool) {
+    let mut reader = XmlReader::with_limits(data, limits).with_implied_ends(implied);
 
     let mut feed = init_feed(FeedVersion::Rss20);
     feed.entries
-        .reserve(entry_capacity_hint(data.len(), &limits));
+        .reserve(entry_capacity_hint(data.len(), limits));
     let mut buf = Vec::with_capacity(EVENT_BUFFER_CAPACITY);
     let mut depth: usize = 1;
     let mut base_ctx = BaseUrlContext::new().with_resolve(resolve_relative_uris);
@@ -125,20 +143,20 @@ pub fn parse_rss20_with_options(
     loop {
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(e)) if e.local_name().as_ref() == "rss" => {
-                extract_namespaces(&e, &mut feed, &limits);
+                extract_namespaces(&e, &mut feed, limits);
                 root_lang =
                     extract_xml_lang(&e, limits.max_attribute_length).filter(|s| !s.is_empty());
             }
             Ok(Event::Start(e)) if e.local_name().as_ref() == "channel" => {
                 // Some feeds declare xmlns on <channel> rather than <rss>
-                extract_namespaces(&e, &mut feed, &limits);
+                extract_namespaces(&e, &mut feed, limits);
                 let declared_lang = extract_xml_lang(&e, limits.max_attribute_length);
                 found_channel = true;
                 depth += 1;
                 if let Err(e) = parse_channel(
                     &mut reader,
                     &mut feed,
-                    &limits,
+                    limits,
                     &mut depth,
                     &mut base_ctx,
                     // An explicit empty xml:lang clears the inherited language.
@@ -176,7 +194,7 @@ pub fn parse_rss20_with_options(
         feed.feed.language = root_lang.map(Into::into);
     }
 
-    Ok(feed)
+    (feed, reader.resynced())
 }
 
 /// Parse <channel> element (feed metadata and items)
@@ -2488,8 +2506,13 @@ fn parse_text_input(
     limits: &ParserLimits,
 ) -> Result<crate::types::TextInput> {
     let mut ti = crate::types::TextInput::default();
+    let mut nested: usize = 0;
     loop {
         match reader.read_event_into(buf) {
+            Ok(Event::Start(e)) if e.local_name().as_ref() == "textInput" => nested += 1,
+            Ok(Event::End(e)) if nested > 0 && e.local_name().as_ref() == "textInput" => {
+                nested -= 1;
+            }
             Ok(Event::Start(e)) => {
                 let tag = e.local_name().as_ref().as_bytes().to_vec();
                 match tag.as_slice() {
@@ -2997,14 +3020,16 @@ mod tests {
                 <title>Test</title>
                 <image>
                     <url>http://example.com/img.png</url>
-                    <title>Fish & Chips</title>
+                    <x><y><z/></y></x>
+                    <title>Fish and Chips</title>
                 </image>
                 <item><title>Item 1</title></item>
                 <item><title>Item 2</title></item>
             </channel>
         </rss>"#;
 
-        let feed = parse_rss20(xml).unwrap();
+        let limits = ParserLimits::default().with_max_nesting_depth(4);
+        let feed = parse_rss20_with_limits(xml, limits).unwrap();
         assert!(feed.bozo);
         assert!(feed.bozo_exception.is_some());
         assert!(feed.feed.image.is_none());
@@ -3068,20 +3093,17 @@ mod tests {
 
     #[test]
     fn test_channel_textinput_nested_same_name_does_not_stop_drain_early() {
-        // #463 S4: a same-named nested <textInput> inside the failing <textInput>
-        // must not stop the error-recovery drain at the inner </textInput>, which
-        // would otherwise leak the outer textInput's own remaining <title>/
-        // <description> into the channel-level fields.
         let xml = br#"<?xml version="1.0"?>
         <rss version="2.0">
             <channel>
                 <title>REAL</title>
                 <description>REAL DESC</description>
+                <link>http://real.example/</link>
                 <textInput>
-                    <name>a & b</name>
+                    <name>n</name>
                     <textInput>junk</textInput>
-                    <title>LEAKED TITLE</title>
-                    <description>LEAKED DESC</description>
+                    <title>TI TITLE</title>
+                    <description>TI DESC</description>
                     <link>http://example.com</link>
                 </textInput>
                 <item><title>Item 1</title></item>
@@ -3089,9 +3111,10 @@ mod tests {
         </rss>"#;
 
         let feed = parse_rss20(xml).unwrap();
-        assert!(feed.bozo);
+        assert!(!feed.bozo, "{:?}", feed.bozo_exception);
         assert_eq!(feed.feed.title.as_deref(), Some("REAL"));
         assert_eq!(feed.feed.subtitle.as_deref(), Some("REAL DESC"));
+        assert_eq!(feed.feed.link.as_deref(), Some("http://real.example/"));
         assert_eq!(feed.entries.len(), 1);
     }
 
@@ -3108,7 +3131,7 @@ mod tests {
                 <title>REAL CHANNEL TITLE</title>
                 <link>http://real-channel.example/</link>
                 <item>
-                    <description>ITEM & DESC</description>
+                    <x><y><z/></y></x>
                     <title>ITEM TITLE</title>
                     <link>http://item.link/</link>
                 </item>
@@ -3116,7 +3139,8 @@ mod tests {
             </channel>
         </rss>"#;
 
-        let feed = parse_rss20(xml).unwrap();
+        let limits = ParserLimits::default().with_max_nesting_depth(4);
+        let feed = parse_rss20_with_limits(xml, limits).unwrap();
         assert!(feed.bozo);
         assert_eq!(feed.feed.title.as_deref(), Some("REAL CHANNEL TITLE"));
         assert_eq!(

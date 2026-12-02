@@ -38,30 +38,24 @@ pub fn parse_json_feed_with_limits(data: &[u8], limits: ParserLimits) -> Result<
 
     let mut feed = ParsedFeed::new();
 
-    let projected = match project::project(data, &limits) {
-        Ok(projected) => projected,
-        Err(e) => {
-            feed.bozo = true;
-            feed.bozo_exception = Some(format!("JSON parse error: {e}"));
-            return Ok(feed);
-        }
-    };
+    let projected = project::project(data, &limits);
     let json = Value::Object(projected.fields);
 
-    let version = json
-        .get("version")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| FeedError::InvalidFormat("Missing version field".to_string()))?;
-
-    feed.version = match version {
-        "https://jsonfeed.org/version/1" => FeedVersion::JsonFeed10,
-        "https://jsonfeed.org/version/1.1" => FeedVersion::JsonFeed11,
-        _ => {
-            feed.bozo = true;
-            feed.bozo_exception = Some(format!("Unknown JSON Feed version: {version}"));
-            FeedVersion::Unknown
+    match json.get("version").and_then(Value::as_str) {
+        Some(version) => feed.version = feed_version(version, &mut feed),
+        None if projected.error.is_some() => feed.version = FeedVersion::Unknown,
+        None => {
+            return Err(FeedError::InvalidFormat(
+                "Missing version field".to_string(),
+            ));
         }
-    };
+    }
+
+    if projected.mistyped_item_id {
+        feed.bozo = true;
+        feed.bozo_exception
+            .get_or_insert_with(|| "JSON Feed item id has an unsupported type".to_string());
+    }
 
     parse_feed_metadata(&json, &mut feed.feed, &limits);
     feed.feed.json_extensions = projected.extensions.into_map();
@@ -78,7 +72,26 @@ pub fn parse_json_feed_with_limits(data: &[u8], limits: ParserLimits) -> Result<
         ));
     }
 
+    // Set last: a break in the document explains the missing data better than any other message.
+    if let Some(e) = projected.error {
+        feed.bozo = true;
+        feed.bozo_exception = Some(format!("JSON parse error: {e}"));
+    }
+
     Ok(feed)
+}
+
+/// Maps the `version` member; an unknown one sets bozo on `feed`.
+fn feed_version(version: &str, feed: &mut ParsedFeed) -> FeedVersion {
+    match version {
+        "https://jsonfeed.org/version/1" => FeedVersion::JsonFeed10,
+        "https://jsonfeed.org/version/1.1" => FeedVersion::JsonFeed11,
+        _ => {
+            feed.bozo = true;
+            feed.bozo_exception = Some(format!("Unknown JSON Feed version: {version}"));
+            FeedVersion::Unknown
+        }
+    }
 }
 
 /// Applies the feed-level language and authors to entries that carry none. Runs after
@@ -245,11 +258,49 @@ fn parse_feed_metadata(json: &Value, feed: &mut FeedMeta, limits: &ParserLimits)
     }
 }
 
+/// An entry and whether its `id` member had a type that cannot be an identifier.
+struct ParsedItem {
+    entry: Entry,
+    id_is_mistyped: bool,
+}
+
+/// How an item's `id` member reads.
+enum IdMember {
+    Absent,
+    Valid(String),
+    Mistyped,
+}
+
+impl IdMember {
+    /// Strings are kept, numbers are stringified, `null` reads as absent, anything else is mistyped.
+    ///
+    /// A number outside the `i64`/`u64` range arrives as an `f64` that has lost digits, so two
+    /// distinct ids could collide; an integral float that large is mistyped instead.
+    fn from_member(member: Option<&Value>) -> Self {
+        match member {
+            None | Some(Value::Null) => Self::Absent,
+            Some(Value::String(id)) => Self::Valid(id.clone()),
+            Some(Value::Number(id)) if is_lossy_float(id) => Self::Mistyped,
+            Some(Value::Number(id)) => Self::Valid(id.to_string()),
+            Some(_) => Self::Mistyped,
+        }
+    }
+}
+
+/// Whether `number` is a float whose integral value exceeds the exactly representable range.
+fn is_lossy_float(number: &serde_json::Number) -> bool {
+    const EXACT_LIMIT: f64 = 9_007_199_254_740_992.0;
+    number.is_f64()
+        && number
+            .as_f64()
+            .is_none_or(|f| !f.is_finite() || (f.fract() == 0.0 && f.abs() >= EXACT_LIMIT))
+}
+
 fn parse_item(
     json: &Value,
     json_extensions: HashMap<String, Value>,
     limits: &ParserLimits,
-) -> Entry {
+) -> ParsedItem {
     let mut entry = Entry {
         json_extensions,
         ..Entry::default()
@@ -257,7 +308,7 @@ fn parse_item(
 
     // Order is mandatory: group 1's and group 3's links share a `max_links_per_entry` cap,
     // so swapping them would change which links survive truncation on a capped feed.
-    parse_item_identity(json, &mut entry, limits);
+    let id_is_mistyped = parse_item_identity(json, &mut entry, limits);
     parse_item_text(json, &mut entry, limits);
     parse_item_media_and_dates(json, &mut entry, limits);
     parse_authors(
@@ -273,14 +324,22 @@ fn parse_item(
         set_entry_language(&mut entry, lang);
     }
 
-    entry
+    ParsedItem {
+        entry,
+        id_is_mistyped,
+    }
 }
 
-/// Parse item identity fields: id, url, `external_url`.
-fn parse_item_identity(json: &Value, entry: &mut Entry, limits: &ParserLimits) {
-    if let Some(id) = json.get("id").and_then(|v| v.as_str()) {
-        entry.id = Some(id.into());
-    }
+/// Parse item identity fields: id, url, `external_url`. Returns whether `id` was mistyped.
+fn parse_item_identity(json: &Value, entry: &mut Entry, limits: &ParserLimits) -> bool {
+    let mistyped = match IdMember::from_member(json.get("id")) {
+        IdMember::Valid(id) => {
+            entry.id = Some(id.into());
+            false
+        }
+        IdMember::Absent => false,
+        IdMember::Mistyped => true,
+    };
 
     if let Some(url) = json.get("url").and_then(|v| v.as_str()) {
         entry.link = Some(url.to_string());
@@ -295,6 +354,8 @@ fn parse_item_identity(json: &Value, entry: &mut Entry, limits: &ParserLimits) {
             .try_push_limited(Link::related(external_url), limits.max_links_per_entry);
         entry.external_url = Some(external_url.to_string());
     }
+
+    mistyped
 }
 
 /// Parse item text fields: title, `content_html`, `content_text`, summary.
@@ -1510,7 +1571,7 @@ mod tests {
     }
 
     #[test]
-    fn test_invalid_value_past_entry_limit_discards_everything() {
+    fn test_invalid_value_past_entry_limit_keeps_data_read_before_it() {
         let json = br#"{
             "version": "https://jsonfeed.org/version/1.1",
             "title": "Test",
@@ -1523,8 +1584,25 @@ mod tests {
 
         let feed = parse_json_feed_with_limits(json, limits).unwrap();
         assert!(feed.bozo);
-        assert!(feed.entries.is_empty());
-        assert!(feed.feed.title.is_none());
+        assert_eq!(feed.entries.len(), 1);
+        assert_eq!(feed.feed.title.as_deref(), Some("Test"));
+    }
+
+    #[test]
+    fn test_break_before_version_keeps_data_with_unknown_version() {
+        let json = br#"{"title":"Feed","items":[{"id":"a"},{"id":"b"}"#;
+
+        let feed = parse_json_feed_with_limits(json, ParserLimits::default()).unwrap();
+        assert!(feed.bozo);
+        assert_eq!(feed.version, FeedVersion::Unknown);
+        assert_eq!(feed.feed.title.as_deref(), Some("Feed"));
+        assert_eq!(feed.entries.len(), 2);
+    }
+
+    #[test]
+    fn test_missing_version_without_a_parse_error_is_an_error() {
+        let json = br#"{"title":"Feed"}"#;
+        assert!(parse_json_feed_with_limits(json, ParserLimits::default()).is_err());
     }
 
     #[test]

@@ -61,6 +61,8 @@ related:
 - [x] T041: Bound Atom xhtml by depth and length while reading (FR-022) (#643)
 - [x] T042: RSS 1.0 nesting overflow sets `bozo` and resynchronises instead of `Err` (FR-023) (#654)
 - [x] T043: Pre-reserve `min(max_entries, data_len / 1024)` entries in all four parsers (NFR-PERF-002) (#591); partial: RSS (61.3 MB) and Atom (49.1 MB) peaks at 9000 entries stay above the pre-#574 RSS 40.6 MB, JSON Feed meets its target
+- [x] T044: Keep bare `&` in text with `bozo` (FR-006) (#662)
+- [x] T045: Resync after `SyntaxError`, implied-end second pass, nested `textInput` (FR-023) (#663)
 
 ## Open
 

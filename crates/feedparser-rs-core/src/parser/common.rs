@@ -2101,7 +2101,7 @@ mod tests {
 
     #[test]
     fn test_skip_element_returns_the_xml_error_inside_the_element() {
-        let (result, _, _) = skip_after_first_start(b"<a><b>x & y</b></a>");
+        let (result, _, _) = skip_after_first_start(b"<a><b>x</b></");
         assert!(matches!(result, Err(FeedError::XmlError(_))), "{result:?}");
     }
 

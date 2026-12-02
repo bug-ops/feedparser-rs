@@ -620,8 +620,8 @@ pub struct FeedMeta {
     pub skipdays: Vec<String>,
     /// Custom JSON Feed extension objects captured from the feed's top level
     /// (underscore-prefixed keys). Only populated by the JSON Feed parser;
-    /// empty for RSS/Atom feeds. Only the feed-root scope is captured, not
-    /// nested scopes like `authors[]`/`hubs[]`.
+    /// empty for RSS/Atom feeds. This is the feed-root scope; `authors[]`,
+    /// `hubs[]` and `attachments[]` entries carry their own `jsonExtensions`.
     ///
     /// Values are sanitized for safe JS exposure: nested `__proto__`/`constructor`/
     /// `prototype` object keys are dropped (see `sanitize_json_extension_value`),
@@ -1070,6 +1070,11 @@ pub struct Link {
     /// Parsed thr:updated as milliseconds since epoch
     #[napi(js_name = "thrUpdatedParsed")]
     pub thr_updated_parsed: Option<f64>,
+    /// Custom JSON Feed extension keys captured on this `hubs[]` entry
+    /// (underscore-prefixed); empty for XML feeds. Sanitized like
+    /// `FeedMeta.jsonExtensions`.
+    #[napi(js_name = "jsonExtensions")]
+    pub json_extensions: HashMap<String, Value>,
 }
 
 impl From<CoreLink> for Link {
@@ -1084,6 +1089,7 @@ impl From<CoreLink> for Link {
             thr_count: core.thr_count,
             thr_updated: core.thr_updated.map(timestamp_to_rfc3339),
             thr_updated_parsed: core.thr_updated.map(timestamp_millis_f64),
+            json_extensions: sanitize_json_extensions(core.json_extensions),
         }
     }
 }
@@ -1099,6 +1105,11 @@ pub struct Person {
     pub href: Option<String>,
     /// Person's avatar image URL (JSON Feed only)
     pub avatar: Option<String>,
+    /// Custom JSON Feed extension keys captured on this `authors[]` entry
+    /// (underscore-prefixed); empty for XML feeds. Sanitized like
+    /// `FeedMeta.jsonExtensions`.
+    #[napi(js_name = "jsonExtensions")]
+    pub json_extensions: HashMap<String, Value>,
 }
 
 impl From<CorePerson> for Person {
@@ -1108,6 +1119,7 @@ impl From<CorePerson> for Person {
             email: core.email.map(core::Email::into_inner),
             href: core.uri,
             avatar: core.avatar,
+            json_extensions: sanitize_json_extensions(core.json_extensions),
         }
     }
 }
@@ -1232,6 +1244,11 @@ pub struct Enclosure {
     pub title: Option<String>,
     /// Duration in seconds as raw string (JSON Feed `duration_in_seconds`)
     pub duration: Option<String>,
+    /// Custom JSON Feed extension keys captured on this `attachments[]` entry
+    /// (underscore-prefixed); empty for XML feeds. Sanitized like
+    /// `FeedMeta.jsonExtensions`.
+    #[napi(js_name = "jsonExtensions")]
+    pub json_extensions: HashMap<String, Value>,
 }
 
 impl From<CoreEnclosure> for Enclosure {
@@ -1242,6 +1259,7 @@ impl From<CoreEnclosure> for Enclosure {
             enclosure_type: core.enclosure_type.map(|t| t.to_string()),
             title: core.title,
             duration: core.duration,
+            json_extensions: sanitize_json_extensions(core.json_extensions),
         }
     }
 }

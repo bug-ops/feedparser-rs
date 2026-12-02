@@ -14,11 +14,11 @@ High-performance RSS/Atom/JSON Feed parser written in Rust, with Python and Node
 ## Features
 
 - **Multi-format support** -- RSS 0.9x, 1.0, 2.0 / Atom 0.3, 1.0 / JSON Feed 1.0, 1.1
-- **Tolerant parsing** -- Handles malformed feeds gracefully with the `bozo` flag pattern, propagated at both feed and entry level
+- **Tolerant parsing** -- Handles malformed feeds gracefully with the `bozo` flag pattern, propagated at both feed and entry level; recovers items after a bare `&`, an unclosed element or truncated JSON Feed
 - **HTML sanitization** -- HTML-bearing fields (titles, summaries, `content:encoded`, etc.) are sanitized by default to strip dangerous markup; opt out per-call for fully-trusted sources
 - **HTTP fetching** -- Built-in URL fetching with compression (gzip, deflate, brotli) and conditional GET (ETag/Last-Modified)
 - **Podcast support** -- iTunes and Podcast 2.0 namespace extensions, including `podcast:value`/`valueTimeSplit` (feed- and item-level), `podcast:chat`, and `podcast:podping`
-- **JSON Feed extension objects** -- generic capture of spec-sanctioned underscore-prefixed custom objects (e.g. `_cast`) at feed- and item-level, exposed as `json_extensions`
+- **JSON Feed extension objects** -- generic capture of spec-sanctioned underscore-prefixed custom objects (e.g. `_cast`) at feed- and item-level and on authors, attachments and hubs, exposed as `json_extensions`
 - **Security** -- DoS protection via `ParserLimits` (including per-collection limits), SSRF protection, input size validation, bounded HTTP response bodies
 - **Multi-language bindings** -- Native Python (PyO3) and Node.js (napi-rs) bindings
 - **feedparser drop-in** -- Dict-style access, field aliases, same API patterns as Python feedparser

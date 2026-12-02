@@ -83,7 +83,8 @@ the variant: `ERR_HTTP_STATUS` (`status`, `url`), `ERR_BLOCKED_ADDRESS`, `ERR_TO
 
 ### FR-007
 
-WHEN `json_extensions` values are exposed THE SYSTEM SHALL drop nested `__proto__`,
+WHEN `json_extensions` values are exposed, on feed, entry and (as `jsonExtensions`) `Person`, `Link`
+and `Enclosure` (#659), THE SYSTEM SHALL drop nested `__proto__`,
 `constructor` and `prototype` keys and return unsigned integers above `u32::MAX` as strings.
 
 **Priority**: must

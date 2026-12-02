@@ -30,6 +30,7 @@ related:
 - [x] T012: `Entry.image` (FR-009) (#635)
 - [x] T013: Linux gnu binaries built for glibc 2.17 with a release gate (NFR-POR-001) (#648)
 - [x] T014: Build without the `http` feature; `index.d.ts` limit docs without snake_case names (#568, #646)
+- [x] T015: `jsonExtensions` on `Person`, `Link`, `Enclosure` (FR-007) (#659)
 
 ## See Also
 

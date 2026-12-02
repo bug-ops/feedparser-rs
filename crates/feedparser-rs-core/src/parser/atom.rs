@@ -26,7 +26,7 @@ use super::common::{
     read_prose_str, read_text, read_text_str, read_xhtml_content, skip_element, skip_to_end,
     skip_to_end_qualified, text_construct_from_content,
 };
-use super::context::{EntryCtx, XmlCtx, XmlReader};
+use super::context::{EntryCtx, ItemName, ItemScope, XmlCtx, XmlReader, parse_with_implied_ends};
 use super::itunes::{
     apply_itunes_entry_promotions, apply_itunes_feed_promotions, parse_feed_itunes,
     parse_item_itunes,
@@ -107,11 +107,29 @@ pub fn parse_atom10_with_options(
         .check_feed_size(data.len())
         .map_err(|e| FeedError::InvalidFormat(e.to_string()))?;
 
-    let mut reader = XmlReader::with_limits(data, &limits);
+    let scope = ItemScope {
+        item: "entry",
+        naming: ItemName::Qualified,
+        container: "feed",
+        barrier: None,
+    };
+    Ok(parse_with_implied_ends(scope, |implied| {
+        parse_atom10_pass(data, &limits, resolve_relative_uris, implied)
+    }))
+}
+
+/// One parsing pass; also reports whether the reader had to resynchronise.
+fn parse_atom10_pass(
+    data: &[u8],
+    limits: &ParserLimits,
+    resolve_relative_uris: bool,
+    implied: Option<ItemScope>,
+) -> (ParsedFeed, bool) {
+    let mut reader = XmlReader::with_limits(data, limits).with_implied_ends(implied);
 
     let mut feed = init_feed(FeedVersion::Atom10);
     feed.entries
-        .reserve(entry_capacity_hint(data.len(), &limits));
+        .reserve(entry_capacity_hint(data.len(), limits));
     let mut buf = Vec::with_capacity(EVENT_BUFFER_CAPACITY);
     let mut depth: usize = 1;
     let mut base_ctx = BaseUrlContext::new().with_resolve(resolve_relative_uris);
@@ -130,7 +148,7 @@ pub fn parse_atom10_with_options(
                     feed.feed.language = Some(lang.as_str().into());
                 }
 
-                extract_namespaces(&e, &mut feed, &limits);
+                extract_namespaces(&e, &mut feed, limits);
 
                 // Use populated namespaces map to detect Atom 0.3 (avoids re-iterating attributes)
                 if feed
@@ -146,7 +164,7 @@ pub fn parse_atom10_with_options(
                 if let Err(e) = parse_feed_element(
                     &mut reader,
                     &mut feed,
-                    &limits,
+                    limits,
                     &mut depth,
                     &base_ctx,
                     feed_lang.as_deref(),
@@ -186,7 +204,7 @@ pub fn parse_atom10_with_options(
 
     reader.report_defects(&mut feed);
 
-    Ok(feed)
+    (feed, reader.resynced())
 }
 
 /// RFC 4287 §4.1.2: entries with no authors inherit feed-level authors, unless that
@@ -1867,11 +1885,12 @@ mod tests {
         let xml = br#"<?xml version="1.0"?>
         <feed xmlns="http://www.w3.org/2005/Atom">
             <title>REAL FEED TITLE</title>
-            <entry><summary>E & S</summary><title>ENTRY TITLE</title><id>entry1</id></entry>
+            <entry><x><y><z/></y></x><title>ENTRY TITLE</title><id>entry1</id></entry>
             <entry><title>Entry Two OK</title><id>entry2</id></entry>
         </feed>"#;
 
-        let feed = parse_atom10(xml).unwrap();
+        let limits = ParserLimits::default().with_max_nesting_depth(4);
+        let feed = parse_atom10_with_limits(xml, limits).unwrap();
         assert!(feed.bozo);
         assert_eq!(feed.feed.title.as_deref(), Some("REAL FEED TITLE"));
         assert_eq!(feed.entries.len(), 1);

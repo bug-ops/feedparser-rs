@@ -31,6 +31,10 @@ pub(super) struct Projected {
     pub(super) entries: Vec<Entry>,
     /// Whether the last `items` member held more than `max_entries` elements.
     pub(super) entries_over_limit: bool,
+    /// Whether an item `id` was present with a type that cannot be an identifier.
+    pub(super) mistyped_item_id: bool,
+    /// The error that ended the walk early; the members read before it are kept.
+    pub(super) error: Option<serde_json::Error>,
     /// Share of the extension budget held by `entries`.
     entries_memory: Memory,
 }
@@ -44,7 +48,10 @@ struct Context<'a> {
 }
 
 /// Reads `data`, keeping only what the parser uses. A non-object root yields no members.
-pub(super) fn project(data: &[u8], limits: &ParserLimits) -> serde_json::Result<Projected> {
+///
+/// A syntax or validation error stops the walk but keeps everything read before it
+/// (feed members and the complete leading items); the error is stored in [`Projected::error`].
+pub(super) fn project(data: &[u8], limits: &ParserLimits) -> Projected {
     let mut de = serde_json::Deserializer::from_slice(data);
     let extension_memory = MemoryBudget::new(limits);
     let context = Context {
@@ -52,9 +59,18 @@ pub(super) fn project(data: &[u8], limits: &ParserLimits) -> serde_json::Result<
         entries_hint: entry_capacity_hint(data.len(), limits),
         extension_memory: &extension_memory,
     };
-    let projected = Walk(Root(context)).deserialize(&mut de)?;
-    de.end()?;
-    Ok(projected)
+    let mut projected = Projected::default();
+    let mut members = Members::default();
+    let walked = Walk(Root {
+        context,
+        projected: &mut projected,
+        members: &mut members,
+    })
+    .deserialize(&mut de)
+    .and_then(|()| de.end());
+    projected.fields = std::mem::take(&mut members.object);
+    projected.error = walked.err();
+    projected
 }
 
 /// A JSON scalar that has not been copied yet.
@@ -207,10 +223,24 @@ enum Shape {
     Text,
     /// Identifier, URL, date, type or non-string scalar; dropped past the length limit.
     Token,
+    /// An item `id`: a number is kept, a container reads as an empty one of its kind so that
+    /// it stays distinguishable from `null` and from an over-long string, which read as absent.
+    Id,
     /// The feed `version`, exempt from the limit so a tight one cannot reject the feed.
     Version,
     Object(ObjectKind),
     Array(ArrayKind),
+}
+
+impl Shape {
+    /// The stored value of a container where this shape expects a scalar.
+    fn collapsed(self, container: Value) -> Value {
+        if matches!(self, Self::Id) {
+            container
+        } else {
+            Value::Null
+        }
+    }
 }
 
 /// How a read member is stored.
@@ -238,12 +268,13 @@ impl ObjectKind {
             )
             | (
                 Self::Item,
-                "id" | "url" | "external_url" | "image" | "banner_image" | "date_published"
+                "url" | "external_url" | "image" | "banner_image" | "date_published"
                 | "date_modified" | "language",
             )
             | (Self::Author, "url" | "avatar")
             | (Self::Attachment, "url" | "mime_type" | "size_in_bytes" | "duration_in_seconds")
             | (Self::Hub, "url" | "type") => Shape::Token,
+            (Self::Item, "id") => Shape::Id,
             (Self::Feed | Self::Item, "authors") => Shape::Array(ArrayKind::Authors),
             (Self::Feed | Self::Item, "author") => Shape::Object(Self::Author),
             (Self::Feed, "hubs") => Shape::Array(ArrayKind::Hubs),
@@ -381,7 +412,7 @@ impl<'de> Projection<'de> for Field<'_> {
         let value = match (self.shape, scalar) {
             (Shape::Object(_) | Shape::Array(_), _) => Value::Null,
             (Shape::Text, Scalar::Str(v)) => truncate_to_length(v, max_len).into(),
-            (Shape::Token, Scalar::Str(v)) if v.len() > max_len => Value::Null,
+            (Shape::Token | Shape::Id, Scalar::Str(v)) if v.len() > max_len => Value::Null,
             (Shape::Version, Scalar::Str(v)) => truncate_to_length(v, MAX_VERSION_LEN).into(),
             _ => scalar.into(),
         };
@@ -390,7 +421,12 @@ impl<'de> Projection<'de> for Field<'_> {
 
     fn seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Pruned, A::Error> {
         let Shape::Array(kind) = self.shape else {
-            return Skip.seq(seq).map(|()| Pruned::default());
+            return Skip.seq(seq).map(|()| {
+                (
+                    self.shape.collapsed(Value::Array(Vec::new())),
+                    Memory::default(),
+                )
+            });
         };
         let element = Self {
             shape: kind.element(),
@@ -422,7 +458,12 @@ impl<'de> Projection<'de> for Field<'_> {
 
     fn map<A: MapAccess<'de>>(self, map: A) -> Result<Pruned, A::Error> {
         let Shape::Object(kind) = self.shape else {
-            return Skip.map(map).map(|()| Pruned::default());
+            return Skip.map(map).map(|()| {
+                (
+                    self.shape.collapsed(Value::Object(Map::new())),
+                    Memory::default(),
+                )
+            });
         };
         let read = read_object(map, kind, self.context)?;
         let memory = read.memory();
@@ -462,12 +503,13 @@ impl<'de> Projection<'de> for Items<'_> {
                 return Ok(());
             };
             self.projected.entries_memory += read.memory();
-            let entry = parse_item(
+            let item = parse_item(
                 &Value::Object(read.object),
                 read.extensions.into_map(),
                 limits,
             );
-            self.projected.entries.push(entry);
+            self.projected.mistyped_item_id |= item.id_is_mistyped;
+            self.projected.entries.push(item.entry);
         }
         while seq.next_element_seed(Walk(Skip))?.is_some() {
             self.projected.entries_over_limit = true;
@@ -482,15 +524,23 @@ enum RootKey {
     Unused,
 }
 
-struct Root<'l>(Context<'l>);
+/// Walks the feed object, writing into accumulators the caller owns so that an error
+/// part-way through does not discard what was already read.
+struct Root<'a> {
+    context: Context<'a>,
+    projected: &'a mut Projected,
+    members: &'a mut Members,
+}
 
 impl<'de> Projection<'de> for Root<'_> {
-    type Output = Projected;
+    type Output = ();
 
-    fn map<A: MapAccess<'de>>(self, mut map: A) -> Result<Projected, A::Error> {
-        let context = self.0;
-        let mut projected = Projected::default();
-        let mut members = Members::default();
+    fn map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
+        let Self {
+            context,
+            projected,
+            members,
+        } = self;
         while let Some(key) = map.next_key_seed(Key(|key: &str| {
             if key == "items" {
                 return RootKey::Items;
@@ -506,12 +556,10 @@ impl<'de> Projection<'de> for Root<'_> {
                     // A later `items` replaces an earlier one.
                     projected.entries.clear();
                     projected.entries_over_limit = false;
+                    projected.mistyped_item_id = false;
                     let replaced = std::mem::take(&mut projected.entries_memory);
                     context.extension_memory.release(replaced);
-                    map.next_value_seed(Walk(Items {
-                        context,
-                        projected: &mut projected,
-                    }))?;
+                    map.next_value_seed(Walk(Items { context, projected }))?;
                 }
                 RootKey::Member(key, Member::Typed(shape)) => {
                     let field = map.next_value_seed(Walk(Field { shape, context }))?;
@@ -526,8 +574,7 @@ impl<'de> Projection<'de> for Root<'_> {
                 RootKey::Unused => map.next_value_seed(Walk(Skip))?,
             }
         }
-        projected.fields = members.object;
-        Ok(projected)
+        Ok(())
     }
 }
 
@@ -552,8 +599,7 @@ mod tests {
         let projected = project(
             br#"{"x":[1,2],"title":[1,2],"author":3,"hubs":{"url":"h"},"items":[]}"#,
             &ParserLimits::default(),
-        )
-        .unwrap_or_default();
+        );
         assert_eq!(
             Value::Object(projected.fields),
             json!({"title": null, "author": null, "hubs": null})
@@ -566,8 +612,7 @@ mod tests {
             br#"{"hubs":[1,{"url":""},{"url":"a","x":1},{"url":"b"}],
                 "authors":[1,{},{},{"name":"late"},{"name":"later"}]}"#,
             &tight(),
-        )
-        .unwrap_or_default();
+        );
         assert_eq!(
             Value::Object(projected.fields),
             json!({"hubs": [{"url": "a"}], "authors": [{}, {"name": "late"}]})
@@ -576,7 +621,7 @@ mod tests {
 
     #[test]
     fn entries_past_the_limit_are_only_flagged() {
-        let projected = project(br#"{"items":[{},{},{}]}"#, &tight()).unwrap_or_default();
+        let projected = project(br#"{"items":[{},{},{}]}"#, &tight());
         assert_eq!(projected.entries.len(), 1);
         assert!(projected.entries_over_limit);
     }
@@ -592,7 +637,33 @@ mod tests {
             r#"{"items":[]} x"#,
             deep.as_str(),
         ] {
-            assert!(project(data.as_bytes(), &tight()).is_err(), "{data}");
+            assert!(project(data.as_bytes(), &tight()).error.is_some(), "{data}");
         }
+    }
+
+    #[test]
+    fn error_keeps_members_and_complete_items_read_before_it() {
+        let projected = project(
+            br#"{"title":"t","items":[{"id":"a"},{"id":"b"},{"id":"c","title":"#,
+            &ParserLimits::default(),
+        );
+        assert!(projected.error.is_some());
+        assert_eq!(projected.fields.get("title"), Some(&json!("t")));
+        assert_eq!(projected.entries.len(), 2);
+    }
+
+    #[test]
+    fn a_repeated_items_member_resets_the_mistyped_id_flag() {
+        let limits = ParserLimits::default();
+        let projected = project(br#"{"items":[{"id":true}],"items":[{"id":"a"}]}"#, &limits);
+        assert!(!projected.mistyped_item_id);
+        assert_eq!(projected.entries.len(), 1);
+    }
+
+    #[test]
+    fn item_id_of_a_wrong_type_is_flagged() {
+        let limits = ParserLimits::default();
+        assert!(project(br#"{"items":[{"id":{}}]}"#, &limits).mistyped_item_id);
+        assert!(!project(br#"{"items":[{"id":1},{"id":"a"},{}]}"#, &limits).mistyped_item_id);
     }
 }
