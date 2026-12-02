@@ -5,6 +5,7 @@ use feedparser_rs::{
     Source as CoreSource, Tag as CoreTag, TextConstruct as CoreTextConstruct,
     TextInput as CoreTextInput, TextType,
 };
+use pyo3::IntoPyObjectExt;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
 use serde_json::Value;
@@ -239,48 +240,59 @@ impl PyLink {
         )
     }
 
-    fn __getitem__(&self, key: &str) -> PyResult<Option<String>> {
+    /// JSON Feed `_`-prefixed extension keys captured on this `hubs[]` entry
+    /// (always empty for XML feeds).
+    #[getter]
+    fn json_extensions(&self, py: Python<'_>) -> PyResult<Py<PyDict>> {
+        json_extensions_to_py_dict(py, &self.inner.json_extensions)
+    }
+
+    fn __getitem__(&self, py: Python<'_>, key: &str) -> PyResult<Py<PyAny>> {
         match key {
-            "href" => Ok(Some(self.inner.href.to_string())),
-            "rel" => Ok(self.inner.rel.as_deref().map(str::to_owned)),
-            "type" => Ok(self.inner.link_type.as_deref().map(str::to_owned)),
-            "title" => Ok(self.inner.title.as_deref().map(str::to_owned)),
-            "hreflang" => Ok(self.inner.hreflang.as_deref().map(str::to_owned)),
+            "href" => self.inner.href.as_str().into_py_any(py),
+            "rel" => self.inner.rel.as_deref().into_py_any(py),
+            "type" => self.inner.link_type.as_deref().into_py_any(py),
+            "title" => self.inner.title.as_deref().into_py_any(py),
+            "hreflang" => self.inner.hreflang.as_deref().into_py_any(py),
+            "json_extensions" => self.json_extensions(py)?.into_py_any(py),
             _ => Err(pyo3::exceptions::PyKeyError::new_err(key.to_string())),
         }
     }
 
     fn __contains__(&self, key: &str) -> bool {
-        matches!(key, "href" | "rel" | "type" | "title" | "hreflang")
+        matches!(
+            key,
+            "href" | "rel" | "type" | "title" | "hreflang" | "json_extensions"
+        )
     }
 
     #[pyo3(signature = (key, default = None))]
-    fn get(&self, key: &str, default: Option<String>) -> Option<String> {
-        match self.__getitem__(key) {
-            Ok(v) => v.or(default),
-            Err(_) => default,
-        }
+    fn get(&self, py: Python<'_>, key: &str, default: Option<Py<PyAny>>) -> Py<PyAny> {
+        dict_get(py, self.__getitem__(py, key), default)
     }
 
     fn keys(&self) -> Vec<&'static str> {
-        vec!["href", "rel", "type", "title", "hreflang"]
-    }
-
-    fn values(&self) -> Vec<Option<String>> {
         vec![
-            Some(self.inner.href.to_string()),
-            self.inner.rel.as_deref().map(str::to_owned),
-            self.inner.link_type.as_deref().map(str::to_owned),
-            self.inner.title.as_deref().map(str::to_owned),
-            self.inner.hreflang.as_deref().map(str::to_owned),
+            "href",
+            "rel",
+            "type",
+            "title",
+            "hreflang",
+            "json_extensions",
         ]
     }
 
-    fn items(&self) -> Vec<(String, Option<String>)> {
+    fn values(&self, py: Python<'_>) -> PyResult<Vec<Py<PyAny>>> {
         self.keys()
             .into_iter()
-            .zip(self.values())
-            .map(|(k, v)| (k.to_string(), v))
+            .map(|key| self.__getitem__(py, key))
+            .collect()
+    }
+
+    fn items(&self, py: Python<'_>) -> PyResult<Vec<(String, Py<PyAny>)>> {
+        self.keys()
+            .into_iter()
+            .map(|key| Ok((key.to_string(), self.__getitem__(py, key)?)))
             .collect()
     }
 }
@@ -323,46 +335,51 @@ impl PyPerson {
         self.inner.avatar.as_deref()
     }
 
-    fn __getitem__(&self, key: &str) -> PyResult<Option<String>> {
+    /// JSON Feed `_`-prefixed extension keys captured on this `authors[]` entry
+    /// (always empty for XML feeds).
+    #[getter]
+    fn json_extensions(&self, py: Python<'_>) -> PyResult<Py<PyDict>> {
+        json_extensions_to_py_dict(py, &self.inner.json_extensions)
+    }
+
+    fn __getitem__(&self, py: Python<'_>, key: &str) -> PyResult<Py<PyAny>> {
         match key {
-            "name" => Ok(self.inner.name.as_deref().map(str::to_owned)),
-            "email" => Ok(self.inner.email.as_deref().map(str::to_owned)),
-            "href" => Ok(self.inner.uri.as_deref().map(str::to_owned)),
-            "avatar" => Ok(self.inner.avatar.clone()),
+            "name" => self.inner.name.as_deref().into_py_any(py),
+            "email" => self.inner.email.as_deref().into_py_any(py),
+            "href" => self.inner.uri.as_deref().into_py_any(py),
+            "avatar" => self.inner.avatar.as_deref().into_py_any(py),
+            "json_extensions" => self.json_extensions(py)?.into_py_any(py),
             _ => Err(pyo3::exceptions::PyKeyError::new_err(key.to_string())),
         }
     }
 
     fn __contains__(&self, key: &str) -> bool {
-        matches!(key, "name" | "email" | "href" | "avatar")
+        matches!(
+            key,
+            "name" | "email" | "href" | "avatar" | "json_extensions"
+        )
     }
 
     #[pyo3(signature = (key, default = None))]
-    fn get(&self, key: &str, default: Option<String>) -> Option<String> {
-        match self.__getitem__(key) {
-            Ok(v) => v.or(default),
-            Err(_) => default,
-        }
+    fn get(&self, py: Python<'_>, key: &str, default: Option<Py<PyAny>>) -> Py<PyAny> {
+        dict_get(py, self.__getitem__(py, key), default)
     }
 
     fn keys(&self) -> Vec<&'static str> {
-        vec!["name", "email", "href", "avatar"]
+        vec!["name", "email", "href", "avatar", "json_extensions"]
     }
 
-    fn values(&self) -> Vec<Option<String>> {
-        vec![
-            self.inner.name.as_deref().map(str::to_owned),
-            self.inner.email.as_deref().map(str::to_owned),
-            self.inner.uri.as_deref().map(str::to_owned),
-            self.inner.avatar.clone(),
-        ]
-    }
-
-    fn items(&self) -> Vec<(String, Option<String>)> {
+    fn values(&self, py: Python<'_>) -> PyResult<Vec<Py<PyAny>>> {
         self.keys()
             .into_iter()
-            .zip(self.values())
-            .map(|(k, v)| (k.to_string(), v))
+            .map(|key| self.__getitem__(py, key))
+            .collect()
+    }
+
+    fn items(&self, py: Python<'_>) -> PyResult<Vec<(String, Py<PyAny>)>> {
+        self.keys()
+            .into_iter()
+            .map(|key| Ok((key.to_string(), self.__getitem__(py, key)?)))
             .collect()
     }
 
@@ -668,48 +685,59 @@ impl PyEnclosure {
         )
     }
 
-    fn __getitem__(&self, key: &str) -> PyResult<Option<String>> {
+    /// JSON Feed `_`-prefixed extension keys captured on this `attachments[]`
+    /// entry (always empty for XML feeds).
+    #[getter]
+    fn json_extensions(&self, py: Python<'_>) -> PyResult<Py<PyDict>> {
+        json_extensions_to_py_dict(py, &self.inner.json_extensions)
+    }
+
+    fn __getitem__(&self, py: Python<'_>, key: &str) -> PyResult<Py<PyAny>> {
         match key {
-            "href" => Ok(Some(self.inner.url.to_string())),
-            "type" => Ok(self.inner.enclosure_type.as_deref().map(str::to_owned)),
-            "length" => Ok(self.inner.length.clone()),
-            "title" => Ok(self.inner.title.clone()),
-            "duration" => Ok(self.inner.duration.clone()),
+            "href" => self.inner.url.as_str().into_py_any(py),
+            "type" => self.inner.enclosure_type.as_deref().into_py_any(py),
+            "length" => self.inner.length.as_deref().into_py_any(py),
+            "title" => self.inner.title.as_deref().into_py_any(py),
+            "duration" => self.inner.duration.as_deref().into_py_any(py),
+            "json_extensions" => self.json_extensions(py)?.into_py_any(py),
             _ => Err(pyo3::exceptions::PyKeyError::new_err(key.to_string())),
         }
     }
 
     fn __contains__(&self, key: &str) -> bool {
-        matches!(key, "href" | "type" | "length" | "title" | "duration")
+        matches!(
+            key,
+            "href" | "type" | "length" | "title" | "duration" | "json_extensions"
+        )
     }
 
     #[pyo3(signature = (key, default = None))]
-    fn get(&self, key: &str, default: Option<String>) -> Option<String> {
-        match self.__getitem__(key) {
-            Ok(v) => v.or(default),
-            Err(_) => default,
-        }
+    fn get(&self, py: Python<'_>, key: &str, default: Option<Py<PyAny>>) -> Py<PyAny> {
+        dict_get(py, self.__getitem__(py, key), default)
     }
 
     fn keys(&self) -> Vec<&'static str> {
-        vec!["href", "type", "length", "title", "duration"]
-    }
-
-    fn values(&self) -> Vec<Option<String>> {
         vec![
-            Some(self.inner.url.to_string()),
-            self.inner.enclosure_type.as_deref().map(str::to_owned),
-            self.inner.length.clone(),
-            self.inner.title.clone(),
-            self.inner.duration.clone(),
+            "href",
+            "type",
+            "length",
+            "title",
+            "duration",
+            "json_extensions",
         ]
     }
 
-    fn items(&self) -> Vec<(String, Option<String>)> {
+    fn values(&self, py: Python<'_>) -> PyResult<Vec<Py<PyAny>>> {
         self.keys()
             .into_iter()
-            .zip(self.values())
-            .map(|(k, v)| (k.to_string(), v))
+            .map(|key| self.__getitem__(py, key))
+            .collect()
+    }
+
+    fn items(&self, py: Python<'_>) -> PyResult<Vec<(String, Py<PyAny>)>> {
+        self.keys()
+            .into_iter()
+            .map(|key| Ok((key.to_string(), self.__getitem__(py, key)?)))
             .collect()
     }
 }

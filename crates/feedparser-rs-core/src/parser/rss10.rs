@@ -26,7 +26,7 @@ use super::common::{
     read_child_event, read_dc_text, read_prose, read_prose_str, read_text, read_text_str,
     skip_element, skip_to_end_qualified,
 };
-use super::context::{EntryCtx, XmlCtx, XmlReader};
+use super::context::{EntryCtx, ItemName, ItemScope, XmlCtx, XmlReader, parse_with_implied_ends};
 use super::media::parse_feed_media;
 use super::rss::{handle_channel_podcast, handle_item_podcast, parse_item_ns_text};
 
@@ -105,18 +105,36 @@ pub fn parse_rss10_with_options(
         .check_feed_size(data.len())
         .map_err(|e| FeedError::InvalidFormat(e.to_string()))?;
 
-    let mut reader = XmlReader::with_limits(data, &limits);
+    let scope = ItemScope {
+        item: "item",
+        naming: ItemName::Local,
+        container: "RDF",
+        barrier: Some("channel"),
+    };
+    Ok(parse_with_implied_ends(scope, |implied| {
+        parse_rss10_pass(data, &limits, resolve_relative_uris, implied)
+    }))
+}
+
+/// One parsing pass; also reports whether the reader had to resynchronise.
+fn parse_rss10_pass(
+    data: &[u8],
+    limits: &ParserLimits,
+    resolve_relative_uris: bool,
+    implied: Option<ItemScope>,
+) -> (ParsedFeed, bool) {
+    let mut reader = XmlReader::with_limits(data, limits).with_implied_ends(implied);
 
     let mut feed = init_feed(FeedVersion::Rss10);
     feed.entries
-        .reserve(entry_capacity_hint(data.len(), &limits));
+        .reserve(entry_capacity_hint(data.len(), limits));
     let mut buf = Vec::with_capacity(EVENT_BUFFER_CAPACITY);
     let mut depth: usize = 1;
     let mut ctx = RdfCtx {
         xml: XmlCtx {
             reader: &mut reader,
             buf: &mut buf,
-            limits: &limits,
+            limits,
         },
         base: BaseUrlContext::new().with_resolve(resolve_relative_uris),
         lang: None,
@@ -163,7 +181,7 @@ pub fn parse_rss10_with_options(
         feed.feed.language = root_lang.map(Into::into);
     }
 
-    Ok(feed)
+    (feed, reader.resynced())
 }
 
 /// Dispatch a single RDF root child element (`channel`, `item`, `image`, `textinput`,

@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - UTF-32LE/BE decoding for BOM-marked documents (#556, #597)
 - BOM-less UTF-32LE/BE documents are sniffed by their leading `<` and decoded (#590, #661)
 - JSON Feed `_`-prefixed extension members inside `authors`, `attachments` and `hubs` are captured under the existing caps, in the new `json_extensions` field of `Person`, `Enclosure` and `Link` (#623, #661)
+- Python and Node.js `json_extensions` on `Person`, `Enclosure` and `Link`; the Python `keys()` of these types now always lists `json_extensions` (#659, #676)
 - Podcast 2.0 elements in Atom and RSS 1.0 feeds (#557, #597)
 - `FeedHttpClient::with_max_body_size` (#553, #597)
 - Specification set for all crates in the root `specs/` folder, now the only location for specifications ([#560](https://github.com/bug-ops/feedparser-rs/pull/560))
@@ -44,6 +45,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking**: Python `keys()`, `values()`, `items()` and `in` of `Person`, `Link` and `Enclosure` always include `json_extensions`, and the Node.js `Person`, `Link` and `Enclosure` types require `jsonExtensions` (#659, #676)
 - **Breaking**: `Enclosure` derives `Default` and `Enclosure::new` is no longer `const` (#623, #661)
 - Entry vector pre-reservation is bounded by `max_entries` and the input size, lowering peak memory for large feeds (#591, #661)
 - **Breaking**: `ParsedFeed::check_entry_limit` is removed (#624, #638, #658)
@@ -87,6 +89,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A bare `&` in RSS 2.0, RSS 1.0 and Atom text keeps the item and the channel title, sets `bozo` and preserves the `&` (#662, #676)
+- An unclosed unknown element in the channel, a broken CDATA opener or a corrupted tag byte no longer swallows the following items (#663, #676)
+- A numeric JSON Feed item `id` is kept as a string; a bool, array, object or lossy number (such as `1e22`) sets `bozo`, and `null` is read as absent (#665, #676)
+- A nested `<textInput>` no longer ends parsing early and overwrites the channel title, subtitle and link (#676)
+- A truncated or corrupted JSON Feed keeps its metadata and complete leading items and sets `bozo` (#664, #676)
 - RSS 1.0 records `bozo` and resyncs when the nesting depth is exceeded while skipping an element or an over-limit item, instead of returning an error (#654, #661)
 - Nested `itunes:category` keeps every subcategory as a tag, and a category without `text` keeps its nested categories (#655, #656, #661)
 - Podcast funding and soundbite text is no longer cut at the first child element (#622, #658)

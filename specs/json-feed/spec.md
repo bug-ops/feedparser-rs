@@ -60,7 +60,7 @@ to a `self` link; `description` to `subtitle`; `icon`; `favicon` to `logo`; `aut
 
 ### FR-003
 
-WHEN parsing items THE SYSTEM SHALL map: `id`; `url` to `link`; `external_url` to
+WHEN parsing items THE SYSTEM SHALL map: `id` (FR-014); `url` to `link`; `external_url` to
 `external_url` and a `related` link; `title`; `content_html` and `content_text` to content
 blocks typed `text/html` and `text/plain`; `summary`; `image` to an `enclosure` link (`image/*`) and, when non-blank (trimmed), to `Entry.image` (#635);
 `banner_image` to a `banner` link; `date_published`, `date_modified` (parsed and raw);
@@ -185,6 +185,25 @@ entries that inherit them (FR-004) (#623).
 
 **Priority**: must
 
+### FR-014
+
+WHEN an item `id` is a string THE SYSTEM SHALL keep it. WHEN it is an i64, u64 or finite f64 THE
+SYSTEM SHALL stringify it. WHEN it is `null`, or a string over `max_text_length`, THE SYSTEM SHALL
+read it as absent without `bozo`. WHEN it is a bool, array or object, or a number that loses
+digits (non-finite, or an integral f64 of magnitude at least 2^53, including `1e22`) THE SYSTEM
+SHALL set `id` to `None` and `bozo` with "JSON Feed item id has an unsupported type" (#665).
+
+**Priority**: must
+
+### FR-015
+
+WHEN a JSON Feed document is truncated or corrupted after the `version` member THE SYSTEM SHALL
+keep the metadata and the complete leading items read so far, set `bozo` with a "JSON parse error"
+message (set last, so it wins), report version `Unknown` when `version` was not yet read, and still
+apply the limits (#664). FR-001 holds only when nothing was read.
+
+**Priority**: must
+
 ## 4. Non-Functional Requirements
 
 ### NFR-REL-001
@@ -219,9 +238,11 @@ the per-document memory budget (FR-007).
 | Dense value within the size bound but over the node bound | Dropped, no `bozo` (FR-007) |
 | Kept extensions exhaust `max_json_extension_memory_bytes` | Later values that do not fit are dropped, no `bozo` (FR-007) |
 | `id` or `url` over `max_text_length` | Field absent, item kept (FR-012) |
+| `id` is `null` | Absent, no `bozo` (FR-014) |
+| `id` is bool, array, object or a lossy number | `id` None, `bozo` (FR-014) |
 | Custom `_` members inside `authors`, `attachments`, `hubs` | Captured in the object's `json_extensions` (FR-013); not copied to inheriting entries |
 | Unparseable date | Parsed value absent, raw string kept, no `bozo` |
-| Truncated or malformed JSON after a valid `version` | Reported as JSON Feed by detection; parsing gives `bozo`, "JSON parse error: ...", no entries |
+| Truncated or malformed JSON after a valid `version` | Reported as JSON Feed by detection; parsing gives `bozo` "JSON parse error: ..." with the metadata and complete leading items kept (FR-015) |
 | Input over `max_feed_size_bytes` | `Err(InvalidFormat)` ([[core-parsing/spec]] FR-014) |
 
 ## 7. Success Criteria
@@ -229,7 +250,7 @@ the per-document memory budget (FR-007).
 | ID | Metric | Target |
 |----|--------|--------|
 | SC-001 | JSON Feed fixtures in `tests/fixtures/json/` | parse as expected |
-| SC-002 | `test_acceptance_detection_decoding.rs`, `test_acceptance_collection_limits.rs`, `test_acceptance_inheritance_bounds.rs`, `test_json_extension_memory.rs`, `test_json_nested_extensions.rs` | pass |
+| SC-002 | `test_acceptance_detection_decoding.rs`, `test_acceptance_collection_limits.rs`, `test_acceptance_inheritance_bounds.rs`, `test_json_extension_memory.rs`, `test_json_nested_extensions.rs`, `test_664_json_truncated.rs`, `test_665_json_numeric_id.rs` | pass |
 
 ## 8. Agent Boundaries
 
@@ -244,6 +265,7 @@ the per-document memory budget (FR-007).
 
 ## 9. Known Discrepancies and Open Items
 
+- An integral float id of magnitude at least 2^53 written as a float (for example `1e22`) is treated as lossy; approved by the user via team-lead (#665).
 - The memory estimate is about 1.4 times too low for very short strings (#617).
 - Decoding follows [[text-processing/spec]] FR-001 and FR-002: a header charset is ignored for
   JSON bodies, and JSON content is never read as an XML declaration.

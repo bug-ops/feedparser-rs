@@ -62,6 +62,12 @@ export interface Enclosure {
   title?: string
   /** Duration in seconds as raw string (JSON Feed `duration_in_seconds`) */
   duration?: string
+  /**
+   * Custom JSON Feed extension keys captured on this `attachments[]` entry
+   * (underscore-prefixed); empty for XML feeds. Sanitized like
+   * `FeedMeta.jsonExtensions`.
+   */
+  jsonExtensions: Record<string, any>
 }
 
 /** Feed entry/item */
@@ -308,8 +314,8 @@ export interface FeedMeta {
   /**
    * Custom JSON Feed extension objects captured from the feed's top level
    * (underscore-prefixed keys). Only populated by the JSON Feed parser;
-   * empty for RSS/Atom feeds. Only the feed-root scope is captured, not
-   * nested scopes like `authors[]`/`hubs[]`.
+   * empty for RSS/Atom feeds. This is the feed-root scope; `authors[]`,
+   * `hubs[]` and `attachments[]` entries carry their own `jsonExtensions`.
    *
    * Values are sanitized for safe JS exposure: nested `__proto__`/`constructor`/
    * `prototype` object keys are dropped (see `sanitize_json_extension_value`),
@@ -490,6 +496,12 @@ export interface Link {
   thrUpdated?: string
   /** Parsed thr:updated as milliseconds since epoch */
   thrUpdatedParsed?: number
+  /**
+   * Custom JSON Feed extension keys captured on this `hubs[]` entry
+   * (underscore-prefixed); empty for XML feeds. Sanitized like
+   * `FeedMeta.jsonExtensions`.
+   */
+  jsonExtensions: Record<string, any>
 }
 
 /** Media RSS content */
@@ -1039,6 +1051,12 @@ export interface Person {
   href?: string
   /** Person's avatar image URL (JSON Feed only) */
   avatar?: string
+  /**
+   * Custom JSON Feed extension keys captured on this `authors[]` entry
+   * (underscore-prefixed); empty for XML feeds. Sanitized like
+   * `FeedMeta.jsonExtensions`.
+   */
+  jsonExtensions: Record<string, any>
 }
 
 /** Podcast 2.0 alternate enclosure (podcast:alternateEnclosure) */

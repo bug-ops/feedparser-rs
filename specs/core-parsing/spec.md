@@ -114,6 +114,11 @@ SYSTEM SHALL set `bozo`; text that is read keeps the reference literally. An ear
 affected scope. Only the five XML predefined entities and numeric references are resolved;
 DTD-declared entities are never expanded. Attribute values are outside this requirement.
 
+WHEN the RSS 2.0, RSS 1.0 or Atom parser meets a bare `&` in element text (not a reference) THE
+SYSTEM SHALL keep it literally (it reads `&amp;` after sanitization), keep the item and channel
+titles, and set `bozo` through `Defect::BareAmpersand` ("Bare ampersand in text"). An `&` inside
+CDATA or a comment is untouched and sets nothing (#662).
+
 **Priority**: must
 
 ### FR-007
@@ -338,6 +343,16 @@ WHEN an RSS 1.0 element or entry skip exceeds `max_nesting_depth` (or hits ill-f
 skipping) THE SYSTEM SHALL set `bozo` (the first message wins), drain to the closing tag of the
 skipped element and continue, as RSS 2.0 and Atom do, instead of returning `Err` (#654).
 
+WHEN the XML reader returns a `SyntaxError` THE SYSTEM SHALL recreate the reader from the next `<`
+and continue, at most once per `SyntaxError` kind; a second error of the same kind (for example a
+second broken CDATA) loses the tail of the document (#663). WHEN the first pass resynchronised THE
+SYSTEM SHALL run a second pass that implies end tags before the format's exact item or entry name
+(`item` for RSS 2.0, the local name for RSS 1.0, `entry` for Atom) and SHALL take its result only
+when it has strictly more entries. An item nested below another item (a foreign or xhtml subtree
+inside it) does not trigger an implied close; an item directly inside an unclosed item does.
+WHEN a `<textInput>` is nested inside a `<textInput>` THE SYSTEM SHALL count the nesting so the
+inner end tag does not end the outer element.
+
 **Priority**: must
 
 ### FR-024
@@ -421,6 +436,8 @@ Dates are `jiff::Timestamp` (UTC).
 | xhtml construct without a `div` wrapper, or with content around it | Content kept, `bozo` (FR-022) |
 | Whitespace, comments or whitespace CDATA around the `div` wrapper | Stripped, no `bozo` (FR-022) |
 | Mismatched or stray end tag | Resynchronised, `bozo` (FR-023) |
+| Second `SyntaxError` of the same kind | Tail of the document lost, `bozo` (FR-023) |
+| Bare `&` in RSS 2.0, RSS 1.0 or Atom text | Kept as `&amp;`, titles kept, `bozo` (FR-006) |
 | XML text over `max_text_length` | Truncated, `bozo` (FR-023) |
 | Nesting overflow while skipping an RSS 1.0 element or entry | Resynchronised, `bozo`, no `Err` (FR-023) |
 | `bozo` raised several times | Not uniformly first-wins; some later messages replace earlier ones |
@@ -431,7 +448,7 @@ Dates are `jiff::Timestamp` (UTC).
 |----|--------|--------|
 | SC-001 | Workspace tests and doctests | pass |
 | SC-002 | Well-formed fixtures in `tests/fixtures/` | `bozo=false` |
-| SC-003 | `test_acceptance_detection_decoding.rs`, `test_self_closing_elements.rs`, `test_channel_image_and_keywords.rs`, `test_acceptance_inheritance_bounds.rs`, `test_entity_lang_empty_elements.rs`, `test_nested_text_and_empty_values.rs`, `test_empty_elements_and_xhtml_wrapper.rs`, `test_639_empty_elements.rs`, `test_641_mismatched_end_tags.rs`, `test_642_rss10_channel_qnames.rs` | pass |
+| SC-003 | `test_acceptance_detection_decoding.rs`, `test_self_closing_elements.rs`, `test_channel_image_and_keywords.rs`, `test_acceptance_inheritance_bounds.rs`, `test_entity_lang_empty_elements.rs`, `test_nested_text_and_empty_values.rs`, `test_empty_elements_and_xhtml_wrapper.rs`, `test_639_empty_elements.rs`, `test_641_mismatched_end_tags.rs`, `test_642_rss10_channel_qnames.rs`, `test_662_bare_ampersand.rs`, `test_663_resync_recovery.rs` | pass |
 
 ## 8. Agent Boundaries
 

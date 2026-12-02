@@ -932,5 +932,51 @@ describe('Field Bindings', () => {
       assert.strictEqual(evil.isAdmin, undefined);
       assert.strictEqual(Object.getPrototypeOf(evil), Object.prototype);
     });
+
+    it('should capture extensions on authors, hubs and attachments', () => {
+      const json = `{
+        "version": "https://jsonfeed.org/version/1.1",
+        "title": "Nested",
+        "authors": [{"name": "a", "_x": 1}],
+        "hubs": [{"type": "WebSub", "url": "https://hub.example/", "_h": "hub"}],
+        "items": [{
+          "id": "1",
+          "authors": [{"name": "b", "_y": true}],
+          "attachments": [{"url": "https://e.example/a.mp3", "mime_type": "audio/mpeg", "_a": 7}]
+        }]
+      }`;
+
+      const feed = parse(json);
+      assert.deepStrictEqual(feed.feed.authors[0].jsonExtensions, { _x: 1 });
+      assert.deepStrictEqual(feed.entries[0].authors[0].jsonExtensions, { _y: true });
+      assert.deepStrictEqual(feed.entries[0].enclosures[0].jsonExtensions, { _a: 7 });
+      const hub = feed.feed.links.find((l) => l.rel === 'hub');
+      assert.deepStrictEqual(hub.jsonExtensions, { _h: 'hub' });
+    });
+
+    it('should sanitize nested extension values like feed and entry scopes', () => {
+      const json = `{
+        "version": "https://jsonfeed.org/version/1.1",
+        "title": "Test",
+        "authors": [{"name": "a", "_evil": {"__proto__": {"isAdmin": true}, "ok": 1}, "_big": 4294967296}],
+        "items": []
+      }`;
+
+      const feed = parse(json);
+      const ext = feed.feed.authors[0].jsonExtensions;
+      assert.deepStrictEqual(Object.keys(ext._evil), ['ok']);
+      assert.strictEqual(ext._evil.isAdmin, undefined);
+      assert.strictEqual(ext._big, '4294967296');
+      assert.doesNotThrow(() => JSON.stringify(feed));
+    });
+
+    it('should leave nested jsonExtensions empty for XML feeds', () => {
+      const xml = `<?xml version="1.0"?><rss version="2.0"><channel><title>t</title>
+        <item><title>i</title><enclosure url="https://e.example/a.mp3" length="1" type="audio/mpeg"/></item>
+        </channel></rss>`;
+
+      const feed = parse(xml);
+      assert.deepStrictEqual(feed.entries[0].enclosures[0].jsonExtensions, {});
+    });
   });
 });

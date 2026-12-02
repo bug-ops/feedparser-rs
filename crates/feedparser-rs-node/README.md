@@ -14,7 +14,7 @@ Drop-in replacement for Python's `feedparser` library, offering 10-100x performa
 - **Tolerant**: Handles malformed feeds with bozo flag (like feedparser)
 - **Sanitized by default**: HTML-bearing fields are sanitized against XSS unless explicitly disabled via `parseWithOptions`
 - **Multi-format**: RSS 0.9x/1.0/2.0, Atom 0.3/1.0, JSON Feed 1.0/1.1
-- **JSON Feed extensions**: `_`-prefixed custom objects (e.g. `_cast`) captured as `feed.jsonExtensions`/`entry.jsonExtensions`
+- **JSON Feed extensions**: `_`-prefixed custom objects (e.g. `_cast`) captured as `feed.jsonExtensions`/`entry.jsonExtensions`; authors (`Person`), attachments (`Enclosure`) and hubs (`Link`) carry their own `jsonExtensions`, sanitized the same way
 - **HTTP fetching**: Built-in URL fetching with compression support
 - **TypeScript**: Full TypeScript definitions included
 - **Zero-copy**: Efficient parsing with minimal allocations

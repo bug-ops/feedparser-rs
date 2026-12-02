@@ -130,7 +130,7 @@ fn test_parse_broken_json_after_version_keeps_json_diagnostic() -> Result<()> {
         assert!(feed.bozo, "{data}");
         let message = feed.bozo_exception.unwrap_or_default();
         assert!(message.contains("JSON parse error"), "{data}: {message}");
-        assert_eq!(feed.version.as_str(), "", "{data}");
+        assert_eq!(feed.version.as_str(), "json11", "{data}");
         assert!(feed.entries.is_empty(), "{data}");
     }
     Ok(())

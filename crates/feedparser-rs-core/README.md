@@ -19,7 +19,7 @@ This is the core parsing library that powers the Python and Node.js bindings.
 - **HTTP support**: Fetch feeds from URLs with compression and conditional GET
 - **Podcast support**: iTunes and Podcast 2.0 namespace extensions (Podcast 2.0 in RSS 2.0, RSS 1.0 and Atom, under any prefix bound to its URI)
 - **Namespace extensions**: Dublin Core, Media RSS (`media:title`, `media:description`, `media:content`, `media:thumbnail`, `media:credit`, `media:copyright`, `media:rating`, `media:keywords`), Syndication, GeoRSS, Creative Commons
-- **JSON Feed extension objects**: generic capture of underscore-prefixed custom objects (e.g. `_cast`) at feed- and item-level via `json_extensions`
+- **JSON Feed extension objects**: generic capture of underscore-prefixed custom objects (e.g. `_cast`) at feed- and item-level and on authors, attachments and hubs via `json_extensions`
 - **Well-tested**: 91%+ test coverage with real-world feed fixtures
 
 ## Installation
@@ -199,6 +199,13 @@ assert!(feed.bozo_exception.is_some());
 assert_eq!(feed.feed.title.as_deref(), Some("Broken"));
 # Ok::<(), feedparser_rs::FeedError>(())
 ```
+
+Recovery keeps as much data as possible, and each case sets `bozo = true`:
+
+- A bare `&` in element text stays literal; the item is not dropped.
+- An unclosed unknown element or corrupted markup does not swallow the items that follow.
+- Truncated or corrupted JSON Feed keeps the feed metadata and the complete leading items.
+- A numeric JSON Feed item `id` is kept as a string.
 
 ## Parser Limits
 

@@ -88,7 +88,10 @@ from `feedparser_rs` ([[http-fetching/spec]] FR-008, #634).
 
 ### FR-007
 
-WHEN `json_extensions` is read THE SYSTEM SHALL return native Python values.
+WHEN `json_extensions` is read THE SYSTEM SHALL return native Python values, on feed, entry,
+`Person`, `Link` and `Enclosure` (sanitized like feed and entry). `keys()` of `Person`, `Link` and
+`Enclosure` always lists `json_extensions` last (behaviour change); `values()` and `items()`
+return Python objects (#659).
 
 **Priority**: should
 

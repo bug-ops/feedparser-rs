@@ -297,8 +297,7 @@ mod tests {
     use super::*;
 
     fn captured(document: &str, limits: &ParserLimits) -> HashMap<String, Value> {
-        project(document.as_bytes(), limits)
-            .map_or_default(|projected| projected.extensions.into_map())
+        project(document.as_bytes(), limits).extensions.into_map()
     }
 
     #[test]
@@ -363,7 +362,7 @@ mod tests {
     #[test]
     fn document_budget_is_shared_across_scopes_in_document_order() {
         let document = r#"{"items":[{"_a":1},{"_b":2},{"_c":3}],"_d":4}"#;
-        let projected = project(document.as_bytes(), &budget(2 * NUMBER)).unwrap_or_default();
+        let projected = project(document.as_bytes(), &budget(2 * NUMBER));
         let kept: Vec<_> = projected
             .entries
             .iter()
@@ -513,7 +512,8 @@ mod tests {
             r#"{"_x":[111111,"\ud800"]}"#,
             r#"{"_x":{"long key":1e400}}"#,
         ] {
-            assert!(project(document.as_bytes(), &limits).is_err(), "{document}");
+            let projected = project(document.as_bytes(), &limits);
+            assert!(projected.error.is_some(), "{document}");
         }
     }
 }

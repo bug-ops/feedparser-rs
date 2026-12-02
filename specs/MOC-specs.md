@@ -14,7 +14,7 @@ status: moc
 > Index of the `feedparser-rs` specifications. They describe the behaviour of the code at
 > commit `460bf69` (v0.7.2 plus the unreleased changes) with the
 > `harden-decoding-and-lints`, `feed-correctness-and-limits`, `feed-text-and-language-fixes`,
-> `text-limits-and-release-ci`, `values-limits-ci`, `parity-fetch-errors-and-packaging`, `npm-glibc-floor-and-parser-fixes` and `rss10-bozo-itunes-parity` changes applied. Where a spec and the code disagree,
+> `text-limits-and-release-ci`, `values-limits-ci`, `parity-fetch-errors-and-packaging`, `npm-glibc-floor-and-parser-fixes` `rss10-bozo-itunes-parity` and `parser-recovery-json-bindings` changes applied. Where a spec and the code disagree,
 > the code wins and the discrepancy is recorded in the spec.
 
 ## Foundation
