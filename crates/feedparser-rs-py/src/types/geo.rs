@@ -1,5 +1,6 @@
 use feedparser_rs::namespace::georss::{GeoLocation as CoreGeoLocation, GeoType};
 use pyo3::prelude::*;
+use pyo3::types::PyDict;
 
 /// Represents a `GeoRSS` geographic location.
 ///
@@ -82,4 +83,36 @@ impl PyGeoLocation {
     fn __eq__(&self, other: &Self) -> bool {
         self.inner == other.inner
     }
+}
+
+/// Convert a [`CoreGeoLocation`] to a Python dict matching the Python feedparser `where` format:
+/// `{'type': 'Point', 'coordinates': (lon, lat)}` (`GeoJSON` coordinate order).
+pub(super) fn geo_location_to_py_dict(
+    py: Python<'_>,
+    geo: &CoreGeoLocation,
+) -> PyResult<Py<PyAny>> {
+    let dict = PyDict::new(py);
+    let type_str = match geo.geo_type {
+        GeoType::Point => "Point",
+        GeoType::Line => "LineString",
+        GeoType::Polygon => "Polygon",
+        GeoType::Box => "Box",
+        _ => "Unknown",
+    };
+    dict.set_item("type", type_str)?;
+    if geo.geo_type == GeoType::Point {
+        if let Some(&(lat, lon)) = geo.coordinates.first() {
+            dict.set_item("coordinates", (lon, lat))?;
+        } else {
+            dict.set_item("coordinates", py.None())?;
+        }
+    } else {
+        let coords: Vec<(f64, f64)> = geo
+            .coordinates
+            .iter()
+            .map(|&(lat, lon)| (lon, lat))
+            .collect();
+        dict.set_item("coordinates", coords)?;
+    }
+    Ok(dict.into_any().unbind())
 }

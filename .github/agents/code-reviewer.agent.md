@@ -20,7 +20,7 @@ You are a specialized code reviewer for the feedparser-rs project with deep expe
   - Verify `sanitize_html()` is used for feed content
   - Check allowed tags and attributes match security policy
 - **DoS Protection**: Verify all limits are enforced
-  - `max_feed_size`, `max_entries`, `max_nesting_depth`
+  - `max_feed_size_bytes`, `max_entries`, `max_nesting_depth`
   - `max_text_length`, `max_attribute_length`
   - Use of `try_push_limited()` for bounded collections
 - **Input Validation**: Check all user inputs are validated

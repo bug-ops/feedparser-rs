@@ -53,16 +53,18 @@ related:
 - [x] T037: Resync on mismatched end tags and truncate over-length XML text (FR-023) (#641)
 - [x] T038: RSS 1.0 channel elements matched by qualified name (FR-024) (#642)
 - [x] T039: `non_exhaustive` sweep, opaque error payloads, semver CI job (FR-025) (#637)
+- [x] T029: RSS 1.0 `feed.language` falls back to the root `xml:lang` (FR-020) (#612)
+- [x] T030: Single depth decrement for over-limit items (FR-021) (#608)
+- [x] T035: Remove `ParsedFeed::check_entry_limit`, `XmlEvents`, `namespace_detection.rs` and the buffer helpers; `skip_element` takes `&mut XmlReader` (#624, #638)
+- [x] T040: `<rss version="0.90">` and versionless `<rss>` report `rss` (FR-002) (#589)
+- [x] T022: `parse_itunes_category` under the function limit, 38 lines (NFR-MNT-001) (#592)
+- [x] T041: Bound Atom xhtml by depth and length while reading (FR-022) (#643)
 
 ## Open
 
 - [ ] T011: Align crate docs with detection behaviour (#559)
-- [ ] T022: Split `parse_itunes_category` (NFR-MNT-001) (#592)
-- [ ] T029: RSS 1.0 `feed.language` from `dc:language` and root `xml:lang` (#612)
-- [ ] T030: Single depth decrement for over-limit items (#608)
 - [ ] T031: Remove redundant entity `bozo` plumbing (#609)
 - [ ] T034: Separate the text of adjacent block elements in prose fields (#621)
-- [ ] T035: Remove the unused public `check_entry_limit` (#624)
 
 ## See Also
 

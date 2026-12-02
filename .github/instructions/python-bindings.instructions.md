@@ -275,16 +275,16 @@ impl PyEntry {
 )
 ```
 
-**Chrono mapping:**
+**jiff mapping** (`dt` is `Offset::UTC.to_datetime(timestamp)`):
 - `dt.year()` → `tm_year`
 - `dt.month()` → `tm_mon`
 - `dt.day()` → `tm_mday`
 - `dt.hour()` → `tm_hour`
 - `dt.minute()` → `tm_min`
 - `dt.second()` → `tm_sec`
-- `dt.weekday().num_days_from_monday()` → `tm_wday` (Monday=0)
-- `dt.ordinal()` → `tm_yday` (day of year)
-- `0` or `-1` → `tm_isdst` (DST flag, use -1 for unknown)
+- `dt.weekday().to_monday_zero_offset()` → `tm_wday` (Monday=0)
+- `dt.day_of_year()` → `tm_yday` (day of year)
+- `0` → `tm_isdst` (timestamps are UTC)
 
 ## Error Handling
 

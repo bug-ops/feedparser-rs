@@ -29,10 +29,8 @@ related:
 - [x] T013: Atom `itunes:owner`/`itunes:author` promotion as in RSS 2.0 (FR-003) (#631)
 - [x] T014: `Entry.image` from `itunes:image` (FR-013) (#635)
 
-## Open
-
-- [ ] T009: Split `parse_itunes_category` (#592)
-- [ ] T012: Keep funding and soundbite text after child elements (#622)
+- [x] T012: Keep funding and soundbite text after child elements (#622)
+- [x] T009: `parse_itunes_category` under the function limit, 38 lines (#592)
 
 ## See Also
 

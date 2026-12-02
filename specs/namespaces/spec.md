@@ -70,6 +70,8 @@ WHEN GML coordinates are given THE SYSTEM SHALL honour `srsName` axis order for 
 EPSG codes and `srsDimension`; a coordinate count that does not match the dimension SHALL set
 `bozo`. Envelope and MultiSurface forms are supported.
 
+GeoRSS Simple and GML geometries SHALL have at most `max_geo_points` points ([[safety/spec]] FR-006): excess points are dropped silently, and a geometry left below its minimum (line and box 2, polygon 3, point 1) is absent. Validity does not depend on the limit. W3C Geo `geo:lat` and `geo:long` always yield one point and are exempt (#596).
+
 **Priority**: should
 
 ### FR-005
@@ -131,9 +133,10 @@ Unknown elements are skipped without setting `bozo`, within the nesting limit.
 | Unresolvable entity in any namespace element, read or skipped | `bozo` ([[core-parsing/spec]] FR-006) |
 | Child elements in Dublin Core `title`, `description`, `rights`, `content:encoded`, Media RSS title or description | All text kept ([[core-parsing/spec]] FR-021); other namespace values end at the first child end tag |
 | Empty Dublin Core, `content:encoded`, licence or `wfw:commentRss` element in an RSS item | No overwrite and no empty person, tag or content ([[core-parsing/spec]] FR-019) |
-| Empty `dc:language` in an RSS 2.0 channel | Ignored ([[core-parsing/spec]] FR-020); RSS 1.0 keeps `""` (#612) |
+| Empty `dc:language` in an RSS 2.0 or RSS 1.0 channel | Ignored ([[core-parsing/spec]] FR-020) |
+| RSS 1.0 channel without `dc:language`, `rdf:RDF xml:lang="fr"` | `feed.language` is `fr` ([[core-parsing/spec]] FR-020, #612) |
 | Empty Media RSS `title` or `description`, feed-level iTunes text, Atom `source` children | Do not overwrite or block ([[core-parsing/spec]] FR-019, #639) |
-| Very long line or polygon | No point count limit (#596) |
+| Line, polygon or envelope over `max_geo_points` | Truncated silently; absent if below the type minimum (FR-004, #596) |
 
 ## 7. Success Criteria
 
@@ -156,9 +159,7 @@ Unknown elements are skipped without setting `bozo`, within the nesting limit.
 
 ## 9. Known Discrepancies and Open Items
 
-- GeoRSS and GML line and polygon points have no count limit (#596).
-- `parser/namespace_detection.rs` holds prefix types marked unused; matching helpers actually
-  live in `parser/common.rs`, although contributor instructions name the former.
+- A polygon truncated by `max_geo_points` may be left unclosed.
 
 ## See Also
 

@@ -68,16 +68,17 @@ WHEN input starts (after ASCII whitespace) with `{` THE SYSTEM SHALL detect JSON
 
 | Root | Condition | Version string |
 |------|-----------|----------------|
-| `rss` | `version="0.90"` | `rss090` |
 | `rss` | `version="0.91"`, Netscape DOCTYPE in the first 512 bytes | `rss091n` |
 | `rss` | `version="0.91"` otherwise | `rss091u` |
 | `rss` | `version="0.92"`, `"0.93"`, `"0.94"` | `rss092`, `rss093`, `rss094` |
-| `rss` | version starting with `2.`, or no version | `rss20` |
-| `rss` | any other value, including an empty one | `rss` |
+| `rss` | version starting with `2.` | `rss20` |
+| `rss` | `version="0.90"`, no `version` attribute, any other value including an empty one | `rss` |
 | `RDF` | default namespace equals `http://my.netscape.com/rdf/simple/0.9/` (ASCII case-insensitive) | `rss090` |
 | `RDF` | otherwise | `rss10` |
 | `feed` | `xmlns="http://purl.org/atom/ns#"` | `atom03` |
 | `feed` | anything else | `atom10` |
+
+`rss090` is reported only for a Netscape-namespace `RDF` root, matching Python feedparser (#589).
 
 Every `rss` root SHALL be parsed by the RSS 2.0 parser and every `RDF` root by the RSS 1.0 parser.
 The version value alone never sets `bozo`. `detect_format` routes and does not validate.
@@ -282,6 +283,9 @@ nor `<dc:language>` sets one.
   `<rss>` or `rdf:RDF` default and a language declared on `<channel>`.
 - An empty `<language>` or `<dc:language>` in an RSS 2.0 channel is ignored: it sets no empty
   string and overwrites no value.
+- An RSS 1.0 channel without `dc:language` takes `feed.language` from a non-empty `xml:lang` on the
+  `rdf:RDF` root; `dc:language` wins. Python feedparser 6.0.14 does not do this, a deliberate
+  deviation consistent with the RSS 2.0 rule (#612).
 
 **Priority**: must
 
@@ -301,7 +305,9 @@ value by field kind:
 
 Text inside child elements nested beyond `max_nesting_depth` is dropped and sets `bozo` ("XML
 nesting depth exceeds maximum inside a text element"); direct text, the element, its siblings and
-later items are kept. W3C Geo wrappers are not consumed ([[namespaces/spec]] FR-006).
+later items are kept. The event loop that opens a child element is the only place that decrements
+the nesting depth again, so an over-limit item leaves the depth unchanged for its siblings (#608). The double decrement
+was observable only in RSS 2.0; Atom and RSS 1.0 were already correct and now share the same rule. W3C Geo wrappers are not consumed ([[namespaces/spec]] FR-006).
 
 **Priority**: must
 
@@ -316,7 +322,10 @@ markup included, and set `bozo` ("xhtml text construct without a div wrapper"), 
 read as an entry field. WHEN there is no element at all THE SYSTEM SHALL yield an empty value and
 set the same `bozo`. An XML error inside the construct sets `bozo` ("XML parsing error: ...") and
 keeps the content read so far, also when the document ends inside the wrapper. Constructs that the
-parser skips are not checked (#620).
+parser skips are not checked (#620). While reading, the construct applies `max_nesting_depth` and
+`max_text_length`: an element at the depth limit is dropped with its content, text past the budget
+is cut at a character boundary and later content is discarded, and either sets `bozo`, so an
+oversized construct cannot grow the buffer beyond the limit (#643).
 
 **Priority**: must
 
@@ -364,7 +373,7 @@ workspace-wide.
 
 ### NFR-MNT-001
 
-Parser functions stay under 100 lines. `parse_itunes_category` does not meet this (#592); it now lives in `parser/itunes.rs`.
+Parser functions stay under 100 lines. `parse_itunes_category` (`parser/itunes.rs`) is 38 lines (#592).
 
 ### NFR-PERF-001
 
@@ -431,16 +440,10 @@ Dates are `jiff::Timestamp` (UTC).
 
 - `lib.rs` describes JSON Feed detection as a `version` starting with `https://jsonfeed.org`;
   only the two URLs of [[json-feed/spec]] FR-009 match (#559).
-- `<rss version="0.90">` and a versionless `<rss>` report `rss090` and `rss20`; Python
-  feedparser reports `rss` for both (#589).
 - Empty elements outside the FR-019 list may still overwrite values or block fallbacks.
 - Child markup is dropped from prose fields, so the text of adjacent block elements is glued
   together (#621).
-- The public `ParsedFeed::check_entry_limit` has no internal caller and duplicates the internal
-  entry limit check (#624).
-- RSS 1.0 keeps an empty channel `dc:language` and never takes `feed.language` from the
-  `rdf:RDF` `xml:lang` (#612).
-- An over-limit RSS 2.0 item decrements the nesting depth twice (#608).
+- RSS 1.0 returns `Err` on a nesting overflow where RSS 2.0 and Atom record `bozo` (#654).
 - Per-parser entity `bozo` plumbing duplicates the reader-level record (#609).
 - Peak memory for feeds with many entries is higher without preallocation (#591).
 - `parse_json_feed` (crate-internal path) returns `Err` for a missing `version`; unreachable

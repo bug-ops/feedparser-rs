@@ -15,7 +15,7 @@ This is the core parsing library that powers the Python and Node.js bindings.
 - **Tolerant**: Bozo flag for graceful handling of malformed feeds
 - **Sanitized by default**: HTML-bearing fields are sanitized against XSS unless explicitly disabled via `ParseOptions`
 - **Fast**: Native Rust performance (200+ MB/s throughput)
-- **Safe**: `unsafe_code` is denied (one documented exception), comprehensive error handling
+- **Safe**: `unsafe_code` is forbidden (the crate contains no `unsafe`), comprehensive error handling
 - **HTTP support**: Fetch feeds from URLs with compression and conditional GET
 - **Podcast support**: iTunes and Podcast 2.0 namespace extensions (Podcast 2.0 in RSS 2.0, RSS 1.0 and Atom, under any prefix bound to its URI)
 - **Namespace extensions**: Dublin Core, Media RSS (`media:title`, `media:description`, `media:content`, `media:thumbnail`, `media:credit`, `media:copyright`, `media:rating`, `media:keywords`), Syndication, GeoRSS, Creative Commons
@@ -62,7 +62,7 @@ assert_eq!(feed.entries.len(), 1);
 # Ok::<(), feedparser_rs::FeedError>(())
 ```
 
-`FeedVersion::as_str` returns these RSS version strings: `rss090` (including Netscape RDF feeds), `rss091n`, `rss091u`, `rss092`, `rss093`, `rss094`, `rss20` (also for any `2.x` or a missing `version` attribute) and `rss` (any other `version` value); RSS 1.0 reports `rss10`.
+`FeedVersion::as_str` returns these RSS version strings: `rss090` (Netscape RDF feeds only), `rss091n`, `rss091u`, `rss092`, `rss093`, `rss094`, `rss20` (also for any `2.x`) and `rss` (a missing `version` attribute, `0.90` on `<rss>`, or any other `version` value); RSS 1.0 reports `rss10`.
 
 ## Already Decoded Text
 
@@ -219,6 +219,8 @@ let feed = parse_with_limits(xml.as_bytes(), limits)?;
 ```
 
 Every limit has a matching `with_<limit>` builder. Struct literals such as `ParserLimits { max_entries: 100, ..Default::default() }` no longer compile outside the crate, because the public data types are `#[non_exhaustive]`; use the builders and `new(..)` constructors instead, so new fields do not break your code.
+
+`max_geo_points` caps the points of each GeoRSS or GML geometry: 10,000 by default, 1,000 with `ParserLimits::strict()`, 100,000 with `ParserLimits::permissive()`. Extra points are dropped without setting `bozo`, and a geometry left below its minimum (1 point, 2 for a line or box, 3 for a polygon) is omitted. A truncated polygon can end up unclosed.
 
 In XML, text longer than `max_text_length` is truncated at a character boundary and sets `bozo = true`; it is no longer dropped.
 

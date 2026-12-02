@@ -14,7 +14,6 @@ const NETSCAPE_RSS090_NS: &str = "http://my.netscape.com/rdf/simple/0.9/";
 /// Versions an `<rss>` root can declare.
 #[derive(Debug, Clone, Copy)]
 pub(super) enum RssDialect {
-    V090,
     V091Netscape,
     V091Userland,
     V092,
@@ -27,7 +26,6 @@ pub(super) enum RssDialect {
 impl RssDialect {
     pub(super) const fn version(self) -> FeedVersion {
         match self {
-            Self::V090 => FeedVersion::Rss090,
             Self::V091Netscape => FeedVersion::Rss091Netscape,
             Self::V091Userland => FeedVersion::Rss091Userland,
             Self::V092 => FeedVersion::Rss092,
@@ -250,10 +248,9 @@ fn attribute<'a>(element: &'a BytesStart<'_>, key: &str) -> Option<Cow<'a, str>>
 
 fn rss_dialect(root: &BytesStart<'_>, data: &[u8]) -> RssDialect {
     let Some(version) = attribute(root, "version") else {
-        return RssDialect::V20;
+        return RssDialect::Unknown;
     };
     match version.as_ref() {
-        "0.90" => RssDialect::V090,
         "0.91" if has_netscape_rss091_doctype(data) => RssDialect::V091Netscape,
         "0.91" => RssDialect::V091Userland,
         "0.92" => RssDialect::V092,
@@ -294,9 +291,9 @@ mod tests {
     }
 
     #[test]
-    fn test_detect_rss20_no_version() {
+    fn test_detect_rss_no_version() {
         let xml = br#"<?xml version="1.0"?><rss></rss>"#;
-        assert_eq!(detect_format(xml), FeedVersion::Rss20);
+        assert_eq!(detect_format(xml), FeedVersion::RssUnknown);
     }
 
     #[test]
@@ -321,9 +318,9 @@ mod tests {
     }
 
     #[test]
-    fn test_detect_rss090() {
+    fn test_detect_rss_version_090() {
         let xml = br#"<rss version="0.90"></rss>"#;
-        assert_eq!(detect_format(xml), FeedVersion::Rss090);
+        assert_eq!(detect_format(xml), FeedVersion::RssUnknown);
     }
 
     #[test]

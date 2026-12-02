@@ -5,7 +5,6 @@ mod detect;
 mod itunes;
 pub mod json;
 mod media;
-pub mod namespace_detection;
 pub mod rss;
 pub mod rss10;
 
@@ -15,7 +14,6 @@ use crate::{
     util::encoding::decode_document,
 };
 
-pub use common::skip_element;
 pub use detect::detect_format;
 use detect::{Detected, detect};
 

@@ -66,7 +66,7 @@ macro_rules! __parser_limit_fields {
             max_nesting_depth, with_max_nesting_depth = 100;
             #[doc = " Maximum HTML tag nesting depth accepted by HTML sanitization"]
             #[doc = ""]
-            #[doc = " `sanitize_html`'s underlying HTML5 tree builder exhibits quadratic-time"]
+            #[doc = " The HTML sanitizer's underlying HTML5 tree builder exhibits quadratic-time"]
             #[doc = " behavior on pathologically deep tag nesting within a single text field"]
             #[doc = " (verified: multi-second slowdown from a single deeply nested `<div>`"]
             #[doc = " chain). Content nested deeper than this is escaped as plain text"]
@@ -94,9 +94,9 @@ macro_rules! __parser_limit_fields {
             #[doc = " an over-long key are dropped, without setting `bozo`."]
             #[doc = ""]
             #[doc = " It also bounds the per-value serialized size of a captured JSON Feed"]
-            #[doc = " extension object (see `max_json_extensions`) and its node count, to the larger of"]
-            #[doc = " 1024 and `max_text_length / size_of::<Value>()`, `Value` being"]
-            #[doc = " `serde_json::Value`. Every scalar, array and object is one node, and each object"]
+            #[doc = " extension object (see the JSON Feed extension count limit) and its node count, to the larger of"]
+            #[doc = " 1024 and this text length divided by the size of a `serde_json::Value`."]
+            #[doc = " Every scalar, array and object is one node, and each object"]
             #[doc = " member adds weight for its key and slot (more for the first one, which"]
             #[doc = " allocates). A value over either bound is dropped entirely rather than truncated."]
             #[doc = ""]
@@ -198,14 +198,25 @@ macro_rules! __parser_limit_fields {
             #[doc = " Maximum estimated memory, in bytes, retained by all captured JSON Feed"]
             #[doc = " extensions of one document"]
             #[doc = ""]
-            #[doc = " `max_json_extensions` and `max_text_length` bound each scope and value, but"]
+            #[doc = " The extension count limit and the text length limit bound each scope and value, but"]
             #[doc = " not their number across items. The estimate counts keys, strings and weighted"]
             #[doc = " nodes. Values are admitted in document order: a value that does not fit in"]
             #[doc = " what is left is dropped, without setting `bozo`. A single value can need about"]
-            #[doc = " twice `max_text_length`, so raise both together."]
+            #[doc = " twice the text length limit, so raise both together."]
             #[doc = ""]
             #[doc = " Default: 32 MB"]
             max_json_extension_memory_bytes, with_max_json_extension_memory_bytes = 32 * 1024 * 1024;
+            #[doc = " Maximum number of points kept per `GeoRSS` or GML geometry"]
+            #[doc = ""]
+            #[doc = " Caps the coordinate list of a line, polygon, point or box read from `GeoRSS`"]
+            #[doc = " Simple or GML elements. The coordinate text itself stays bounded by the text"]
+            #[doc = " length limit. Excess points are dropped without setting `bozo`, so a polygon may"]
+            #[doc = " be left unclosed. A geometry left with fewer points than its kind needs (1 for"]
+            #[doc = " a point, 2 for a line or box, 3 for a polygon) is dropped. W3C Basic Geo"]
+            #[doc = " latitude/longitude pairs always have one point and are not capped."]
+            #[doc = ""]
+            #[doc = " Default: 10,000 points"]
+            max_geo_points, with_max_geo_points = 10_000;
         }
     };
 }
@@ -320,6 +331,7 @@ impl ParserLimits {
             max_podcast_value_time_splits: 5,
             max_json_extensions: 20,
             max_json_extension_memory_bytes: 4 * 1024 * 1024, // 4 MB
+            max_geo_points: 1_000,
         }
     }
 
@@ -368,6 +380,7 @@ impl ParserLimits {
             max_podcast_value_time_splits: 50,
             max_json_extensions: 500,
             max_json_extension_memory_bytes: 256 * 1024 * 1024, // 256 MB
+            max_geo_points: 100_000,
         }
     }
 

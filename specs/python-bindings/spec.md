@@ -51,7 +51,7 @@ parsed as already decoded text ([[core-parsing/spec]] FR-016).
 
 ### FR-003
 
-WHEN `ParserLimits(...)` is constructed THE SYSTEM SHALL accept every core limit (29 in all) as a
+WHEN `ParserLimits(...)` is constructed THE SYSTEM SHALL accept every core limit (30 in all, including `max_geo_points`) as a
 keyword-only argument (`ParserLimits(*, max_feed_size_bytes=None, max_entries=None, ...)`); an
 omitted one takes the core default (`max_feed_size_bytes` 104857600, was 100000000). Each limit is
 a read-only getter, and the static methods `strict()` and `permissive()` return the core profiles
@@ -169,9 +169,6 @@ in CI.
 - `ParserLimits` is keyword-only: positional construction raises `TypeError`.
 - No stub file lists signatures. [NEEDS CLARIFICATION: the exact attribute set of each wrapper is
   not enumerated here; the source is authoritative.]
-- The crate does not build without the `http` feature (#565).
-- `geo_location_to_py_dict` is duplicated (#566).
-- The library name collides with the core crate in workspace documentation (#570).
 - Release wheels built without `extension-module` were checked on macOS only; the release
   workflow builds the manylinux and Windows wheels without testing them.
 

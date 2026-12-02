@@ -37,8 +37,13 @@ jobs:
           toolchain: stable
           components: rustfmt, clippy
 
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+
       - name: Install cargo-make
-        uses: taiki-e/cache-cargo-install-action@9ee83daaa7b96a6fab930949ecf1122bba04a389 # v3.0.8
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: cargo-make
 
@@ -61,7 +66,7 @@ jobs:
         run: cargo nextest run --all-features --workspace --exclude feedparser-rs-py
 
       - name: Run clippy
-        run: cargo clippy --all-targets --all-features --workspace --exclude feedparser-rs-py -- -D warnings
+        run: cargo clippy --all-targets --all-features --workspace -- -D warnings
 
       - name: Check formatting
         run: cargo fmt --all -- --check

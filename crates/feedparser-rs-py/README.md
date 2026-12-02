@@ -53,7 +53,7 @@ for entry in d.entries:
     print(entry.published_parsed)  # time.struct_time
 ```
 
-`d.version` is one of these for RSS: `rss090` (including Netscape RDF feeds), `rss091n`, `rss091u`, `rss092`, `rss093`, `rss094`, `rss20` (also for any `2.x` or a missing `version` attribute) and `rss` (any other `version` value); RSS 1.0 reports `rss10`.
+`d.version` is one of these for RSS: `rss090` (Netscape RDF feeds only), `rss091n`, `rss091u`, `rss092`, `rss093`, `rss094`, `rss20` (also for any `2.x`) and `rss` (a missing `version` attribute, `0.90` on `<rss>`, or any other `version` value); RSS 1.0 reports `rss10`.
 
 A `str` is already decoded, so it is not decoded again: a declared encoding is ignored and `d.encoding` is `utf-8`. A `str` with lone surrogates raises `UnicodeEncodeError`.
 

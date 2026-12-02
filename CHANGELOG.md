@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Specification set for all crates in the root `specs/` folder, now the only location for specifications ([#560](https://github.com/bug-ops/feedparser-rs/pull/560))
 - `cargo-fuzz` targets for parsing, limits, format and date detection, encoding and sanitization, with a CI workflow (#529, #579)
 - `parse_date` benchmarks (#535, #579)
+- `ParserLimits::max_geo_points` caps GeoRSS and GML points, also in the Python and Node.js bindings (#596, #658)
 
 ### Security
 
@@ -41,6 +42,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking**: `ParsedFeed::check_entry_limit` is removed (#624, #638, #658)
+- **Breaking**: `<rss version="0.90">` and `<rss>` without a version report `rss` like Python feedparser, and `rss090` stays for Netscape RDF (#589, #658)
+- RSS 1.0 feed language falls back to the root `xml:lang`, which Python feedparser does not do (#612, #658)
+- The Linux npm binaries target glibc 2.17 with a sha512-pinned cross toolchain, and the release fails when the glibc floor rises (#648, #658)
+- `#![forbid(unsafe_code)]` in `feedparser-rs` and `feedparser-rs-py`, the last `unsafe` block is removed, and the workspace lint stays `deny` for the napi crate (#571, #638, #658)
+- Contributor instructions and crate docs match the code (#559, #658)
 - **Breaking**: `FeedError::Http` is replaced by `FeedError::Fetch(FetchError)`; `http::validate_url` returns `FetchError`; `parse_url*` report a 4xx or 5xx status as `FetchError::Status` (#634, #652)
 - **Breaking**: public output types, `ParserLimits`, `ParseOptions`, `FeedHttpResponse`, `FeedError`, `LimitError`, `FeedVersion` and `GeoType` are `#[non_exhaustive]`; build them with `Default`, the `with_*` builders or the new `new` constructors of `Image`, `Enclosure`, `MediaThumbnail`, `MediaContent`, `Generator`, `ItunesCategory`, `PodcastFunding`, `PodcastPerson`, `PodcastTranscript` and `FeedHttpResponse`, and add a wildcard arm when matching enums (#637, #652)
 - **Breaking**: `FeedError::XmlError` holds an opaque `XmlParseError`, the never-produced `FeedError::JsonError` and `UrlError` are removed, and the `From` impls for dependency errors are removed (#637, #652)
@@ -76,6 +83,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Podcast funding and soundbite text is no longer cut at the first child element (#622, #658)
+- `with_user_agent` truncates at 512 bytes, not 512 characters (#645, #658)
+- Over-limit RSS 2.0 items no longer decrement the nesting depth twice (#608, #658)
+- Atom xhtml content applies `max_nesting_depth` and `max_text_length` while reading (#643, #658)
+- The Node.js crate and the `parse_url` example build without the `http` feature, and so does the Python crate (#568, #569, #565, #658)
+- The Python geo helper is no longer duplicated, and the Python crate is left out of rustdoc to avoid a name collision (#566, #570, #658)
+- The Node.js `index.d.ts` limit docs name the camelCase fields (#646, #658)
+- CI: `actionlint` SC2086 findings fixed, the semver job's unlocked build documented as an accepted risk, and the copilot setup steps cover the Python crate (#651, #647, #613, #567, #658)
 - The Python bindings release the GIL while parsing and fetching (#630, #652)
 - A failed `npm publish` fails the release job (#629, #652)
 - Empty elements no longer overwrite earlier values, add empty records or block fallbacks in Atom `<source>`, `summary`, `content`, `author`, `contributor`, `updated`, `published`, channel editors and Media RSS title and description (#639, #652)

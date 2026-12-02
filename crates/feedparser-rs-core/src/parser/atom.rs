@@ -295,9 +295,7 @@ fn parse_feed_element(
                 check_depth(*depth, ctx.xml.limits.max_nesting_depth)?;
 
                 let element = e.to_owned();
-                if !dispatch_feed_tag(&mut ctx, &element, feed, depth, is_empty)? {
-                    continue;
-                }
+                dispatch_feed_tag(&mut ctx, &element, feed, depth, is_empty)?;
                 *depth = depth.saturating_sub(1);
             }
             Ok(Event::End(e)) if e.local_name().as_ref() == "feed" => break,
@@ -318,18 +316,14 @@ fn parse_feed_element(
 
 /// Dispatch a single `<feed>` child element to its handler.
 ///
-/// Returns `Ok(true)` for normal flow (the caller decrements `depth` and later
-/// clears its event buffer as usual). Returns `Ok(false)` only for the `entry`
-/// branch's entry-limit-skip path, which has already adjusted `depth` itself —
-/// the caller must `continue` its loop without touching `depth`/`buf` again
-/// (mirrors `parse_feed_entry`'s own return-value convention).
+/// No branch changes `depth` on its own account: the caller decrements it once.
 fn dispatch_feed_tag(
     ctx: &mut FeedCtx,
     element: &BytesStart<'_>,
     feed: &mut ParsedFeed,
     depth: &mut usize,
     is_empty: bool,
-) -> Result<bool> {
+) -> Result<()> {
     // Snapshot of `depth` after entering this element: restored after a caught
     // error so a partially consumed nested element can never leak a leftover
     // increment into the caller's own depth bookkeeping.
@@ -363,18 +357,14 @@ fn dispatch_feed_tag(
         b"author" | b"contributor" if !is_empty => {
             parse_feed_person(ctx, element, feed, depth)?;
         }
-        b"entry" => {
-            if !parse_feed_entry(ctx, element, feed, depth, is_empty) {
-                return Ok(false);
-            }
-        }
+        b"entry" => parse_feed_entry(ctx, element, feed, depth, is_empty),
         tag => {
             if let Err(e) = parse_feed_namespace(ctx, tag, element, feed, depth, is_empty) {
                 recover_feed_error(ctx, tag, depth, depth_before, feed, &e);
             }
         }
     }
-    Ok(true)
+    Ok(())
 }
 
 /// Parse extension namespace tags at feed level (Dublin Core, Content, Media RSS,
@@ -580,24 +570,23 @@ fn parse_feed_person(
 
 /// Applies the entry limit to a feed-level `<entry>`.
 ///
-/// `Break` carries the value [`parse_feed_entry`] must return without parsing.
+/// `Break` means [`parse_feed_entry`] must return without parsing the entry.
 fn admit_feed_entry(
     ctx: &mut FeedCtx,
     feed: &mut ParsedFeed,
-    depth: &mut usize,
+    depth: usize,
     is_empty: bool,
-) -> ControlFlow<bool> {
+) -> ControlFlow<()> {
     if is_empty {
-        // Nothing to skip, so over the limit the caller's normal bookkeeping applies.
         return if feed.admits_entry(ctx.xml.limits) {
             ControlFlow::Continue(())
         } else {
-            ControlFlow::Break(true)
+            ControlFlow::Break(())
         };
     }
     match admit_or_skip_entry(feed, ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, depth) {
         Ok(true) => ControlFlow::Continue(()),
-        Ok(false) => ControlFlow::Break(false),
+        Ok(false) => ControlFlow::Break(()),
         Err(e) => {
             // `skip_element` inside `admit_or_skip_entry` failed (nesting overflow or
             // ill-formed XML while skipping an over-limit entry) — record bozo and
@@ -610,29 +599,25 @@ fn admit_feed_entry(
             }
             feed.bozo = true;
             skip_to_end_qualified(ctx.xml.reader, ctx.xml.buf, b"entry");
-            *depth = depth.saturating_sub(1);
-            ControlFlow::Break(false)
+            ControlFlow::Break(())
         }
     }
 }
 
 /// Parse a feed-level `<entry>` element and push it onto `feed.entries`.
 ///
-/// Returns `false` when the caller must `continue` the event loop WITHOUT
-/// decrementing depth and WITHOUT `buf.clear()` — this function has already
-/// decremented depth internally, either because the entry limit was hit
-/// (`admit_or_skip_entry` returned `Ok(false)`) or because `admit_or_skip_entry`'s
-/// internal `skip_element` itself failed while skipping an over-limit entry
-/// (caught here as bozo instead of propagated, per #463).
+/// Leaves `depth` as it found it: the event loop that incremented it for the entry's
+/// start tag owns the single matching decrement. An over-limit entry is skipped, and a
+/// failure while skipping it is recorded as bozo instead of propagated (#463).
 fn parse_feed_entry(
     ctx: &mut FeedCtx,
     element: &BytesStart<'_>,
     feed: &mut ParsedFeed,
     depth: &mut usize,
     is_empty: bool,
-) -> bool {
-    if let ControlFlow::Break(keep_going) = admit_feed_entry(ctx, feed, depth, is_empty) {
-        return keep_going;
+) {
+    if admit_feed_entry(ctx, feed, *depth, is_empty).is_break() {
+        return;
     }
 
     let mut entry_ctx = ctx.base.child();
@@ -698,7 +683,6 @@ fn parse_feed_entry(
             *depth = depth_before;
         }
     }
-    true
 }
 
 /// Parse Dublin Core and Content namespace tags at feed level.
@@ -3735,5 +3719,35 @@ mod tests {
         let feed = parse_atom10(xml).unwrap();
         assert_eq!(feed.feed.title.as_deref(), Some("HelloWorld"));
         assert_eq!(feed.entries[0].title.as_deref(), Some("EntryTitle"));
+    }
+
+    #[test]
+    fn test_admit_feed_entry_breaks_on_both_over_limit_paths() {
+        use super::super::common::advance_past_start;
+        let cases: [(&[u8], usize); 2] = [
+            (b"<f><entry><a/></entry><s/></f>", 100),
+            (b"<f><entry><a><b/></a></entry></f>", 3),
+        ];
+        let base = BaseUrlContext::new();
+        for (xml, max_depth) in cases {
+            let limits = ParserLimits::default()
+                .with_max_entries(0)
+                .with_max_nesting_depth(max_depth);
+            let mut reader = XmlReader::new(xml);
+            let mut buf = Vec::new();
+            advance_past_start(&mut reader, &mut buf);
+            advance_past_start(&mut reader, &mut buf);
+            let mut ctx = FeedCtx {
+                xml: XmlCtx {
+                    reader: &mut reader,
+                    buf: &mut buf,
+                    limits: &limits,
+                },
+                base: &base,
+                lang: None,
+            };
+            let mut feed = ParsedFeed::new();
+            assert!(admit_feed_entry(&mut ctx, &mut feed, 3, false).is_break());
+        }
     }
 }

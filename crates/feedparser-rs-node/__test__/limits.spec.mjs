@@ -16,6 +16,13 @@ describe('ParseOptions.limits', () => {
     assert.strictEqual(feed.feed.title.length, 100);
   });
 
+  it('applies maxGeoPoints', () => {
+    const points = Array.from({ length: 20 }, (_, i) => `${i} ${i}`).join(' ');
+    const xml = `<rss version="2.0" xmlns:georss="http://www.georss.org/georss"><channel><title>t</title><item><georss:line>${points}</georss:line></item></channel></rss>`;
+    const feed = parseWithOptions(xml, { limits: { maxGeoPoints: 5 } });
+    assert.strictEqual(feed.entries[0].where.coordinates.length, 5);
+  });
+
   it('applies maxFeedSizeBytes', () => {
     assert.throws(() =>
       parseWithOptions(rss('a'.repeat(100)), { limits: { maxFeedSizeBytes: 10 } }),

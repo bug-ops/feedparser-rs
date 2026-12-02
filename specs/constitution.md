@@ -48,14 +48,13 @@ All parsing logic lives in the core crate; bindings only convert options and res
 - `Err` is reserved for conditions outside tolerant parsing (size limit, HTTP failure).
   Current exceptions are listed in [[core-parsing/spec]].
 - Every collection and text field fed by input is bounded by `ParserLimits`.
-  Known gap: #596.
 - Dates are parsed only by `util/date.rs::parse_date`.
 
 ## IV. Code Style and Lints
 
 - `clippy::all`, `pedantic`, `nursery` as warnings; `unwrap_used`, `expect_used`, `panic`,
   `string_slice`, `unreachable` denied. `clippy.toml` allows unwrap, expect and panic in tests.
-- `unsafe_code` denied; an unavoidable use needs a scoped `#[expect(unsafe_code, reason = "..")]`.
+- `unsafe_code` denied workspace-wide and forbidden (`#![forbid(unsafe_code)]`) in `feedparser-rs` and `feedparser-rs-py`; the node crate cannot forbid it because `#[napi]` emits `allow(unsafe_code)`. An unavoidable use needs a scoped `#[expect(unsafe_code, reason = "..")]` outside the forbidden crates (#571).
 - Suppressions are `#[expect(lint, reason = "..")]`; `#[allow(.., reason = "..")]` only where an
   `expect` cannot be fulfilled. `allow_attributes_without_reason` is on.
 - `.cargo/config.toml` denies warnings in every Cargo build; the release and fuzz workflows set

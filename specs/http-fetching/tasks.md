@@ -22,6 +22,7 @@ related:
 - [x] T005: Use the header charset for decoding (FR-002) (#541)
 - [x] T003: Bound the response body (FR-007, NFR-SEC-002) (#553)
 - [x] T006: Typed `FetchError` replaces `FeedError::Http` (FR-003, FR-007, FR-008) (#634)
+- [x] T007: Truncate the user agent at 512 bytes; `parse_url` example requires `http` (FR-006) (#645, #569)
 
 ## See Also
 

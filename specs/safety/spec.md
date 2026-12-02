@@ -88,7 +88,7 @@ WHEN parsing THE SYSTEM SHALL apply the `ParserLimits` profile selected (table b
 Collections over a limit are truncated without `bozo`; entry and size overflow behave as in
 [[core-parsing/spec]]. Namespace handlers and the JSON Feed parser apply the per-collection limit
 (`dc_subject`, `itunes.categories` and `itunes.keywords` use `max_tags`; Atom `source` links use
-`max_links_per_entry`). GeoRSS and GML line and polygon points have no count limit (#596). Truncation by `max_text_length`
+`max_links_per_entry`). GeoRSS and GML geometries are capped at `max_geo_points` points (#596). Truncation by `max_text_length`
 and `max_attribute_length` counts bytes and cuts at a character boundary, so a result never
 exceeds the limit (#618). An XML text field over `max_text_length` is truncated and sets `bozo`
 ([[text-processing/spec]] FR-006). `ParserLimits` and `ParseOptions` are built with `with_*`
@@ -103,6 +103,7 @@ builders (one per field), see FR-012.
 | max_content_blocks / max_enclosures | 10 / 20 | 3 / 5 | 50 / 100 |
 | max_namespaces | 100 | 20 | 500 |
 | max_nesting_depth / max_html_nesting_depth | 100 / 100 | 50 / 50 | 200 / 200 |
+| max_geo_points | 10000 | 1000 | 100000 |
 | max_text_length | 10 MiB | 1 MiB | 50 MiB |
 | max_feed_size_bytes | 100 MiB | 10 MiB | 500 MiB |
 | max_attribute_length | 64 KiB | 8 KiB | 256 KiB |
@@ -165,7 +166,7 @@ Entries with their own authors are unaffected. `skipdays` is limited to the seve
 WHEN a limit applies inside a single value THE SYSTEM SHALL enforce it without failing the parse:
 JSON Feed strings by `max_text_length` ([[json-feed/spec]] FR-012); JSON Feed extension values by
 serialized size, weighted node count and the per-document memory budget ([[json-feed/spec]] FR-007); markup inside an XML text element by
-`max_nesting_depth`, with `bozo` ([[core-parsing/spec]] FR-021).
+`max_nesting_depth`, with `bozo` ([[core-parsing/spec]] FR-021); Atom xhtml constructs by `max_nesting_depth` and `max_text_length` while reading, with `bozo` ([[core-parsing/spec]] FR-022).
 
 **Priority**: must
 
@@ -250,14 +251,13 @@ requests matching its path filter and for 900 seconds weekly. It is not a requir
 
 ## 9. Known Discrepancies and Open Items
 
-- GeoRSS and GML line and polygon points have no count limit (#596).
 - 6to4 `2002::/16` embedded IPv4 is not unwrapped (documented in `util/ssrf.rs`).
 - `.github/copilot-instructions.md` lists other limit values and a shorter tag list (#559).
 - Former draft 002: shipped by #438 as option A (wired). `resolve_relative_uris` was wired too.
   Deviations from the draft: sanitization is one post-parse pass; JSON plain-text fields are
   treated as HTML; a nesting guard was added.
 - No property-based tests (#576).
-- One scoped `unsafe` block remains in `NamespacePrefix::prefix` (#571).
+- `unsafe_code` is `forbid` in `feedparser-rs` and `feedparser-rs-py` (`#![forbid(unsafe_code)]`); the workspace lint stays `deny` because `#[napi]` (napi-derive 3.7.2) emits `allow(unsafe_code)`, so `feedparser-rs-node` cannot forbid it (#571).
 
 ## See Also
 

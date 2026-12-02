@@ -79,7 +79,7 @@ remain.
 ### FR-006
 
 WHEN no timeout is configured THE SYSTEM SHALL use 30 seconds; `with_timeout` is capped at one
-hour. The user agent is capped at 512 characters, `etag` at 1024 bytes and `modified` at 64
+hour. The user agent is capped at 512 bytes (cut back to a character boundary, #645), `etag` at 1024 bytes and `modified` at 64
 bytes; `etag` and `modified` are cut back to a character boundary.
 
 **Priority**: should
@@ -166,7 +166,6 @@ content_type }` (`#[non_exhaustive]`, built with `FeedHttpResponse::new(status, 
 
 ## 9. Known Discrepancies and Open Items
 
-- The `parse_url` example lacks `required-features`, so builds without `http` fail (#569).
 - `FeedHttpClient::get` extra headers can override the standard ones; callers own that choice.
 - Python `parse_url` takes no limits (use `parse_url_with_limits`).
 

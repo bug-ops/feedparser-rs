@@ -5,10 +5,9 @@ use super::{
     podcast::{ItunesFeedMeta, PodcastMeta},
     version::FeedVersion,
 };
+use crate::ParserLimits;
 use crate::namespace::syndication::SyndicationMeta;
-use crate::{ParserLimits, error::Result};
 use jiff::Timestamp;
-use quick_xml::Reader;
 use std::collections::HashMap;
 
 /// Feed metadata
@@ -214,61 +213,6 @@ impl ParsedFeed {
             namespaces: HashMap::with_capacity(8), // Typical feeds have 3-8 namespaces
             encoding: String::from("utf-8"),
             ..Default::default()
-        }
-    }
-
-    /// Check if entry limit is reached, set bozo flag and skip element if so
-    ///
-    /// This helper consolidates the duplicate entry limit checking logic used in
-    /// RSS and Atom parsers. If the entry limit is reached, it:
-    /// - Sets `bozo` flag to true
-    /// - Sets `bozo_exception` with descriptive error message
-    /// - Skips the entry element
-    /// - Returns `Ok(false)` to signal that the entry should not be processed
-    ///
-    /// # Arguments
-    ///
-    /// * `reader` - XML reader positioned at the entry element
-    /// * `buf` - Buffer for XML event reading
-    /// * `limits` - Parser limits including `max_entries`
-    /// * `depth` - Current nesting depth (will be decremented)
-    ///
-    /// # Returns
-    ///
-    /// * `Ok(true)` - Entry can be processed (limit not reached)
-    /// * `Ok(false)` - Entry limit reached, element was skipped
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if:
-    /// - Skipping the entry element fails (e.g., malformed XML)
-    /// - Nesting depth exceeds limits while skipping
-    ///
-    /// # Examples
-    ///
-    /// ```ignore
-    /// // In parser:
-    /// if !feed.check_entry_limit(reader, &mut buf, limits, depth)? {
-    ///     continue;
-    /// }
-    /// // Process entry...
-    /// ```
-    #[inline]
-    pub fn check_entry_limit(
-        &mut self,
-        reader: &mut Reader<&[u8]>,
-        buf: &mut Vec<u8>,
-        limits: &ParserLimits,
-        depth: &mut usize,
-    ) -> Result<bool> {
-        use crate::parser::skip_element;
-
-        if self.admits_entry(limits) {
-            Ok(true)
-        } else {
-            skip_element(reader, buf, limits, *depth)?;
-            *depth = depth.saturating_sub(1);
-            Ok(false)
         }
     }
 

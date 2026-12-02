@@ -14,7 +14,7 @@ status: moc
 > Index of the `feedparser-rs` specifications. They describe the behaviour of the code at
 > commit `460bf69` (v0.7.2 plus the unreleased changes) with the
 > `harden-decoding-and-lints`, `feed-correctness-and-limits`, `feed-text-and-language-fixes`,
-> `text-limits-and-release-ci`, `values-limits-ci` and `parity-fetch-errors-and-packaging` changes applied. Where a spec and the code disagree,
+> `text-limits-and-release-ci`, `values-limits-ci`, `parity-fetch-errors-and-packaging` and `npm-glibc-floor-and-parser-fixes` changes applied. Where a spec and the code disagree,
 > the code wins and the discrepancy is recorded in the spec.
 
 ## Foundation
@@ -25,15 +25,15 @@ status: moc
 
 | Capability | Spec | Plan | Tasks | Open issues |
 |------------|------|------|-------|-------------|
-| Entry points, format detection, RSS/Atom parsing, bozo | [[core-parsing/spec\|spec]] | [[core-parsing/plan\|plan]] | [[core-parsing/tasks\|tasks]] | #562, #589, #591, #592, #608, #609, #612, #621, #624 |
+| Entry points, format detection, RSS/Atom parsing, bozo | [[core-parsing/spec\|spec]] | [[core-parsing/plan\|plan]] | [[core-parsing/tasks\|tasks]] | #562, #591, #609, #621, #654 |
 | JSON Feed and extension objects | [[json-feed/spec\|spec]] | [[json-feed/plan\|plan]] | [[json-feed/tasks\|tasks]] | #623 |
-| XML namespace extensions | [[namespaces/spec\|spec]] | [[namespaces/plan\|plan]] | [[namespaces/tasks\|tasks]] | #572, #596, #612 |
-| iTunes and Podcast 2.0 | [[podcast/spec\|spec]] | [[podcast/plan\|plan]] | [[podcast/tasks\|tasks]] | #592, #622 |
+| XML namespace extensions | [[namespaces/spec\|spec]] | [[namespaces/plan\|plan]] | [[namespaces/tasks\|tasks]] | none |
+| iTunes and Podcast 2.0 | [[podcast/spec\|spec]] | [[podcast/plan\|plan]] | [[podcast/tasks\|tasks]] | #655, #656, #657 |
 | Encoding, dates, text and URL resolution | [[text-processing/spec\|spec]] | [[text-processing/plan\|plan]] | [[text-processing/tasks\|tasks]] | #590 |
-| HTML sanitization, parser limits, URL safety | [[safety/spec\|spec]] | [[safety/plan\|plan]] | [[safety/tasks\|tasks]] | #571, #576, #596 |
-| HTTP fetching | [[http-fetching/spec\|spec]] | [[http-fetching/plan\|plan]] | [[http-fetching/tasks\|tasks]] | #569 |
-| Python bindings | [[python-bindings/spec\|spec]] | [[python-bindings/plan\|plan]] | [[python-bindings/tasks\|tasks]] | #565, #566, #570 |
-| Node.js bindings | [[node-bindings/spec\|spec]] | [[node-bindings/plan\|plan]] | [[node-bindings/tasks\|tasks]] | #568 |
+| HTML sanitization, parser limits, URL safety | [[safety/spec\|spec]] | [[safety/plan\|plan]] | [[safety/tasks\|tasks]] | #576 |
+| HTTP fetching | [[http-fetching/spec\|spec]] | [[http-fetching/plan\|plan]] | [[http-fetching/tasks\|tasks]] | none |
+| Python bindings | [[python-bindings/spec\|spec]] | [[python-bindings/plan\|plan]] | [[python-bindings/tasks\|tasks]] | none |
+| Node.js bindings | [[node-bindings/spec\|spec]] | [[node-bindings/plan\|plan]] | [[node-bindings/tasks\|tasks]] | none |
 
 Project-wide open issues: #559 (instructions and crate docs disagree with the code); #567, #613
 (CI and tooling, see [[constitution]]).

@@ -53,7 +53,7 @@ fn test_malformed_sets_bozo() {
 ```rust
 // crates/feedparser-rs-core/src/util/date.rs
 
-pub fn parse_date(input: &str) -> Option<DateTime<Utc>> {
+pub fn parse_date(input: &str) -> Option<Timestamp> {
     // Implementation
 }
 
@@ -398,10 +398,10 @@ cargo bench --bench parsing
 - [ ] Default namespace overrides
 
 ### DoS Edge Cases
-- [ ] Feeds >50MB (should reject)
+- [ ] Feeds over `max_feed_size_bytes` (default 100 MiB, should reject)
 - [ ] >10,000 entries (should truncate + set bozo)
 - [ ] Deeply nested XML (>100 levels)
-- [ ] Very long attribute values (>10KB)
+- [ ] Very long attribute values (over `max_attribute_length`, default 64 KiB)
 
 ## Test Coverage Goals
 
@@ -530,7 +530,7 @@ Use doc comments with examples:
 /// let date = parse_date("not a date");
 /// assert!(date.is_none());
 /// ```
-pub fn parse_date(input: &str) -> Option<DateTime<Utc>> {
+pub fn parse_date(input: &str) -> Option<Timestamp> {
     // Implementation
 }
 ```

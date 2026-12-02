@@ -1,5 +1,4 @@
 use feedparser_rs::FeedMeta as CoreFeedMeta;
-use feedparser_rs::namespace::georss::GeoLocation as CoreGeoLocation;
 use pyo3::IntoPyObjectExt;
 use pyo3::exceptions::{PyAttributeError, PyKeyError};
 use pyo3::prelude::*;
@@ -12,38 +11,11 @@ use super::common::{
 };
 use super::compat::feed_alias;
 use super::datetime::optional_datetime_to_struct_time;
+use super::geo::geo_location_to_py_dict;
 use super::keys::FeedKey;
 use super::media::{PyMediaContent, PyMediaThumbnail, media_rating_to_py_dict};
 use super::podcast::{PyItunesFeedMeta, PyPodcastMeta};
 use super::syndication::PySyndicationMeta;
-
-fn geo_location_to_py_dict(py: Python<'_>, geo: &CoreGeoLocation) -> PyResult<Py<PyAny>> {
-    use feedparser_rs::namespace::georss::GeoType;
-    let dict = PyDict::new(py);
-    let type_str = match geo.geo_type {
-        GeoType::Point => "Point",
-        GeoType::Line => "LineString",
-        GeoType::Polygon => "Polygon",
-        GeoType::Box => "Box",
-        _ => "Unknown",
-    };
-    dict.set_item("type", type_str)?;
-    if geo.geo_type == GeoType::Point {
-        if let Some(&(lat, lon)) = geo.coordinates.first() {
-            dict.set_item("coordinates", (lon, lat))?;
-        } else {
-            dict.set_item("coordinates", py.None())?;
-        }
-    } else {
-        let coords: Vec<(f64, f64)> = geo
-            .coordinates
-            .iter()
-            .map(|&(lat, lon)| (lon, lat))
-            .collect();
-        dict.set_item("coordinates", coords)?;
-    }
-    Ok(dict.into_any().unbind())
-}
 
 #[pyclass(name = "FeedMeta", module = "feedparser_rs", from_py_object)]
 pub struct PyFeedMeta {

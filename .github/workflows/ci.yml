@@ -63,7 +63,7 @@ jobs:
             fi
           fi
 
-          echo "full-ci=$FULL_CI" >> $GITHUB_OUTPUT
+          echo "full-ci=$FULL_CI" >> "$GITHUB_OUTPUT"
 
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: filter
@@ -662,7 +662,8 @@ jobs:
       - name: Check with MSRV
         run: cargo make ci-msrv
 
-  # Public API compatibility against the PR's base commit
+  # Public API compatibility against the PR's base commit.
+  # Accepted risk (#647): cargo-semver-checks ignores Cargo.lock, so unlocked crates build here; keep this job free of secrets and write permissions.
   semver:
     name: Semver Checks
     needs: [changes, lint-stable, lint-nightly]

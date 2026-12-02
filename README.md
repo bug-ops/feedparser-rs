@@ -31,7 +31,7 @@ High-performance RSS/Atom/JSON Feed parser written in Rust, with Python and Node
 | Atom | 0.3, 1.0 | Full support |
 | JSON Feed | 1.0, 1.1 | Full support |
 
-RSS version strings: `rss090` (including Netscape RDF feeds), `rss091n`, `rss091u`, `rss092`, `rss093`, `rss094`, `rss20` (also for any `2.x` or a missing `version` attribute) and `rss` (any other `version` value); RSS 1.0 reports `rss10`.
+RSS version strings: `rss090` (Netscape RDF feeds only), `rss091n`, `rss091u`, `rss092`, `rss093`, `rss094`, `rss20` (also for any `2.x`) and `rss` (a missing `version` attribute, `0.90` on `<rss>`, or any other `version` value); RSS 1.0 reports `rss10`.
 
 ### Namespace Extensions
 

@@ -27,7 +27,7 @@ d.entries[0].published_parsed  # NOT d.entries[0].publication_date
 1. **Tolerant by Design**: All fields are `Option<T>` or `Vec<T>` (feeds often have missing data)
 2. **Flat Structure**: Avoid deep nesting (matches Python feedparser's dict-like access)
 3. **Value Types**: Use `String`, not `&str` (owned data, no lifetime complexity)
-4. **Standard Types**: Use `chrono::DateTime<Utc>` for dates, not custom types
+4. **Standard Types**: Use `jiff::Timestamp` for dates, not custom types
 
 ## Type Categories
 
@@ -68,7 +68,7 @@ pub struct FeedMeta {
     pub subtitle_detail: Option<TextConstruct>,
 
     // Dates
-    pub updated: Option<DateTime<Utc>>,
+    pub updated: Option<Timestamp>,
 
     // People
     pub author: Option<String>,               // Primary author name
@@ -122,10 +122,10 @@ pub struct Entry {
     pub content: Vec<Content>,            // Multiple content blocks
 
     // Dates
-    pub published: Option<DateTime<Utc>>,
-    pub updated: Option<DateTime<Utc>>,
-    pub created: Option<DateTime<Utc>>,   // Dublin Core
-    pub expired: Option<DateTime<Utc>>,   // Rarely used
+    pub published: Option<Timestamp>,
+    pub updated: Option<Timestamp>,
+    pub created: Option<Timestamp>,   // Dublin Core
+    pub expired: Option<Timestamp>,   // Rarely used
 
     // People
     pub author: Option<String>,
@@ -532,16 +532,16 @@ pub struct FeedMeta {
 ### Don't Use Custom Date Types
 
 ```rust
-// ❌ WRONG - Custom type not compatible with chrono ecosystem
+// ❌ WRONG - Custom type not compatible with the jiff ecosystem
 pub struct CustomDateTime {
     year: i32,
     month: u32,
     // ...
 }
 
-// ✅ CORRECT - Use chrono
-use chrono::{DateTime, Utc};
-pub published: Option<DateTime<Utc>>,
+// ✅ CORRECT - Use jiff
+use jiff::Timestamp;
+pub published: Option<Timestamp>,
 ```
 
 ### Don't Make Fields Private
