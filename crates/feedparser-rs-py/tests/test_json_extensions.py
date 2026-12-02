@@ -94,11 +94,7 @@ def test_attachment_extensions():
 
 
 def test_hub_extensions():
-    hubs = [
-        link
-        for link in feedparser_rs.parse(NESTED_FEED).feed.links
-        if link.rel == "hub"
-    ]
+    hubs = [link for link in feedparser_rs.parse(NESTED_FEED).feed.links if link.rel == "hub"]
 
     assert len(hubs) == 1
     assert hubs[0].json_extensions == {"_h": "hub"}
