@@ -52,6 +52,10 @@ new-feed-url, subtitle, summary, block) and `ItunesEntryMeta` (title, author, du
 explicit, image, episode, season, episodeType, subtitle, summary). RSS 1.0 parses no iTunes
 elements. `categories` and `keywords` hold at most `max_tags` items; extra ones are dropped without
 `bozo`.
+Every nested `itunes:category` becomes a tag, in document order and within `max_tags`;
+`ItunesCategory.subcategory` holds the first nested one (#655). An `itunes:category` without
+`text` adds no tag or category itself, but its nested categories are processed as top-level
+categories at any depth, without recursion (#656).
 
 **Priority**: must
 
@@ -66,7 +70,7 @@ report true; any other value reports no value.
 
 WHEN iTunes `subtitle` or `summary` are non-empty THE SYSTEM SHALL promote them to the common
 `subtitle` and `summary`, independently of element order. In RSS 2.0 and Atom a channel `itunes:image`
-overrides `image`, and the feed author falls back, post-parse and shared by both dialects, to the
+always overrides `image`, regardless of document order (#657), and the feed author falls back, post-parse and shared by both dialects, to the
 native author, then the `itunes:owner` name, then `itunes:author` (#631); the owner fills
 `publisher_detail` only when it is unset. An Atom feed does not copy `itunes:summary` into
 `subtitle` when no subtitle exists (#632).
@@ -179,12 +183,12 @@ time_splits }`, `PodcastValueTimeSplit`, `PodcastChat { server, protocol, accoun
 | Longer name sharing a known prefix, such as `podcast:guidance` | Not read as `guid` |
 | Self-closing `podcast:person` | Ignored |
 | Empty feed-level iTunes text element | Keeps the earlier value ([[core-parsing/spec]] FR-019, #639) |
-| `itunes:category` without `text` | Ignored in RSS and Atom |
+| `itunes:category` without `text` | Adds no tag; its nested categories are processed as top-level (FR-001) |
 
 ## 7. Success Criteria
 
 `test_podcast_namespace.rs`, `test_acceptance_podcast_ns.rs`, `test_podcast_stream_position.rs`,
-`test_itunes_category_limit.rs`, `test_631_atom_itunes_author.rs`, `test_635_entry_image.rs`, `test_nested_text_and_empty_values.rs`, parser unit tests and the binding tests pass.
+`test_itunes_category_limit.rs`, `test_655_itunes_category_nested.rs`, `test_631_atom_itunes_author.rs`, `test_635_entry_image.rs`, `test_nested_text_and_empty_values.rs`, parser unit tests and the binding tests pass.
 
 ## 8. Agent Boundaries
 
@@ -200,7 +204,7 @@ time_splits }`, `PodcastValueTimeSplit`, `PodcastChat { server, protocol, accoun
 
 ## 9. Known Discrepancies and Open Items
 
-- A nested `itunes:category` keeps only the first subcategory (#655); an `itunes:category` without `text` drops its nested categories (#656); `itunes:image` replaces the RSS `<image>` regardless of document order, a rule kept from #287 (#657).
+- Deliberate deviation from Python feedparser 6.0.14 (#657, rule from #287): a feed-level `itunes:image` always replaces the RSS `<image>`, where Python lets the last element in document order win. Pinned by `test_itunes_image_wins_over_rss_image_in_any_order`.
 - The draft required a childless split to be kept; the self-closing form is dropped.
 - The draft's open questions are resolved: `f64` fields; limits `max_podcast_chat` and
   `max_podcast_value_time_splits`; both recipients and `remoteItem` parsed. Item-level

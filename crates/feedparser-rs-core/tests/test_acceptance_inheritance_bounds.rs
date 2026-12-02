@@ -55,7 +55,7 @@ fn peak_bytes(data: &str) -> Result<(usize, usize)> {
     Ok((peak, entries))
 }
 
-fn inherited_value_shapes() -> [(&'static str, String); 6] {
+fn inherited_value_shapes() -> [(&'static str, String); 7] {
     let large = "a".repeat(1024 * 1024);
     let medium = "a".repeat(60_000);
     let json_items = vec![r#"{"id":"1","title":"t","content_text":"c"}"#; ENTRIES].join(",");
@@ -67,6 +67,13 @@ fn inherited_value_shapes() -> [(&'static str, String); 6] {
             "json author name",
             json(
                 &format!(r#""authors":[{{"name":"{large}"}}],"#),
+                &json_items,
+            ),
+        ),
+        (
+            "json author extension",
+            json(
+                &format!(r#""authors":[{{"name":"a","_x":"{medium}"}}],"#),
                 &json_items,
             ),
         ),

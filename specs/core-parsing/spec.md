@@ -334,6 +334,9 @@ oversized construct cannot grow the buffer beyond the limit (#643).
 WHEN an XML end tag is mismatched or unmatched THE SYSTEM SHALL resynchronise, keep the enclosing
 item and later items, and set `bozo` ([[safety/spec]] FR-013, #641). WHEN an XML text field exceeds
 `max_text_length` THE SYSTEM SHALL truncate it and set `bozo` ([[text-processing/spec]] FR-006).
+WHEN an RSS 1.0 element or entry skip exceeds `max_nesting_depth` (or hits ill-formed XML while
+skipping) THE SYSTEM SHALL set `bozo` (the first message wins), drain to the closing tag of the
+skipped element and continue, as RSS 2.0 and Atom do, instead of returning `Err` (#654).
 
 **Priority**: must
 
@@ -373,7 +376,7 @@ workspace-wide.
 
 ### NFR-MNT-001
 
-Parser functions stay under 100 lines. `parse_itunes_category` (`parser/itunes.rs`) is 38 lines (#592).
+Parser functions stay under 100 lines. `parse_itunes_category` (`parser/itunes.rs`) is a 16-line dispatcher over `push_category` and `parse_orphan_subcategories` (#592, #656).
 
 ### NFR-PERF-001
 
@@ -382,7 +385,11 @@ Parser functions stay under 100 lines. `parse_itunes_category` (`parser/itunes.r
 
 ### NFR-PERF-002
 
-Parsing does not reserve capacity for `max_entries` entries in advance.
+The RSS, Atom, RSS 1.0 and JSON Feed parsers reserve `min(max_entries, data_len / 1024)` entries
+before parsing, with no fixed floor, so a small feed reserves nothing (#591).
+Known limitation: the JSON Feed peak for 9000 entries meets its target (60.0 MB to 38.8 MB), but
+RSS peaks at 61.3 MB (40.6 MB before #574) and Atom at 49.1 MB; a smaller divisor breaks the
+heap-proportionality tests.
 
 ## 5. Data Model
 
@@ -415,6 +422,7 @@ Dates are `jiff::Timestamp` (UTC).
 | Whitespace, comments or whitespace CDATA around the `div` wrapper | Stripped, no `bozo` (FR-022) |
 | Mismatched or stray end tag | Resynchronised, `bozo` (FR-023) |
 | XML text over `max_text_length` | Truncated, `bozo` (FR-023) |
+| Nesting overflow while skipping an RSS 1.0 element or entry | Resynchronised, `bozo`, no `Err` (FR-023) |
 | `bozo` raised several times | Not uniformly first-wins; some later messages replace earlier ones |
 
 ## 7. Success Criteria
@@ -443,9 +451,7 @@ Dates are `jiff::Timestamp` (UTC).
 - Empty elements outside the FR-019 list may still overwrite values or block fallbacks.
 - Child markup is dropped from prose fields, so the text of adjacent block elements is glued
   together (#621).
-- RSS 1.0 returns `Err` on a nesting overflow where RSS 2.0 and Atom record `bozo` (#654).
 - Per-parser entity `bozo` plumbing duplicates the reader-level record (#609).
-- Peak memory for feeds with many entries is higher without preallocation (#591).
 - `parse_json_feed` (crate-internal path) returns `Err` for a missing `version`; unreachable
   through `parse`, which classifies such input as unknown.
 - The element form is passed to parser helpers as `is_empty: bool` (#562).

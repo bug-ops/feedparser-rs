@@ -89,6 +89,15 @@ fn utf32_bom(data: &[u8]) -> Option<(Utf32Order, &[u8])> {
         .find_map(|order| Some((order, data.strip_prefix(order.bom())?)))
 }
 
+/// Recognizes BOM-less UTF-32 by the four bytes of a leading `<`.
+const fn utf32_markup(data: &[u8]) -> Option<(Utf32Order, &[u8])> {
+    match data {
+        [b'<', 0, 0, 0, ..] => Some((Utf32Order::Le, data)),
+        [0, 0, 0, b'<', ..] => Some((Utf32Order::Be, data)),
+        _ => None,
+    }
+}
+
 /// Encoding a document was decoded with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DocumentEncoding {
@@ -140,7 +149,8 @@ pub(crate) fn decode_document<'a>(
     content_type: Option<&str>,
 ) -> DecodedDocument<'a> {
     // Before any `encoding_rs` BOM sniffing: the UTF-32LE mark starts with the UTF-16LE one.
-    if let Some((order, body)) = utf32_bom(data) {
+    // A BOM-less `<` sniff goes before the UTF-16 heuristics for the same reason.
+    if let Some((order, body)) = utf32_bom(data).or_else(|| utf32_markup(data)) {
         let (text, had_errors) = order.decode(body);
         return DecodedDocument {
             text: Cow::Owned(text),
@@ -957,6 +967,61 @@ mod tests {
                 assert_eq!(decoded.text, text, "{label}");
                 assert_eq!(decoded.outcome, DecodeOutcome::Clean, "{label}");
             }
+        }
+    }
+
+    const UTF32_RSS: &str = r#"<rss version="2.0"><channel><title>T</title></channel></rss>"#;
+
+    fn utf32(text: &str, to_bytes: fn(u32) -> [u8; 4]) -> Vec<u8> {
+        text.chars().flat_map(|c| to_bytes(u32::from(c))).collect()
+    }
+
+    #[test]
+    fn test_decode_bomless_utf32_is_sniffed() {
+        for (order, to_bytes) in [
+            (Utf32Order::Le, u32::to_le_bytes as fn(u32) -> [u8; 4]),
+            (Utf32Order::Be, u32::to_be_bytes),
+        ] {
+            let data = utf32(UTF32_RSS, to_bytes);
+            let decoded = decode_document(&data, None);
+            assert_eq!(decoded.text, UTF32_RSS, "{order:?}");
+            assert_eq!(decoded.encoding, DocumentEncoding::Utf32(order));
+            assert_eq!(decoded.outcome, DecodeOutcome::Clean, "{order:?}");
+        }
+    }
+
+    #[test]
+    fn test_decode_bomless_utf32_outranks_utf16_label() {
+        let data = utf32(UTF32_RSS, u32::to_le_bytes);
+        let decoded = decode_document(&data, Some("text/xml; charset=utf-16le"));
+        assert_eq!(decoded.encoding, DocumentEncoding::Utf32(Utf32Order::Le));
+    }
+
+    #[test]
+    fn test_parse_bomless_utf32() {
+        for (label, to_bytes) in [
+            ("utf-32le", u32::to_le_bytes as fn(u32) -> [u8; 4]),
+            ("utf-32be", u32::to_be_bytes),
+        ] {
+            let feed = crate::parse(&utf32(UTF32_RSS, to_bytes)).unwrap();
+            assert_eq!(feed.encoding, label);
+            assert_eq!(feed.version.to_string(), "rss20");
+            assert_eq!(feed.feed.title.as_deref(), Some("T"));
+            assert!(!feed.bozo, "{label}");
+        }
+    }
+
+    #[test]
+    fn test_utf32_sniff_does_not_catch_utf16() {
+        for (label, to_bytes) in [
+            ("utf-16le", u16::to_le_bytes as fn(u16) -> [u8; 2]),
+            ("utf-16be", u16::to_be_bytes),
+        ] {
+            let data: Vec<u8> = UTF32_RSS.encode_utf16().flat_map(to_bytes).collect();
+            assert!(utf32_markup(&data).is_none(), "{label}");
+            let decoded = decode_document(&data, Some(&format!("text/xml; charset={label}")));
+            assert_eq!(decoded.text, UTF32_RSS, "{label}");
+            assert_eq!(decoded.outcome, DecodeOutcome::Clean, "{label}");
         }
     }
 

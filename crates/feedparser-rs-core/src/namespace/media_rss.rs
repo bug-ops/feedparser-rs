@@ -248,6 +248,7 @@ pub fn media_content_to_enclosure(content: &MediaContent) -> Enclosure {
         length: content.file_size.map(|v| v.to_string()),
         title: None,
         duration: None,
+        ..Enclosure::default()
     }
 }
 

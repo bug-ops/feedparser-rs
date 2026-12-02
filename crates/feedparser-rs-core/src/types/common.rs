@@ -3,6 +3,7 @@ use crate::util::date::parse_date;
 use compact_str::CompactString;
 use jiff::Timestamp;
 use serde_json::Value;
+use std::collections::HashMap;
 use std::ops::Deref;
 use std::sync::Arc;
 
@@ -446,6 +447,11 @@ pub struct Link {
     pub thr_count: Option<u32>,
     /// RFC 4685 §4: when the reply resource was last modified
     pub thr_updated: Option<Timestamp>,
+    /// Custom JSON Feed `_`-prefixed members of this hub.
+    ///
+    /// Captured under the same caps as [`super::entry::Entry::json_extensions`];
+    /// empty for every other format.
+    pub json_extensions: HashMap<String, Value>,
 }
 
 impl Link {
@@ -461,6 +467,7 @@ impl Link {
             hreflang: None,
             thr_count: None,
             thr_updated: None,
+            ..Self::default()
         }
     }
 
@@ -482,6 +489,7 @@ impl Link {
             hreflang: None,
             thr_count: None,
             thr_updated: None,
+            ..Self::default()
         }
     }
 
@@ -497,6 +505,7 @@ impl Link {
             hreflang: None,
             thr_count: None,
             thr_updated: None,
+            ..Self::default()
         }
     }
 
@@ -543,6 +552,11 @@ pub struct Person {
     pub uri: Option<String>,
     /// Person's avatar image URL (JSON Feed only)
     pub avatar: Option<String>,
+    /// Custom JSON Feed `_`-prefixed members of this author.
+    ///
+    /// Captured under the same caps as [`super::entry::Entry::json_extensions`];
+    /// empty for every other format.
+    pub json_extensions: HashMap<String, Value>,
 }
 
 impl Person {
@@ -565,6 +579,7 @@ impl Person {
             email: None,
             uri: None,
             avatar: None,
+            ..Self::default()
         }
     }
 
@@ -679,7 +694,7 @@ impl Image {
 }
 
 /// Enclosure (attached media file)
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 #[non_exhaustive]
 pub struct Enclosure {
     /// Enclosure URL
@@ -692,6 +707,11 @@ pub struct Enclosure {
     pub title: Option<String>,
     /// Duration in seconds as raw string (JSON Feed `duration_in_seconds`)
     pub duration: Option<String>,
+    /// Custom JSON Feed `_`-prefixed members of this attachment.
+    ///
+    /// Captured under the same caps as [`super::entry::Entry::json_extensions`];
+    /// empty for every other format.
+    pub json_extensions: HashMap<String, Value>,
 }
 
 impl Enclosure {
@@ -706,13 +726,10 @@ impl Enclosure {
     /// assert!(enclosure.length.is_none());
     /// ```
     #[must_use]
-    pub const fn new(url: Url) -> Self {
+    pub fn new(url: Url) -> Self {
         Self {
             url,
-            length: None,
-            enclosure_type: None,
-            title: None,
-            duration: None,
+            ..Self::default()
         }
     }
 }
@@ -1098,6 +1115,7 @@ impl FromAttributes for Link {
             hreflang: hreflang.map(std::convert::Into::into),
             thr_count,
             thr_updated,
+            ..Self::default()
         })
     }
 }
@@ -1160,6 +1178,7 @@ impl FromAttributes for Enclosure {
             enclosure_type: enclosure_type.map(MimeType::new),
             title: None,
             duration: None,
+            ..Self::default()
         })
     }
 }
@@ -1279,6 +1298,7 @@ impl ParseFrom<&Value> for Person {
             email: None, // JSON Feed doesn't have email field
             uri: obj.get("url").and_then(Value::as_str).map(String::from),
             avatar: obj.get("avatar").and_then(Value::as_str).map(String::from),
+            ..Self::default()
         })
     }
 }
@@ -1305,6 +1325,7 @@ impl ParseFrom<&Value> for Enclosure {
                 .get("duration_in_seconds")
                 .and_then(Value::as_u64)
                 .map(|v| v.to_string()),
+            ..Self::default()
         })
     }
 }

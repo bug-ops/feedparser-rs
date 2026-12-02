@@ -72,7 +72,8 @@ blocks typed `text/html` and `text/plain`; `summary`; `image` to an `enclosure` 
 
 WHEN an item has no authors THE SYSTEM SHALL inherit the feed authors, within the size limit of
 [[safety/spec]] FR-010; WHEN an item has no `language` it SHALL use the feed language for its text
-constructs. A feed or item `language` longer than 64 bytes is treated as absent.
+constructs. A feed or item `language` longer than 64 bytes is treated as absent. Inherited authors carry no
+`json_extensions`, which bounds the amplification of one feed author across all entries (FR-013).
 
 **Priority**: must
 
@@ -174,6 +175,16 @@ limit ([[text-processing/spec]] FR-006).
 
 **Priority**: must
 
+### FR-013
+
+WHEN an object inside `authors[]`, `attachments[]` or `hubs[]` has `_`-prefixed members THE SYSTEM
+SHALL capture them under the key rule of FR-006 in the new public field `json_extensions` of
+`Person`, `Enclosure` and `Link` respectively, within the caps and the shared per-document memory
+budget of FR-007 (the count cap applies per object). Extensions of feed authors are not copied to
+entries that inherit them (FR-004) (#623).
+
+**Priority**: must
+
 ## 4. Non-Functional Requirements
 
 ### NFR-REL-001
@@ -196,6 +207,7 @@ the per-document memory budget (FR-007).
 |--------|------|
 | `FeedMeta::json_extensions` | `HashMap<String, serde_json::Value>`, key includes the `_` |
 | `Entry::json_extensions` | same, per entry |
+| `Person::json_extensions`, `Enclosure::json_extensions`, `Link::json_extensions` | same, per author, attachment and hub object (FR-013) |
 
 ## 6. Edge Cases
 
@@ -207,7 +219,7 @@ the per-document memory budget (FR-007).
 | Dense value within the size bound but over the node bound | Dropped, no `bozo` (FR-007) |
 | Kept extensions exhaust `max_json_extension_memory_bytes` | Later values that do not fit are dropped, no `bozo` (FR-007) |
 | `id` or `url` over `max_text_length` | Field absent, item kept (FR-012) |
-| Custom objects inside `authors`, `attachments`, `hubs` | Not captured (known limitation, #623) |
+| Custom `_` members inside `authors`, `attachments`, `hubs` | Captured in the object's `json_extensions` (FR-013); not copied to inheriting entries |
 | Unparseable date | Parsed value absent, raw string kept, no `bozo` |
 | Truncated or malformed JSON after a valid `version` | Reported as JSON Feed by detection; parsing gives `bozo`, "JSON parse error: ...", no entries |
 | Input over `max_feed_size_bytes` | `Err(InvalidFormat)` ([[core-parsing/spec]] FR-014) |
@@ -217,7 +229,7 @@ the per-document memory budget (FR-007).
 | ID | Metric | Target |
 |----|--------|--------|
 | SC-001 | JSON Feed fixtures in `tests/fixtures/json/` | parse as expected |
-| SC-002 | `test_acceptance_detection_decoding.rs`, `test_acceptance_collection_limits.rs`, `test_acceptance_inheritance_bounds.rs`, `test_json_extension_memory.rs` | pass |
+| SC-002 | `test_acceptance_detection_decoding.rs`, `test_acceptance_collection_limits.rs`, `test_acceptance_inheritance_bounds.rs`, `test_json_extension_memory.rs`, `test_json_nested_extensions.rs` | pass |
 
 ## 8. Agent Boundaries
 
@@ -233,7 +245,6 @@ the per-document memory budget (FR-007).
 ## 9. Known Discrepancies and Open Items
 
 - The memory estimate is about 1.4 times too low for very short strings (#617).
-- Extensions inside `authors`, `attachments` and `hubs` are not captured (#623).
 - Decoding follows [[text-processing/spec]] FR-001 and FR-002: a header charset is ignored for
   JSON bodies, and JSON content is never read as an XML declaration.
 - Resolved from the former draft 003: value type is `serde_json::Value`; near-miss keys are
