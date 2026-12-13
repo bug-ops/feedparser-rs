@@ -52,12 +52,16 @@ description, iTunes subtitle and summary; entry `title`, `subtitle`, `summary`, 
 `dc_rights`, `media_title`, `media_description`, `content`, source title and rights, iTunes
 title, subtitle and summary.
 
+The sanitizer is the only trust boundary for feed markup: a value that holds child markup
+([[core-parsing/spec]] FR-021) is never typed as plain text, so it cannot bypass sanitization.
+
 **Priority**: must
 
 ### FR-002
 
-WHEN a text construct is typed plain text, or content is `text/plain`, THE SYSTEM SHALL leave it
-unchanged.
+WHEN a text construct is typed plain text and the flat field equals its value, or content is
+`text/plain`, THE SYSTEM SHALL leave it unchanged. A flat value that differs from its plain-text detail
+is sanitized.
 
 **Priority**: must
 
@@ -194,6 +198,13 @@ closes one of them. The enclosing item and later items are kept (#641).
 
 **Priority**: must
 
+### FR-014
+
+WHEN a Media RSS title or description fills an empty `entry.title` or `entry.summary` THE SYSTEM SHALL
+clear the paired `*_detail`, so the value is sanitized like markup (FR-001, FR-002).
+
+**Priority**: must
+
 ## 4. Non-Functional Requirements
 
 ### NFR-SEC-001
@@ -211,6 +222,12 @@ both. `libfuzzer-sys` has a crate-specific NCSA licence exception.
 `parse_with_limits` (strict), `detect_format`, `date_parsing`, `sanitize` and `encoding`
 (decoding with an HTTP hint). `.github/workflows/fuzz.yml` runs each for 60 seconds on pull
 requests matching its path filter and for 900 seconds weekly. It is not a required check.
+
+### NFR-REL-002
+
+Property tests (`test_576_properties.rs`, `proptest`) check that `parse_date` never panics and
+round-trips RFC 3339 and RFC 2822 timestamps, and that parsing arbitrary, truncated and spliced input
+never panics and respects the limits (#576).
 
 ## 5. Data Model
 
@@ -235,7 +252,7 @@ requests matching its path filter and for 900 seconds weekly. It is not a requir
 `test_itunes_category_limit.rs`, `test_element_lang_cap.rs`, `test_json_extension_memory.rs`,
 `test_nested_text_and_empty_values.rs` and
 `test_acceptance_inheritance_bounds.rs`, `test_633_limits_builders.rs`,
-`test_641_mismatched_end_tags.rs` and `test_641_639_regressions.rs` pass; the fuzz targets run without crashes.
+`test_641_mismatched_end_tags.rs`, `test_641_639_regressions.rs`, `test_621_prose_markup.rs` and `test_576_properties.rs` pass; the fuzz targets run without crashes.
 
 ## 8. Agent Boundaries
 
@@ -252,10 +269,11 @@ requests matching its path filter and for 900 seconds weekly. It is not a requir
 ## 9. Known Discrepancies and Open Items
 
 - 6to4 `2002::/16` embedded IPv4 is not unwrapped (documented in `util/ssrf.rs`).
+- `javascript:` and `data:` URIs pass through URL fields (#683).
+- Sanitization time is quadratic on text with many bare `&` (#684).
 - Former draft 002: shipped by #438 as option A (wired). `resolve_relative_uris` was wired too.
   Deviations from the draft: sanitization is one post-parse pass; JSON plain-text fields are
   treated as HTML; a nesting guard was added.
-- No property-based tests (#576).
 - `unsafe_code` is `forbid` in `feedparser-rs` and `feedparser-rs-py` (`#![forbid(unsafe_code)]`); the workspace lint stays `deny` because `#[napi]` (napi-derive 3.7.2) emits `allow(unsafe_code)`, so `feedparser-rs-node` cannot forbid it (#571).
 
 ## See Also

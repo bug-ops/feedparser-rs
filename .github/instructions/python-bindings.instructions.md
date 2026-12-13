@@ -477,7 +477,7 @@ name = "feedparser-rs"
 version = "0.1.8"
 description = "High-performance RSS/Atom feed parser (drop-in feedparser replacement)"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 classifiers = [
     "Programming Language :: Rust",
     "Programming Language :: Python :: 3",
@@ -506,6 +506,8 @@ pytest tests/ -v
 # Build wheel
 maturin build --release
 ```
+
+The crate enables the pyo3 `abi3-py311` feature, so each platform builds one `cp311-abi3` wheel that installs on CPython 3.11 and later. Do not use CPython APIs outside the stable ABI.
 
 ## Common Pitfalls
 

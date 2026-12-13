@@ -502,7 +502,7 @@ fn parse_box(text: &str) -> Option<GeoLocation> {
 ///
 /// Format: "lat1 lon1 lat2 lon2 ..." (pairs of floats)
 fn parse_coordinates(text: &str) -> Option<Vec<(f64, f64)>> {
-    parse_coordinates_ordered(text, true, 2).into_option()
+    parse_coordinates_ordered(text, AxisOrder::LatLon, 2).into_option()
 }
 
 /// Outcome of [`parse_coordinates_ordered`], distinguishing a coordinate
@@ -530,10 +530,10 @@ impl CoordParse {
 
 /// Parse coordinate tuples, applying the given axis order and dimensionality.
 ///
-/// When `lat_lon_order` is `true`, each tuple's first two values are read as
+/// With [`AxisOrder::LatLon`], each tuple's first two values are read as
 /// `(lat, lon)` directly and validated against the `[-90, 90]`/`[-180, 180]`
 /// degree ranges — the convention `GeoRSS` Simple always uses, and GML uses
-/// for geographic CRSes. When `false` (a projected/non-geographic GML CRS),
+/// for geographic CRSes. With [`AxisOrder::LonLat`] (a projected/non-geographic GML CRS),
 /// the first two values are read as `(lon, lat)` and swapped, and — since
 /// projected coordinates are not degrees (typically meters) — only checked
 /// for finiteness rather than the degree ranges.
@@ -544,7 +544,7 @@ impl CoordParse {
 /// value (including the `GeoRSS` Simple default) chunks by two. Comma
 /// separators (a common non-conformant real-world variant) are normalized
 /// to whitespace before splitting.
-fn parse_coordinates_ordered(text: &str, lat_lon_order: bool, dims: usize) -> CoordParse {
+fn parse_coordinates_ordered(text: &str, order: AxisOrder, dims: usize) -> CoordParse {
     let dims = if dims == 3 { 3 } else { 2 };
     let normalized = text.replace(',', " ");
     let parts: Vec<&str> = normalized.split_whitespace().collect();
@@ -568,9 +568,12 @@ fn parse_coordinates_ordered(text: &str, lat_lon_order: bool, dims: usize) -> Co
         // chunk[2] (present only when dims == 3) is the elevation component;
         // intentionally dropped here — GeoLocation has no z-coordinate slot
         // (see `georss:elev` for the crate's separate elevation field).
-        let (lat, lon) = if lat_lon_order { (a, b) } else { (b, a) };
+        let (lat, lon) = match order {
+            AxisOrder::LatLon => (a, b),
+            AxisOrder::LonLat => (b, a),
+        };
 
-        if lat_lon_order {
+        if order == AxisOrder::LatLon {
             if !(-90.0..=90.0).contains(&lat) || !(-180.0..=180.0).contains(&lon) {
                 return CoordParse::Invalid;
             }
@@ -658,12 +661,24 @@ fn extract_epsg_code(srs_name: &str) -> Option<u32> {
 /// `EPSG` token so it would otherwise fall through to the geographic
 /// default. Defaults to `(lat, lon)` when `srs_name` is absent or doesn't
 /// reference a recognized EPSG code or CRS84.
-fn srs_uses_lat_lon_order(srs_name: Option<&str>) -> bool {
-    match srs_name {
+fn srs_axis_order(srs_name: Option<&str>) -> AxisOrder {
+    let lat_lon = match srs_name {
         None => true,
         Some(name) if name.to_ascii_uppercase().contains("CRS84") => false,
         Some(name) => extract_epsg_code(name).is_none_or(is_geographic_epsg),
+    };
+    if lat_lon {
+        AxisOrder::LatLon
+    } else {
+        AxisOrder::LonLat
     }
+}
+
+/// Order of the first two values of each coordinate tuple.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AxisOrder {
+    LatLon,
+    LonLat,
 }
 
 /// Marker error: a GML geometry's coordinate text was present and non-empty,
@@ -749,8 +764,8 @@ pub fn build_gml_geometry(
         GeoType::Box => return Ok(None),
     };
 
-    let lat_lon_order = srs_uses_lat_lon_order(srs_name.as_deref());
-    let coords = match parse_coordinates_ordered(text, lat_lon_order, dims) {
+    let order = srs_axis_order(srs_name.as_deref());
+    let coords = match parse_coordinates_ordered(text, order, dims) {
         CoordParse::Ok(coords) => coords,
         CoordParse::DimsMismatch => return Err(GmlDimsMismatch),
         CoordParse::Invalid => return Ok(None),
@@ -807,13 +822,13 @@ pub fn build_gml_envelope(
     upper_text: &str,
     dims: usize,
 ) -> Result<Option<GeoLocation>, GmlDimsMismatch> {
-    let lat_lon_order = srs_uses_lat_lon_order(srs_name.as_deref());
-    let lower = match parse_coordinates_ordered(lower_text, lat_lon_order, dims) {
+    let order = srs_axis_order(srs_name.as_deref());
+    let lower = match parse_coordinates_ordered(lower_text, order, dims) {
         CoordParse::Ok(coords) => coords,
         CoordParse::DimsMismatch => return Err(GmlDimsMismatch),
         CoordParse::Invalid => return Ok(None),
     };
-    let upper = match parse_coordinates_ordered(upper_text, lat_lon_order, dims) {
+    let upper = match parse_coordinates_ordered(upper_text, order, dims) {
         CoordParse::Ok(coords) => coords,
         CoordParse::DimsMismatch => return Err(GmlDimsMismatch),
         CoordParse::Invalid => return Ok(None),
@@ -1178,17 +1193,21 @@ mod tests {
     }
 
     #[test]
-    fn test_srs_uses_lat_lon_order() {
-        assert!(srs_uses_lat_lon_order(None));
-        assert!(srs_uses_lat_lon_order(Some("EPSG:4326")));
-        assert!(srs_uses_lat_lon_order(Some("urn:ogc:def:crs:EPSG::4326")));
-        assert!(!srs_uses_lat_lon_order(Some("EPSG:3857")));
-        assert!(srs_uses_lat_lon_order(Some("some-custom-crs")));
+    fn test_srs_axis_order() {
+        assert_eq!(srs_axis_order(None), AxisOrder::LatLon);
+        assert_eq!(srs_axis_order(Some("EPSG:4326")), AxisOrder::LatLon);
+        assert_eq!(
+            srs_axis_order(Some("urn:ogc:def:crs:EPSG::4326")),
+            AxisOrder::LatLon
+        );
+        assert_eq!(srs_axis_order(Some("EPSG:3857")), AxisOrder::LonLat);
+        assert_eq!(srs_axis_order(Some("some-custom-crs")), AxisOrder::LatLon);
         // CRS84 is WGS84 with (lon, lat) axis order despite no EPSG token (#454).
-        assert!(!srs_uses_lat_lon_order(Some(
-            "urn:ogc:def:crs:OGC:1.3:CRS84"
-        )));
-        assert!(!srs_uses_lat_lon_order(Some("OGC:CRS84")));
+        assert_eq!(
+            AxisOrder::LonLat,
+            srs_axis_order(Some("urn:ogc:def:crs:OGC:1.3:CRS84"))
+        );
+        assert_eq!(srs_axis_order(Some("OGC:CRS84")), AxisOrder::LonLat);
     }
 
     #[test]

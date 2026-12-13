@@ -64,11 +64,16 @@ related:
 - [x] T044: Keep bare `&` in text with `bozo` (FR-006) (#662)
 - [x] T011: Align crate docs and Copilot instructions with detection, limits and MSRV (#559, #658)
 - [x] T045: Resync after `SyntaxError`, implied-end second pass, nested `textInput` (FR-023) (#663)
+- [x] T031: Remove redundant entity `bozo` plumbing (#609)
+- [x] T034: Separate the text of adjacent block elements in prose fields (#621)
+- [x] T046: Recover items after elements left open, including an unclosed RSS 1.0 `channel` (FR-023) (#668, #669, #670)
+- [x] T047: Keep the partial item when reading ends on an XML error (FR-004) (#671)
+- [x] T048: Decode attribute values and report bare `&` in them (FR-026) (#673, #680, #682)
+- [x] T049: Replace the `is_empty: bool` helper parameter with `ElementForm` (#562)
 
 ## Open
 
-- [ ] T031: Remove redundant entity `bozo` plumbing (#609)
-- [ ] T034: Separate the text of adjacent block elements in prose fields (#621)
+(none)
 
 ## See Also
 

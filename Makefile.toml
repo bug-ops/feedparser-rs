@@ -146,19 +146,6 @@ args = ["build", "--release", "--out", "dist"]
 description = "Install built wheel"
 cwd = "./crates/feedparser-rs-py"
 command = "uv"
-args = ["pip", "install", "--system", "--reinstall", "--no-deps", "dist/feedparser_rs-0.1.0-cp39-abi3-${CARGO_MAKE_RUST_TARGET_TRIPLE}.whl"]
-# Note: wheel name pattern may need adjustment per platform
-
-[tasks.test-python-install.linux]
-command = "uv"
-args = ["pip", "install", "--system", "--reinstall", "--no-deps", "--find-links", "dist", "feedparser-rs"]
-
-[tasks.test-python-install.mac]
-command = "uv"
-args = ["pip", "install", "--system", "--reinstall", "--no-deps", "--find-links", "dist", "feedparser-rs"]
-
-[tasks.test-python-install.windows]
-command = "uv"
 args = ["pip", "install", "--system", "--reinstall", "--no-deps", "--find-links", "dist", "feedparser-rs"]
 
 [tasks.test-python-run]

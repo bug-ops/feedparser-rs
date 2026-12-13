@@ -14,7 +14,7 @@ status: moc
 > Index of the `feedparser-rs` specifications. They describe the behaviour of the code at
 > release v0.8.0 (branch `release/v0.8.0`, changes since v0.7.2 up to #676) with the
 > `harden-decoding-and-lints`, `feed-correctness-and-limits`, `feed-text-and-language-fixes`,
-> `text-limits-and-release-ci`, `values-limits-ci`, `parity-fetch-errors-and-packaging`, `npm-glibc-floor-and-parser-fixes` `rss10-bozo-itunes-parity` and `parser-recovery-json-bindings` changes applied. Where a spec and the code disagree,
+> `text-limits-and-release-ci`, `values-limits-ci`, `parity-fetch-errors-and-packaging`, `npm-glibc-floor-and-parser-fixes` `rss10-bozo-itunes-parity` `parser-recovery-json-bindings` and `parser-recovery-json-python` (unreleased) changes applied. Where a spec and the code disagree,
 > the code wins and the discrepancy is recorded in the spec.
 
 ## Foundation
@@ -25,17 +25,17 @@ status: moc
 
 | Capability | Spec | Plan | Tasks | Open issues |
 |------------|------|------|-------|-------------|
-| Entry points, format detection, RSS/Atom parsing, bozo | [[core-parsing/spec\|spec]] | [[core-parsing/plan\|plan]] | [[core-parsing/tasks\|tasks]] | #562, #609, #621 |
-| JSON Feed and extension objects | [[json-feed/spec\|spec]] | [[json-feed/plan\|plan]] | [[json-feed/tasks\|tasks]] | none |
+| Entry points, format detection, RSS/Atom parsing, bozo | [[core-parsing/spec\|spec]] | [[core-parsing/plan\|plan]] | [[core-parsing/tasks\|tasks]] | #685, #686, #687 |
+| JSON Feed and extension objects | [[json-feed/spec\|spec]] | [[json-feed/plan\|plan]] | [[json-feed/tasks\|tasks]] | #688 |
 | XML namespace extensions | [[namespaces/spec\|spec]] | [[namespaces/plan\|plan]] | [[namespaces/tasks\|tasks]] | none |
 | iTunes and Podcast 2.0 | [[podcast/spec\|spec]] | [[podcast/plan\|plan]] | [[podcast/tasks\|tasks]] | none |
 | Encoding, dates, text and URL resolution | [[text-processing/spec\|spec]] | [[text-processing/plan\|plan]] | [[text-processing/tasks\|tasks]] | none |
-| HTML sanitization, parser limits, URL safety | [[safety/spec\|spec]] | [[safety/plan\|plan]] | [[safety/tasks\|tasks]] | #576 |
-| HTTP fetching | [[http-fetching/spec\|spec]] | [[http-fetching/plan\|plan]] | [[http-fetching/tasks\|tasks]] | none |
-| Python bindings | [[python-bindings/spec\|spec]] | [[python-bindings/plan\|plan]] | [[python-bindings/tasks\|tasks]] | none |
+| HTML sanitization, parser limits, URL safety | [[safety/spec\|spec]] | [[safety/plan\|plan]] | [[safety/tasks\|tasks]] | #683, #684 |
+| HTTP fetching | [[http-fetching/spec\|spec]] | [[http-fetching/plan\|plan]] | [[http-fetching/tasks\|tasks]] | #692 |
+| Python bindings | [[python-bindings/spec\|spec]] | [[python-bindings/plan\|plan]] | [[python-bindings/tasks\|tasks]] | #690, #691 |
 | Node.js bindings | [[node-bindings/spec\|spec]] | [[node-bindings/plan\|plan]] | [[node-bindings/tasks\|tasks]] | none |
 
-Project-wide open issues: none (#559, #567, #613 were closed in v0.8.0; see [[constitution]]).
+Project-wide open issues: #689 (yanked dependencies).
 
 ## Maintenance
 

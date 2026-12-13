@@ -1,4 +1,5 @@
 use super::generics::{FromAttributes, ParseFrom};
+use crate::parser::attribute_value;
 use crate::util::date::parse_date;
 use compact_str::CompactString;
 use jiff::Timestamp;
@@ -1079,18 +1080,19 @@ impl FromAttributes for Link {
             if attr.value.len() > max_attr_length {
                 continue;
             }
+            let value = attribute_value(&attr);
             match attr.key.as_ref() {
-                "href" => href = Some(attr.value.to_string()),
-                "rel" => rel = Some(attr.value.to_string()),
-                "type" => link_type = Some(attr.value.to_string()),
-                "title" => title = Some(attr.value.to_string()),
-                "hreflang" => hreflang = Some(attr.value.to_string()),
-                "length" => length = Some(attr.value.to_string()),
+                "href" => href = Some(value.to_string()),
+                "rel" => rel = Some(value.to_string()),
+                "type" => link_type = Some(value.to_string()),
+                "title" => title = Some(value.to_string()),
+                "hreflang" => hreflang = Some(value.to_string()),
+                "length" => length = Some(value.to_string()),
                 "thr:count" => {
-                    thr_count = attr.value.to_string().trim().parse::<u32>().ok();
+                    thr_count = value.to_string().trim().parse::<u32>().ok();
                 }
                 "thr:updated" => {
-                    thr_updated = parse_date(attr.value.to_string().trim());
+                    thr_updated = parse_date(value.to_string().trim());
                 }
                 _ => {}
             }
@@ -1133,11 +1135,12 @@ impl FromAttributes for Tag {
             if attr.value.len() > max_attr_length {
                 continue;
             }
+            let value = attribute_value(&attr);
 
             match attr.key.as_ref() {
-                "term" => term = Some(attr.value.to_string()),
-                "scheme" | "domain" => scheme = Some(attr.value.to_string()),
-                "label" => label = Some(attr.value.to_string()),
+                "term" => term = Some(value.to_string()),
+                "scheme" | "domain" => scheme = Some(value.to_string()),
+                "label" => label = Some(value.to_string()),
                 _ => {}
             }
         }
@@ -1163,11 +1166,12 @@ impl FromAttributes for Enclosure {
             if attr.value.len() > max_attr_length {
                 continue;
             }
+            let value = attribute_value(&attr);
 
             match attr.key.as_ref() {
-                "url" => url = Some(attr.value.to_string()),
-                "length" => length = Some(attr.value.to_string()),
-                "type" => enclosure_type = Some(attr.value.to_string()),
+                "url" => url = Some(value.to_string()),
+                "length" => length = Some(value.to_string()),
+                "type" => enclosure_type = Some(value.to_string()),
                 _ => {}
             }
         }
@@ -1198,12 +1202,13 @@ impl FromAttributes for MediaThumbnail {
             if attr.value.len() > max_attr_length {
                 continue;
             }
+            let value = attribute_value(&attr);
 
             match attr.key.as_ref() {
-                "url" => url = Some(attr.value.to_string()),
-                "width" => width = Some(attr.value.to_string()),
-                "height" => height = Some(attr.value.to_string()),
-                "time" => time = Some(attr.value.to_string()),
+                "url" => url = Some(value.to_string()),
+                "width" => width = Some(value.to_string()),
+                "height" => height = Some(value.to_string()),
+                "time" => time = Some(value.to_string()),
                 _ => {}
             }
         }
@@ -1242,23 +1247,24 @@ impl FromAttributes for MediaContent {
             if attr.value.len() > max_attr_length {
                 continue;
             }
+            let value = attribute_value(&attr);
 
             match attr.key.as_ref() {
-                "url" => url = Some(attr.value.to_string()),
-                "type" => content_type = Some(attr.value.to_string()),
-                "medium" => medium = Some(attr.value.to_string()),
-                "fileSize" => filesize = Some(attr.value.to_string()),
-                "width" => width = Some(attr.value.to_string()),
-                "height" => height = Some(attr.value.to_string()),
-                "duration" => duration = Some(attr.value.to_string()),
-                "bitrate" => bitrate = Some(attr.value.to_string()),
-                "lang" => lang = Some(attr.value.to_string()),
-                "channels" => channels = Some(attr.value.to_string()),
-                "codec" => codec = Some(attr.value.to_string()),
-                "expression" => expression = Some(attr.value.to_string()),
-                "isDefault" => isdefault = Some(attr.value.to_string()),
-                "samplingrate" => samplingrate = Some(attr.value.to_string()),
-                "framerate" => framerate = Some(attr.value.to_string()),
+                "url" => url = Some(value.to_string()),
+                "type" => content_type = Some(value.to_string()),
+                "medium" => medium = Some(value.to_string()),
+                "fileSize" => filesize = Some(value.to_string()),
+                "width" => width = Some(value.to_string()),
+                "height" => height = Some(value.to_string()),
+                "duration" => duration = Some(value.to_string()),
+                "bitrate" => bitrate = Some(value.to_string()),
+                "lang" => lang = Some(value.to_string()),
+                "channels" => channels = Some(value.to_string()),
+                "codec" => codec = Some(value.to_string()),
+                "expression" => expression = Some(value.to_string()),
+                "isDefault" => isdefault = Some(value.to_string()),
+                "samplingrate" => samplingrate = Some(value.to_string()),
+                "framerate" => framerate = Some(value.to_string()),
                 _ => {}
             }
         }

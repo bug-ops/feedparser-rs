@@ -559,6 +559,7 @@ fn detect_bom(data: &[u8]) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::assert_matches;
 
     #[test]
     fn test_detect_utf8_bom() {
@@ -826,14 +827,10 @@ mod tests {
             DocumentEncoding::Whatwg(UTF_8),
             "{declared}"
         );
-        assert!(
-            matches!(
-                decoded.outcome,
-                DecodeOutcome::Overridden { declared: found } if found.name() == declared
-            ),
+        assert_matches!(decoded.outcome,
+                DecodeOutcome::Overridden { declared: found } if found.name() == declared,
             "{declared}: {:?}",
-            decoded.outcome
-        );
+            decoded.outcome);
     }
 
     #[test]

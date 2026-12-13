@@ -6,18 +6,16 @@
 
 use feedparser_rs::http::{FetchError, HttpStatus, validate_url};
 use feedparser_rs::{FeedError, ParserLimits, SsrfRejection, parse_url, parse_url_with_limits};
+use std::assert_matches;
 
 #[test]
 fn reserved_ip_literal_is_a_blocked_address() {
     let err = parse_url("http://127.0.0.1/feed.xml", None, None, None).err();
-    assert!(
-        matches!(
-            err,
-            Some(FeedError::Fetch(FetchError::BlockedAddress {
-                reason: SsrfRejection::ReservedIp { .. }
-            }))
-        ),
-        "{err:?}"
+    assert_matches!(
+        err,
+        Some(FeedError::Fetch(FetchError::BlockedAddress {
+            reason: SsrfRejection::ReservedIp { .. }
+        }))
     );
 }
 
@@ -31,48 +29,36 @@ fn blocked_address_is_reported_by_the_limits_entry_point_too() {
         ParserLimits::default(),
     )
     .err();
-    assert!(
-        matches!(
-            err,
-            Some(FeedError::Fetch(FetchError::BlockedAddress { .. }))
-        ),
-        "{err:?}"
+    assert_matches!(
+        err,
+        Some(FeedError::Fetch(FetchError::BlockedAddress { .. }))
     );
 }
 
 #[test]
 fn unsupported_scheme_is_a_blocked_address() {
     let err = parse_url("ftp://example.com/feed", None, None, None).err();
-    assert!(
-        matches!(
-            err,
-            Some(FeedError::Fetch(FetchError::BlockedAddress {
-                reason: SsrfRejection::UnsupportedScheme { .. }
-            }))
-        ),
-        "{err:?}"
+    assert_matches!(
+        err,
+        Some(FeedError::Fetch(FetchError::BlockedAddress {
+            reason: SsrfRejection::UnsupportedScheme { .. }
+        }))
     );
 }
 
 #[test]
 fn unparseable_url_is_an_invalid_url() {
     let err = parse_url("not a url", None, None, None).err();
-    assert!(
-        matches!(err, Some(FeedError::Fetch(FetchError::InvalidUrl(_)))),
-        "{err:?}"
-    );
+    assert_matches!(err, Some(FeedError::Fetch(FetchError::InvalidUrl(_))));
 }
 
 #[test]
 fn validate_url_returns_typed_errors() {
-    assert!(matches!(
+    assert_matches!(
         validate_url("http://127.0.0.1/"),
         Err(FetchError::BlockedAddress { .. })
-    ));
-    assert!(matches!(
-        validate_url("::::"),
-        Err(FetchError::InvalidUrl(_))
-    ));
+    );
+    assert_matches!(validate_url("::::"), Err(FetchError::InvalidUrl(_)));
 }
 
 #[test]

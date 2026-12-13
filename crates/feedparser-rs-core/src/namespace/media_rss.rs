@@ -182,9 +182,11 @@ pub fn handle_entry_element(element: &str, text: &str, entry: &mut Entry, limits
     match element {
         "title" if entry.title.is_none() => {
             entry.title = Some(text.to_string());
+            entry.title_detail = None;
         }
         "description" if entry.summary.is_none() => {
             entry.summary = Some(text.to_string());
+            entry.summary_detail = None;
         }
         "keywords" => {
             // Store raw comma-separated string

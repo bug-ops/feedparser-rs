@@ -1,6 +1,7 @@
 //! #655, #656, #657: nested and textless `itunes:category`, and `itunes:image` precedence.
 
 use feedparser_rs::{ParserLimits, Result, parse, parse_with_limits};
+use std::assert_matches;
 
 const NS: &str = r#"xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd""#;
 
@@ -122,6 +123,6 @@ fn test_deep_textless_category_chain_does_not_overflow_the_stack() {
             .stack_size(2 * 1024 * 1024)
             .spawn(move || terms(&data, limits).map(|t| t.iter().any(|term| term == "Leaf")))
             .map(std::thread::JoinHandle::join);
-        assert!(matches!(parsed, Ok(Ok(Ok(true)))), "{parsed:?}");
+        assert_matches!(parsed, Ok(Ok(Ok(true))));
     }
 }

@@ -118,7 +118,7 @@ jobs:
       - name: Setup Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: '3.14'
+          python-version: '3.15'
 
       - name: Cache Cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -195,6 +195,32 @@ jobs:
       - name: Run Biome
         working-directory: crates/feedparser-rs-node
         run: biome check .
+
+  # Secret scan over the whole history
+  gitleaks:
+    name: Secret Scan (gitleaks)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    env:
+      GITLEAKS_VERSION: '8.30.1'
+      GITLEAKS_SHA256: '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install gitleaks
+        run: |
+          archive="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -sSfL -o "$RUNNER_TEMP/$archive" "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/$archive"
+          echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/$archive" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP" gitleaks
+
+      - name: Run gitleaks
+        run: '"$RUNNER_TEMP/gitleaks" git --config .gitleaks.toml --redact --verbose .'
 
   # Security audit
   security:
@@ -317,19 +343,15 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-        python: ['3.10', '3.11', '3.12', '3.13', '3.14']
+        python: ['3.11', '3.12', '3.13', '3.14', '3.15']
         exclude:
           # Reduce matrix size - test all versions on Linux only
-          - os: macos-latest
-            python: '3.10'
           - os: macos-latest
             python: '3.11'
           - os: macos-latest
             python: '3.12'
           - os: macos-latest
             python: '3.13'
-          - os: windows-latest
-            python: '3.10'
           - os: windows-latest
             python: '3.11'
           - os: windows-latest
@@ -377,7 +399,7 @@ jobs:
         run: cargo make ci-test-python
 
       - name: Run Python crate Rust unit tests
-        if: runner.os == 'Linux' && matrix.python == '3.14'
+        if: runner.os == 'Linux' && matrix.python == '3.15'
         run: cargo test -p feedparser-rs-py --lib
         env:
           PYO3_PYTHON: ${{ steps.setup-python.outputs.python-path }}
@@ -544,7 +566,7 @@ jobs:
       - name: Setup Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: '3.14'
+          python-version: '3.15'
 
       - name: Install uv
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
@@ -712,7 +734,7 @@ jobs:
   # All checks passed gate
   ci-success:
     name: CI Success
-    needs: [changes, lint-stable, lint-nightly, lint-python, lint-node, security, test-rust, test-python, test-node, coverage-rust, coverage-python, coverage-node, msrv, semver]
+    needs: [changes, lint-stable, lint-nightly, lint-python, lint-node, gitleaks, security, test-rust, test-python, test-node, coverage-rust, coverage-python, coverage-node, msrv, semver]
     runs-on: ubuntu-latest
     if: always()
     permissions:
@@ -764,6 +786,13 @@ jobs:
             FAILED=1
           else
             echo "lint-node: ${{ needs.lint-node.result }} ✓"
+          fi
+
+          if [[ "${{ needs.gitleaks.result }}" != "success" ]]; then
+            echo "gitleaks: ${{ needs.gitleaks.result }} ✗ (must succeed)"
+            FAILED=1
+          else
+            echo "gitleaks: ${{ needs.gitleaks.result }} ✓"
           fi
 
           # Check all other jobs (success or skipped is OK)

@@ -34,6 +34,7 @@ related:
 
 - [x] T012: Keep funding and soundbite text after child elements (#622)
 - [x] T009: `parse_itunes_category` under the function limit (#592)
+- [x] T018: One depth rule for nested `itunes:category` (FR-001) (#660)
 
 ## See Also
 

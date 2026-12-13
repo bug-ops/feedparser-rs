@@ -77,7 +77,9 @@ RUSTFLAGS="-D warnings" RUSTDOCFLAGS="--deny rustdoc::broken_intra_doc_links" ca
 
 CI (`.github/workflows/ci.yml`) additionally runs `cargo deny`, doctests, Python tests,
 Node.js tests, generated-binding drift check, coverage, an MSRV check and, on pull requests,
-a `semver` job. Rust tests run on
+a `semver` job and a `gitleaks` secret scan of the full history (required check, configured by
+`.gitleaks.toml`, #666). Python is tested on 3.11 to 3.15. Parser invariants have property tests
+(#576). Rust tests run on
 Linux, macOS and Windows. Fuzzing runs in a separate, non-required workflow ([[safety/spec]]).
 
 The `semver` job runs `cargo semver-checks check-release -p feedparser-rs` against the pull

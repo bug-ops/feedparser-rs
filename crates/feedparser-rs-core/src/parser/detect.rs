@@ -7,6 +7,7 @@ use crate::types::FeedVersion;
 use quick_xml::{Reader, events::BytesStart, events::Event};
 use serde::Deserialize;
 use serde::de::{Deserializer as _, IgnoredAny, MapAccess, Visitor};
+use serde_json::value::RawValue;
 
 /// Default namespace of an RSS 0.90 `rdf:RDF` document.
 const NETSCAPE_RSS090_NS: &str = "http://my.netscape.com/rdf/simple/0.9/";
@@ -69,11 +70,13 @@ impl AtomDialect {
     }
 }
 
-/// Versions a JSON Feed `version` URL can name.
+/// Versions a JSON Feed can be parsed as.
 #[derive(Debug, Clone, Copy)]
 pub(super) enum JsonFeedDialect {
     V10,
     V11,
+    /// Recognized by its members; no known `version` URL.
+    Unknown,
 }
 
 impl JsonFeedDialect {
@@ -89,6 +92,7 @@ impl JsonFeedDialect {
         match self {
             Self::V10 => FeedVersion::JsonFeed10,
             Self::V11 => FeedVersion::JsonFeed11,
+            Self::Unknown => FeedVersion::Unknown,
         }
     }
 }
@@ -118,11 +122,13 @@ impl Detected {
 /// Auto-detect feed format from raw data
 ///
 /// Examines the input data to determine the feed format by analyzing:
-/// 1. Whether it's JSON (starts with `{`) → JSON Feed, from the top-level `version`
+/// 1. Whether it's JSON (starts with `{`) → JSON Feed, from the top-level `version`,
+///    or from the members `feed_url`, or `items` with `title` or `home_page_url`
 /// 2. Root XML element name and attributes → RSS or Atom
 ///
 /// Detection only routes; it does not validate. Truncated or malformed input that
 /// announces a known version is reported as that version, and parsing it sets `bozo`.
+/// A JSON Feed recognized only by its members is reported as `Unknown`.
 ///
 /// # Arguments
 ///
@@ -161,14 +167,43 @@ pub(super) fn detect(data: &[u8]) -> Detected {
 #[serde(field_identifier, rename_all = "lowercase")]
 enum TopLevelKey {
     Version,
+    #[serde(rename = "feed_url")]
+    FeedUrl,
+    /// Either member tells a generic `items` list apart from a feed.
+    #[serde(rename = "title", alias = "home_page_url")]
+    TitleOrHomePage,
+    Items,
     #[serde(other)]
     Other,
 }
 
-/// Records each top-level `version` as it is read, so a later syntax error keeps it.
-struct VersionProbe<'a>(&'a mut Option<JsonFeedDialect>);
+/// The top-level members that decide whether a JSON document is a feed.
+#[derive(Default)]
+struct JsonShape {
+    dialect: Option<JsonFeedDialect>,
+    feed_url: bool,
+    title_or_home_page: bool,
+    items: bool,
+}
 
-impl<'de> Visitor<'de> for VersionProbe<'_> {
+impl JsonShape {
+    /// The narrow rule for a document without a known `version`: a generic `items`
+    /// member alone is common in unrelated JSON.
+    const fn detected(&self) -> Detected {
+        match self.dialect {
+            Some(dialect) => Detected::JsonFeed(dialect),
+            None if self.feed_url || (self.items && self.title_or_home_page) => {
+                Detected::JsonFeed(JsonFeedDialect::Unknown)
+            }
+            None => Detected::Unrecognized,
+        }
+    }
+}
+
+/// Records each top-level key as it is read, so a later syntax error keeps it.
+struct ShapeProbe<'a>(&'a mut JsonShape);
+
+impl<'de> Visitor<'de> for ShapeProbe<'_> {
     type Value = ();
 
     fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -179,15 +214,20 @@ impl<'de> Visitor<'de> for VersionProbe<'_> {
         while let Some(key) = map.next_key::<TopLevelKey>()? {
             match key {
                 TopLevelKey::Version => {
-                    *self.0 = map
-                        .next_value::<Option<String>>()?
+                    // Read raw: a non-string `version` must not end the probe.
+                    let raw = map.next_value::<&RawValue>()?;
+                    self.0.dialect = serde_json::from_str::<String>(raw.get())
+                        .ok()
                         .as_deref()
                         .and_then(JsonFeedDialect::from_url);
+                    continue;
                 }
-                TopLevelKey::Other => {
-                    map.next_value::<IgnoredAny>()?;
-                }
+                TopLevelKey::FeedUrl => self.0.feed_url = true,
+                TopLevelKey::TitleOrHomePage => self.0.title_or_home_page = true,
+                TopLevelKey::Items => self.0.items = true,
+                TopLevelKey::Other => {}
             }
+            map.next_value::<IgnoredAny>()?;
         }
         Ok(())
     }
@@ -195,10 +235,10 @@ impl<'de> Visitor<'de> for VersionProbe<'_> {
 
 /// Streams over the whole document without building a DOM.
 fn detect_json_feed(data: &[u8]) -> Detected {
-    let mut dialect = None;
-    // The probe's result is dropped on purpose: `dialect` holds all that routing needs.
-    drop(serde_json::Deserializer::from_slice(data).deserialize_map(VersionProbe(&mut dialect)));
-    dialect.map_or(Detected::Unrecognized, Detected::JsonFeed)
+    let mut shape = JsonShape::default();
+    // The probe's result is dropped on purpose: `shape` holds all that routing needs.
+    drop(serde_json::Deserializer::from_slice(data).deserialize_map(ShapeProbe(&mut shape)));
+    shape.detected()
 }
 
 /// Returns true if the data contains the Netscape RSS 0.91 DOCTYPE declaration.

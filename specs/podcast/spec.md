@@ -55,7 +55,9 @@ elements. `categories` and `keywords` hold at most `max_tags` items; extra ones 
 Every nested `itunes:category` becomes a tag, in document order and within `max_tags`;
 `ItunesCategory.subcategory` holds the first nested one (#655). An `itunes:category` without
 `text` adds no tag or category itself, but its nested categories are processed as top-level
-categories at any depth, without recursion (#656).
+categories at any depth, without recursion (#656). A child category (open or self-closing) deeper than
+`max_nesting_depth` is skipped with its subtree and sets `bozo` ("XML nesting depth exceeds
+maximum"); the data read before it and the rest of the feed are kept (#660).
 
 **Priority**: must
 
@@ -148,8 +150,8 @@ WHEN a Podcast element in Atom or RSS 1.0 has malformed attributes THE SYSTEM SH
 
 WHEN iTunes elements in an RSS 2.0 item are empty THE SYSTEM SHALL follow [[core-parsing/spec]]
 FR-019 for `title`, `author`, `subtitle`, `summary` and `episodeType`. WHEN iTunes `title`,
-`subtitle` or `summary` contain child elements THE SYSTEM SHALL keep all their text
-([[core-parsing/spec]] FR-021).
+`subtitle` or `summary` contain child elements THE SYSTEM SHALL keep their markup, and WHEN a podcast
+funding message or soundbite title does, only the text ([[core-parsing/spec]] FR-021, #622).
 
 **Priority**: must
 
@@ -188,7 +190,7 @@ time_splits }`, `PodcastValueTimeSplit`, `PodcastChat { server, protocol, accoun
 ## 7. Success Criteria
 
 `test_podcast_namespace.rs`, `test_acceptance_podcast_ns.rs`, `test_podcast_stream_position.rs`,
-`test_itunes_category_limit.rs`, `test_655_itunes_category_nested.rs`, `test_631_atom_itunes_author.rs`, `test_635_entry_image.rs`, `test_nested_text_and_empty_values.rs`, parser unit tests and the binding tests pass.
+`test_itunes_category_limit.rs`, `test_655_itunes_category_nested.rs`, `test_660_itunes_category_depth.rs`, `test_631_atom_itunes_author.rs`, `test_635_entry_image.rs`, `test_nested_text_and_empty_values.rs`, parser unit tests and the binding tests pass.
 
 ## 8. Agent Boundaries
 

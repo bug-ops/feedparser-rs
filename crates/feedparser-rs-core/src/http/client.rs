@@ -378,6 +378,7 @@ fn truncate_at_char_boundary(s: &str, max: usize) -> &str {
 mod tests {
     use super::*;
     use flate2::{Compression, write::GzEncoder};
+    use std::assert_matches;
     use std::io::Write as _;
 
     #[test]
@@ -922,12 +923,12 @@ mod tests {
             "Invalid\nHeader",
             HeaderField::UserAgent,
         );
-        assert!(matches!(
+        assert_matches!(
             result,
             Err(FetchError::InvalidHeader {
                 name: HeaderField::UserAgent
             })
-        ));
+        );
         assert_eq!(
             result.unwrap_err().to_string(),
             "Invalid User-Agent header value"

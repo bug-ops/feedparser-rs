@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Python 3.15 support; wheels use the stable ABI (`abi3`), one per platform
+- Property tests for parser invariants and a secret scanning CI job
+
+### Changed
+
+- **Breaking**: Python 3.10 is no longer supported; 3.11 is the minimum
+- **Breaking**: text fields that are sanitized keep child markup and are typed `xhtml`
+- **Breaking**: the unresolved entity reason is "Unresolvable entity in text", and field-specific reasons now take precedence over document-level ones
+- **Breaking**: the nesting depth reason for dropped inline markup and categories is "XML nesting depth exceeds maximum"
+- `FeedError::XmlError` is no longer returned by the parser; XML errors are reported through `bozo`
+- **Breaking**: a JSON Feed without a `version` field is recognized by its shape and parsed with `bozo` "Missing version field" instead of failing as an unknown format
+- A Python object returns the same `json_extensions` dictionary on repeated access
+
+### Fixed
+
+- Items after unclosed elements are extracted, including RSS 1.0 items in an unclosed `channel`
+- A truncated document keeps its last partial item
+- A bare ampersand in an attribute value sets `bozo` and keeps the element
+- Atom `generator` `uri` and `version`, `content` `src`, and link, category and enclosure attributes are unescaped
+- Deeply nested `itunes:category` elements are dropped without losing the rest of the feed
+- Media title and description fallback values are sanitized
+- Numeric JSON Feed ids keep their original notation
+
+### Security
+
+- Update `serde_json` to 1.0.157 (RUSTSEC-2026-0649, RUSTSEC-2026-0650, RUSTSEC-2026-0659) and `rustls` to 0.23.48
+
 ## [0.8.0] - 2026-12-02
 
 ### Added

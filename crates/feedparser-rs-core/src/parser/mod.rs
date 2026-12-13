@@ -14,6 +14,7 @@ use crate::{
     util::encoding::decode_document,
 };
 
+pub use common::{Prose, attribute_value};
 pub use detect::detect_format;
 use detect::{Detected, detect};
 
@@ -26,9 +27,9 @@ use detect::{Detected, detect};
 ///
 /// # Errors
 ///
-/// Returns a `FeedError` if the feed cannot be parsed. However, in most cases,
-/// the parser will set the `bozo` flag and return partial results rather than
-/// returning an error.
+/// Returns a `FeedError` if the feed is rejected before parsing, such as one over the
+/// size limit. Malformed XML is not an error: the result carries what could be read
+/// and has `bozo` set.
 ///
 /// # Examples
 ///
@@ -69,9 +70,8 @@ pub fn parse(data: &[u8]) -> Result<ParsedFeed> {
 ///
 /// # Errors
 ///
-/// Returns `FeedError::InvalidFormat` if `data` exceeds `limits.max_feed_size_bytes`,
-/// or the error of a parser that cannot continue. An unrecognized format is not an
-/// error; it sets `bozo`.
+/// Returns `FeedError::InvalidFormat` if `data` exceeds `limits.max_feed_size_bytes`.
+/// Malformed XML and an unrecognized format are not errors; they set `bozo`.
 pub fn parse_with_limits(data: &[u8], limits: crate::ParserLimits) -> Result<ParsedFeed> {
     parse_with_options(
         data,
@@ -105,9 +105,8 @@ pub fn parse_with_limits(data: &[u8], limits: crate::ParserLimits) -> Result<Par
 ///
 /// # Errors
 ///
-/// Returns `FeedError::InvalidFormat` if `data` exceeds the size limit, or the
-/// error of a parser that cannot continue. An unrecognized format is not an error;
-/// it sets `bozo`.
+/// Returns `FeedError::InvalidFormat` if `data` exceeds the size limit. Malformed XML
+/// and an unrecognized format are not errors; they set `bozo`.
 pub fn parse_with_options(data: &[u8], options: &crate::ParseOptions) -> Result<ParsedFeed> {
     parse_with_content_type(data, None, options)
 }
@@ -190,21 +189,20 @@ fn finish(
 /// Detects the format of UTF-8 `data` and runs the matching parser.
 fn parse_decoded(data: &[u8], options: &crate::ParseOptions) -> Result<ParsedFeed> {
     let limits = options.limits;
-    let resolve_relative_uris = options.resolve_relative_uris;
     // Detection needs UTF-8 input (required for correct UTF-16 handling).
     match detect(data) {
         // RSS variants (all use RSS 2.0 parser; overwrite version after parsing)
         Detected::Rss(dialect) => {
-            let mut parsed = rss::parse_rss20_with_options(data, limits, resolve_relative_uris)?;
+            let mut parsed = rss::parse_rss20_with_options(data, options)?;
             parsed.version = dialect.version();
             Ok(parsed)
         }
 
-        Detected::Atom(_) => atom::parse_atom10_with_options(data, limits, resolve_relative_uris),
+        Detected::Atom(_) => atom::parse_atom10_with_options(data, options),
 
         // RSS 1.0 and 0.90 (RDF)
         Detected::Rdf(dialect) => {
-            let mut parsed = rss10::parse_rss10_with_options(data, limits, resolve_relative_uris)?;
+            let mut parsed = rss10::parse_rss10_with_options(data, options)?;
             parsed.version = dialect.version();
             Ok(parsed)
         }

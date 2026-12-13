@@ -16,7 +16,7 @@ related:
 
 ## 1. Overview
 
-The PyPI package `feedparser-rs` (import `feedparser_rs`, Python 3.10 or newer) offers a
+The PyPI package `feedparser-rs` (import `feedparser_rs`, Python 3.11 or newer) offers a
 `feedparser`-style API over the core crate.
 
 ### Out of Scope
@@ -91,7 +91,8 @@ from `feedparser_rs` ([[http-fetching/spec]] FR-008, #634).
 WHEN `json_extensions` is read THE SYSTEM SHALL return native Python values, on feed, entry,
 `Person`, `Link` and `Enclosure` (sanitized like feed and entry). `keys()` of `Person`, `Link` and
 `Enclosure` always lists `json_extensions` last (behaviour change); `values()` and `items()`
-return Python objects (#659).
+return Python objects (#659). One `Person`, `Link` or `Enclosure` object returns the same dict on every
+access, so changes to it persist on that object (#674).
 
 **Priority**: should
 
@@ -133,7 +134,9 @@ are `#[expect(.., reason = "..")]`.
 
 ### NFR-POR-001
 
-Package classifiers list Python 3.10 to 3.14. The maturin configuration does not enable the
+Python 3.11 to 3.15 is supported (`requires-python >= 3.11`, classifiers, CI). The crate enables PyO3
+`abi3-py311`, and the release builds one `cp311-abi3` wheel per platform (#678, #679). The maturin
+configuration does not enable the
 deprecated PyO3 `extension-module` feature (maturin sets the environment variable itself).
 
 ## 5. Data Model
@@ -152,7 +155,7 @@ Wrapper classes mirroring the core types (`src/types/`).
 
 ## 7. Success Criteria
 
-`pytest` suite in `crates/feedparser-rs-py/tests/`, including `test_acceptance_str_input.py`, `test_acceptance_630_gil.py`, `test_acceptance_633_limits.py`, `test_acceptance_634_fetch_errors.py` and `test_acceptance_635_entry_image.py`, passes
+`pytest` suite in `crates/feedparser-rs-py/tests/`, including `test_acceptance_str_input.py`, `test_acceptance_630_gil.py`, `test_acceptance_633_limits.py`, `test_acceptance_634_fetch_errors.py` and `test_acceptance_635_entry_image.py` and `test_674_json_extensions_identity.py`, passes
 in CI.
 
 ## 8. Agent Boundaries
@@ -169,6 +172,8 @@ in CI.
 ## 9. Known Discrepancies and Open Items
 
 - `parse_url` accepts no `limits`; use `parse_url_with_limits`.
+- List and `*_detail` getters build new objects on every access, so changes made through them are lost (#690).
+- Free-threaded CPython is not supported (#691).
 - `ParserLimits` is keyword-only: positional construction raises `TypeError`.
 - No stub file lists signatures. [NEEDS CLARIFICATION: the exact attribute set of each wrapper is
   not enumerated here; the source is authoritative.]

@@ -1,0 +1,11 @@
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "sha512 checksums of the pinned @napi-rs/cross-toolchain tarballs, not secrets"
+# Without targetRules, gitleaks 8.30.1 skips the whole file on the path alone, ignoring `condition`.
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''\.github/workflows/release\.yml''']
+regexTarget = "line"
+regexes = ['''napi_cross_sha512:''']

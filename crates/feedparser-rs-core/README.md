@@ -220,7 +220,7 @@ Recovery keeps as much data as possible, and each case sets `bozo = true`:
 - A bare `&` in element text stays literal; the item is not dropped.
 - An unclosed unknown element or corrupted markup does not swallow the items that follow.
 - Truncated or corrupted JSON Feed keeps the feed metadata and the complete leading items.
-- A numeric JSON Feed item `id` is kept as a string.
+- A numeric JSON Feed item `id` is kept as a string, written as in the source (`1.50` stays `"1.50"`).
 
 ## Parser Limits
 

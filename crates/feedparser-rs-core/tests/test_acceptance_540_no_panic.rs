@@ -63,6 +63,7 @@ fn test_parse_date_non_ascii_input_returns_none() {
 mod http {
     use feedparser_rs::http::FetchError;
     use feedparser_rs::{FeedError, parse_url};
+    use std::assert_matches;
 
     const URL: &str = "https://example.com/";
 
@@ -71,19 +72,19 @@ mod http {
     fn test_parse_url_etag_split_char_returns_http_error() {
         let etag = format!("\n{}", "é".repeat(600));
         let result = parse_url(URL, Some(&etag), None, None);
-        assert!(matches!(
+        assert_matches!(
             result,
             Err(FeedError::Fetch(FetchError::InvalidHeader { .. }))
-        ));
+        );
     }
 
     #[test]
     fn test_parse_url_modified_split_char_returns_http_error() {
         let modified = format!("\n{}", "é".repeat(40));
         let result = parse_url(URL, None, Some(&modified), None);
-        assert!(matches!(
+        assert_matches!(
             result,
             Err(FeedError::Fetch(FetchError::InvalidHeader { .. }))
-        ));
+        );
     }
 }

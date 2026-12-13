@@ -30,7 +30,7 @@ fn rss20_channel_title_with_markup_around_ampersand_is_kept() -> Result<()> {
 <item><title>A</title></item></channel></rss>"#;
     let feed = parse(xml)?;
     assert!(feed.bozo);
-    assert_eq!(feed.feed.title.as_deref(), Some("Tom &amp; Jerry"));
+    assert_eq!(feed.feed.title.as_deref(), Some("Tom <b>&amp;</b> Jerry"));
     assert_eq!(titles(&feed), ["A"]);
     Ok(())
 }

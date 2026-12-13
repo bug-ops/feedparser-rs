@@ -13,8 +13,9 @@ use super::{hub_url, is_json_extension_key, parse_item};
 use crate::{
     ParserLimits, parser::common::entry_capacity_hint, types::Entry, util::text::truncate_to_length,
 };
-use serde::de::{DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visitor};
-use serde_json::{Map, Value};
+use serde::Deserialize;
+use serde::de::{DeserializeSeed, Deserializer, Error as _, MapAccess, SeqAccess, Visitor};
+use serde_json::{Map, Value, value::RawValue};
 use std::fmt;
 
 /// Longer than every known version URL, so a truncated one never matches by accident.
@@ -223,20 +224,22 @@ enum Shape {
     Text,
     /// Identifier, URL, date, type or non-string scalar; dropped past the length limit.
     Token,
-    /// An item `id`: a number is kept, a container reads as an empty one of its kind so that
-    /// it stays distinguishable from `null` and from an over-long string, which read as absent.
+    /// An item `id`: a number is stored as the string of its literal, a container reads as
+    /// an empty array so that it stays distinguishable from `null` and from an over-long
+    /// value, which read as absent.
     Id,
     /// The feed `version`, exempt from the limit so a tight one cannot reject the feed.
+    /// A container reads as an empty array, so that it stays distinguishable from `null`.
     Version,
     Object(ObjectKind),
     Array(ArrayKind),
 }
 
 impl Shape {
-    /// The stored value of a container where this shape expects a scalar.
-    fn collapsed(self, container: Value) -> Value {
-        if matches!(self, Self::Id) {
-            container
+    /// The stored value of a container where this shape expects something else.
+    const fn mistyped_container(self) -> Value {
+        if matches!(self, Self::Version) {
+            Value::Array(Vec::new())
         } else {
             Value::Null
         }
@@ -377,7 +380,7 @@ fn read_object<'de, A: MapAccess<'de>>(
     }))? {
         match read {
             Some((key, Member::Typed(shape))) => {
-                let field = map.next_value_seed(Walk(Field { shape, context }))?;
+                let field = map.next_value_seed(Field { shape, context })?;
                 members.insert(key, field, context.extension_memory);
             }
             Some((key, Member::Extension)) => {
@@ -421,12 +424,9 @@ impl<'de> Projection<'de> for Field<'_> {
 
     fn seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Pruned, A::Error> {
         let Shape::Array(kind) = self.shape else {
-            return Skip.seq(seq).map(|()| {
-                (
-                    self.shape.collapsed(Value::Array(Vec::new())),
-                    Memory::default(),
-                )
-            });
+            return Skip
+                .seq(seq)
+                .map(|()| (self.shape.mistyped_container(), Memory::default()));
         };
         let element = Self {
             shape: kind.element(),
@@ -458,18 +458,55 @@ impl<'de> Projection<'de> for Field<'_> {
 
     fn map<A: MapAccess<'de>>(self, map: A) -> Result<Pruned, A::Error> {
         let Shape::Object(kind) = self.shape else {
-            return Skip.map(map).map(|()| {
-                (
-                    self.shape.collapsed(Value::Object(Map::new())),
-                    Memory::default(),
-                )
-            });
+            return Skip
+                .map(map)
+                .map(|()| (self.shape.mistyped_container(), Memory::default()));
         };
         let read = read_object(map, kind, self.context)?;
         let memory = read.memory();
         let mut object = read.object;
         object.extend(read.extensions.into_map());
         Ok((Value::Object(object), memory))
+    }
+}
+
+impl<'de> DeserializeSeed<'de> for Field<'_> {
+    type Value = Pruned;
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Pruned, D::Error> {
+        if !matches!(self.shape, Shape::Id) {
+            return Walk(self).deserialize(deserializer);
+        }
+        let raw = <&RawValue>::deserialize(deserializer)?;
+        self.id(raw.get()).map_err(|e| {
+            // The position is relative to the literal; the outer reader adds the real one.
+            let message = e.to_string();
+            D::Error::custom(message.split(" at line ").next().unwrap_or_default())
+        })
+    }
+}
+
+impl Field<'_> {
+    /// Reads an item `id` from its source text, so that a number keeps its literal form.
+    fn id(self, literal: &str) -> Result<Pruned, serde_json::Error> {
+        let mut de = serde_json::Deserializer::from_str(literal);
+        let value = match literal.as_bytes().first() {
+            // Capturing the raw text does not validate it, so each branch reads it again.
+            Some(b'-' | b'0'..=b'9') => {
+                Walk(Skip).deserialize(&mut de)?;
+                if literal.len() > self.context.limits.max_text_length {
+                    Value::Null
+                } else {
+                    Value::String(literal.to_owned())
+                }
+            }
+            Some(b'[' | b'{') => {
+                Walk(Skip).deserialize(&mut de)?;
+                Value::Array(Vec::new())
+            }
+            _ => return Walk(self).deserialize(&mut de),
+        };
+        Ok((value, Memory::default()))
     }
 }
 
@@ -562,7 +599,7 @@ impl<'de> Projection<'de> for Root<'_> {
                     map.next_value_seed(Walk(Items { context, projected }))?;
                 }
                 RootKey::Member(key, Member::Typed(shape)) => {
-                    let field = map.next_value_seed(Walk(Field { shape, context }))?;
+                    let field = map.next_value_seed(Field { shape, context })?;
                     members.insert(key, field, context.extension_memory);
                 }
                 RootKey::Member(key, Member::Extension) => {
@@ -650,6 +687,43 @@ mod tests {
         assert!(projected.error.is_some());
         assert_eq!(projected.fields.get("title"), Some(&json!("t")));
         assert_eq!(projected.entries.len(), 2);
+    }
+
+    #[test]
+    fn a_numeric_item_id_keeps_its_literal_within_the_length_limit() {
+        let id = |data: &str, limits: &ParserLimits| {
+            project(data.as_bytes(), limits)
+                .entries
+                .first()
+                .and_then(|entry| entry.id.as_deref().map(str::to_owned))
+        };
+        let limits = ParserLimits {
+            max_text_length: 4,
+            ..ParserLimits::default()
+        };
+        assert_eq!(
+            id(r#"{"items":[{"id":1.10}]}"#, &limits).as_deref(),
+            Some("1.10")
+        );
+        for data in [
+            r#"{"items":[{"id":12345}]}"#,
+            r#"{"items":[{"id":"12345"}]}"#,
+        ] {
+            assert_eq!(id(data, &limits), None, "{data}");
+            assert!(!project(data.as_bytes(), &limits).mistyped_item_id);
+        }
+    }
+
+    #[test]
+    fn an_item_id_is_validated_like_any_other_member() {
+        for data in [
+            r#"{"items":[{"id":1e400}]}"#,
+            r#"{"items":[{"id":"\ud800"}]}"#,
+            r#"{"items":[{"id":[1e400]}]}"#,
+        ] {
+            let error = project(data.as_bytes(), &tight()).error;
+            assert!(error.is_some_and(|e| e.column() > 16), "{data}");
+        }
     }
 
     #[test]

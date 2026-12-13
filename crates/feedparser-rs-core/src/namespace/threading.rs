@@ -6,6 +6,7 @@
 /// Handles two elements:
 /// - `thr:in-reply-to` — attribute-only element referencing the parent entry
 /// - `thr:total` — text element with total response count
+use crate::parser::attribute_value;
 use crate::types::{Entry, InReplyTo, MimeType, SmallString, Url};
 
 /// Atom Threading Extensions namespace URI
@@ -65,9 +66,7 @@ pub fn parse_in_reply_to_from_attrs<'a>(
         if attr.value.len() > max_attr_len {
             continue;
         }
-        let Ok(value) = attr.normalized_value(quick_xml::XmlVersion::Implicit1_0) else {
-            continue;
-        };
+        let value = attribute_value(&attr);
         match attr.key.as_ref() {
             "ref" => ref_ = non_empty(&value).map(|s| s.to_string().into()),
             "href" => href = non_empty(&value).map(|s| s.to_string().into()),

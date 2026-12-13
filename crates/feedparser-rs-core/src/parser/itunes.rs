@@ -5,13 +5,13 @@
 
 use std::collections::HashMap;
 
-use quick_xml::events::Event;
+use quick_xml::events::{BytesStart, Event};
 
 use super::{
     common::{
-        LimitedCollectionExt, check_depth, collect_attributes, find_attribute, is_itunes_tag,
-        itunes_entry_meta, itunes_feed_meta, read_item_prose, read_item_text, read_prose_str,
-        read_text_str, skip_element,
+        ElementForm, LimitedCollectionExt, check_depth, collect_attributes, find_attribute,
+        is_itunes_tag, itunes_entry_meta, itunes_feed_meta, read_item_prose, read_item_text,
+        read_prose, read_text, skip_element,
     },
     context::{EntryCtx, XmlCtx, XmlReader},
 };
@@ -44,27 +44,29 @@ pub(super) fn parse_feed_itunes(
     namespaces: &HashMap<String, String>,
     feed: &mut FeedMeta,
     depth: &mut usize,
-    is_empty: bool,
+    form: ElementForm,
 ) -> Result<bool> {
     if is_itunes_tag(tag, b"owner", namespaces) {
-        if !is_empty && let Ok(owner) = parse_itunes_owner(xml.reader, xml.buf, xml.limits, depth) {
+        if !form.is_empty()
+            && let Ok(owner) = parse_itunes_owner(xml.reader, xml.buf, xml.limits, depth)
+        {
             itunes_feed_meta(feed).owner = Some(owner);
         }
         Ok(true)
     } else if is_itunes_tag(tag, b"category", namespaces) {
-        parse_itunes_category(xml, attrs, namespaces, feed, *depth, is_empty)?;
+        parse_itunes_category(xml, attrs, namespaces, feed, form);
         Ok(true)
     } else if is_itunes_tag(tag, b"image", namespaces) {
         if let Some(href) = non_blank_href(attrs) {
             let url = truncate_to_length(href, xml.limits.max_attribute_length);
             itunes_feed_meta(feed).image = Some(url.into());
         }
-        if !is_empty {
+        if !form.is_empty() {
             skip_element(xml.reader, xml.buf, xml.limits, *depth)?;
         }
         Ok(true)
     } else {
-        parse_feed_itunes_text(xml, tag, namespaces, feed, is_empty)
+        Ok(parse_feed_itunes_text(xml, tag, namespaces, feed, form))
     }
 }
 
@@ -77,8 +79,8 @@ fn parse_feed_itunes_text(
     tag: &[u8],
     namespaces: &HashMap<String, String>,
     feed: &mut FeedMeta,
-    is_empty: bool,
-) -> Result<bool> {
+    form: ElementForm,
+) -> bool {
     let is = |name: &[u8]| is_itunes_tag(tag, name, namespaces);
     let prose = is(b"subtitle") || is(b"summary");
     let known = prose
@@ -94,20 +96,20 @@ fn parse_feed_itunes_text(
         .into_iter()
         .any(is);
     if !known {
-        return Ok(false);
+        return false;
     }
-    if is_empty {
-        return Ok(true);
+    if form.is_empty() {
+        return true;
     }
     let text = if prose {
-        read_prose_str(xml.reader, xml.buf, xml.limits)?
+        read_prose(xml.reader, xml.buf, xml.limits).into_string()
     } else {
-        read_text_str(xml.reader, xml.buf, xml.limits)?
+        read_text(xml.reader, xml.buf, xml.limits)
     };
     if !text.is_empty() {
         store_feed_itunes_text(&is, text, xml.limits, itunes_feed_meta(feed));
     }
-    Ok(true)
+    true
 }
 
 /// Stores `text` in the iTunes field named by the matcher `is`.
@@ -154,28 +156,63 @@ fn parse_itunes_owner(
 
     loop {
         match reader.read_event_into(buf) {
-            Ok(Event::Start(e)) => {
+            Event::Start(e) => {
                 *depth += 1;
                 check_depth(*depth, limits.max_nesting_depth)?;
 
                 let tag_name = e.local_name();
                 if tag_name.as_ref() == "name" {
-                    owner.name = Some(read_text_str(reader, buf, limits)?);
+                    owner.name = Some(read_text(reader, buf, limits));
                 } else if tag_name.as_ref() == "email" {
-                    owner.email = Some(read_text_str(reader, buf, limits)?);
+                    owner.email = Some(read_text(reader, buf, limits));
                 } else {
                     skip_element(reader, buf, limits, *depth)?;
                 }
                 *depth = depth.saturating_sub(1);
             }
-            Ok(Event::End(_) | Event::Eof) => break,
-            Err(e) => return Err(crate::FeedError::xml(e)),
+            Event::End(_) | Event::Eof => break,
             _ => {}
         }
         buf.clear();
     }
 
     Ok(owner)
+}
+
+/// One step through the children of an `<itunes:category>`.
+enum CategoryStep {
+    Child(BytesStart<'static>, ElementForm),
+    Close,
+    Eof,
+    Other,
+}
+
+/// Reads the next step, skipping a child category that lies beyond the nesting limit.
+fn next_category_step(xml: &mut XmlCtx, namespaces: &HashMap<String, String>) -> CategoryStep {
+    let is_category = |name: &str| is_itunes_tag(name.as_bytes(), b"category", namespaces);
+    xml.buf.clear();
+    let (start, form) = match xml.reader.read_event_into(xml.buf) {
+        Event::Start(e) if is_category(e.name().as_ref()) => (e.into_owned(), ElementForm::Start),
+        Event::Empty(e) if is_category(e.name().as_ref()) => (e.into_owned(), ElementForm::Empty),
+        Event::End(e) if is_category(e.name().as_ref()) => return CategoryStep::Close,
+        Event::Eof => return CategoryStep::Eof,
+        _ => return CategoryStep::Other,
+    };
+    let depth = xml.reader.depth() + usize::from(form.is_empty());
+    if depth <= xml.limits.max_nesting_depth {
+        return CategoryStep::Child(start, form);
+    }
+    xml.reader.record_excess_depth();
+    if !form.is_empty() {
+        loop {
+            xml.buf.clear();
+            let ended = matches!(xml.reader.read_event_into(xml.buf), Event::Eof);
+            if ended || xml.reader.depth() < depth {
+                break;
+            }
+        }
+    }
+    CategoryStep::Other
 }
 
 /// Reads every nested `<itunes:category>` text of an open category, in document order.
@@ -187,38 +224,20 @@ fn read_subcategories(xml: &mut XmlCtx, namespaces: &HashMap<String, String>) ->
     let mut subcategories: Vec<String> = Vec::new();
     let mut nesting = 0usize;
     loop {
-        let full = subcategories.len() >= max_tags;
-        let found = match xml.reader.read_event_into(xml.buf) {
-            Ok(Event::Start(e))
-                if is_itunes_tag(e.name().as_ref().as_bytes(), b"category", namespaces) =>
-            {
-                nesting += 1;
-                (!full).then(|| e.into_owned())
-            }
-            Ok(Event::Empty(e))
-                if is_itunes_tag(e.name().as_ref().as_bytes(), b"category", namespaces) =>
-            {
-                (!full).then(|| e.into_owned())
-            }
-            Ok(Event::End(e))
-                if is_itunes_tag(e.name().as_ref().as_bytes(), b"category", namespaces) =>
-            {
-                if nesting == 0 {
-                    break;
+        match next_category_step(xml, namespaces) {
+            CategoryStep::Child(e, form) => {
+                nesting += usize::from(!form.is_empty());
+                if subcategories.len() < max_tags
+                    && let Some(text) = find_attribute(&collect_attributes(&e).0, b"text")
+                {
+                    subcategories.push(truncate_to_length(text, max));
                 }
-                nesting -= 1;
-                None
             }
-            Ok(Event::Eof) | Err(_) => break,
-            _ => None,
-        };
-        if let Some(e) = found {
-            let (attrs, _) = collect_attributes(&e);
-            if let Some(text) = find_attribute(&attrs, b"text") {
-                subcategories.push(truncate_to_length(text, max));
-            }
+            CategoryStep::Close if nesting == 0 => break,
+            CategoryStep::Close => nesting -= 1,
+            CategoryStep::Eof => break,
+            CategoryStep::Other => {}
         }
-        xml.buf.clear();
     }
     subcategories
 }
@@ -237,45 +256,23 @@ fn parse_orphan_subcategories(
     xml: &mut XmlCtx,
     namespaces: &HashMap<String, String>,
     feed: &mut FeedMeta,
-    depth: usize,
-) -> Result<()> {
-    let max_depth = xml.limits.max_nesting_depth;
+) {
     let mut open = 1usize;
     while open > 0 {
-        let (attrs, is_empty) = match xml.reader.read_event_into(xml.buf) {
-            Ok(Event::Start(e))
-                if is_itunes_tag(e.name().as_ref().as_bytes(), b"category", namespaces) =>
-            {
-                (collect_attributes(&e).0, false)
+        match next_category_step(xml, namespaces) {
+            CategoryStep::Child(e, form) => {
+                let text = category_text(xml, &collect_attributes(&e).0);
+                if !text.is_empty() {
+                    push_category(xml, namespaces, feed, text, form);
+                } else if !form.is_empty() {
+                    open += 1;
+                }
             }
-            Ok(Event::Empty(e))
-                if is_itunes_tag(e.name().as_ref().as_bytes(), b"category", namespaces) =>
-            {
-                (collect_attributes(&e).0, true)
-            }
-            Ok(Event::End(e))
-                if is_itunes_tag(e.name().as_ref().as_bytes(), b"category", namespaces) =>
-            {
-                open -= 1;
-                xml.buf.clear();
-                continue;
-            }
-            Ok(Event::Eof) | Err(_) => break,
-            _ => {
-                xml.buf.clear();
-                continue;
-            }
-        };
-        xml.buf.clear();
-        let text = category_text(xml, &attrs);
-        if !text.is_empty() {
-            push_category(xml, namespaces, feed, text, is_empty);
-        } else if !is_empty {
-            open += 1;
-            check_depth(depth + open, max_depth)?;
+            CategoryStep::Close => open -= 1,
+            CategoryStep::Eof => break,
+            CategoryStep::Other => {}
         }
     }
-    Ok(())
 }
 
 /// Parses `<itunes:category>` with its nested subcategories into tags and categories.
@@ -288,16 +285,14 @@ fn parse_itunes_category(
     attrs: Attrs,
     namespaces: &HashMap<String, String>,
     feed: &mut FeedMeta,
-    depth: usize,
-    is_empty: bool,
-) -> Result<()> {
+    form: ElementForm,
+) {
     let text = category_text(xml, attrs);
     if !text.is_empty() {
-        push_category(xml, namespaces, feed, text, is_empty);
-    } else if !is_empty {
-        parse_orphan_subcategories(xml, namespaces, feed, depth)?;
+        push_category(xml, namespaces, feed, text, form);
+    } else if !form.is_empty() {
+        parse_orphan_subcategories(xml, namespaces, feed);
     }
-    Ok(())
 }
 
 /// Reads the nested subcategories of a category with `text` and stores its tags and entry.
@@ -306,9 +301,9 @@ fn push_category(
     namespaces: &HashMap<String, String>,
     feed: &mut FeedMeta,
     text: String,
-    is_empty: bool,
+    form: ElementForm,
 ) {
-    let subcategories = if is_empty {
+    let subcategories = if form.is_empty() {
         Vec::new()
     } else {
         read_subcategories(xml, namespaces)
@@ -340,18 +335,16 @@ pub(super) fn parse_item_itunes(
     attrs: Attrs,
     entry: &mut Entry,
     depth: usize,
-    is_empty: bool,
+    form: ElementForm,
 ) -> Result<bool> {
     if is_itunes_tag(tag, b"title", ctx.namespaces) {
-        let (text, had_bozo) = read_item_prose(&mut ctx.xml, is_empty)?;
-        ctx.bozo |= had_bozo;
+        let text = read_item_prose(&mut ctx.xml, form).into_string();
         if !text.is_empty() {
             itunes_entry_meta(entry).title = Some(text);
         }
         Ok(true)
     } else if is_itunes_tag(tag, b"author", ctx.namespaces) {
-        let (text, had_bozo) = read_item_text(&mut ctx.xml, is_empty)?;
-        ctx.bozo |= had_bozo;
+        let text = read_item_text(&mut ctx.xml, form);
         if !text.is_empty() {
             // Promote to entry.author unless an earlier element named a person
             if entry.author.as_deref().is_none_or(str::is_empty) {
@@ -364,22 +357,19 @@ pub(super) fn parse_item_itunes(
         }
         Ok(true)
     } else if is_itunes_tag(tag, b"subtitle", ctx.namespaces) {
-        let (text, had_bozo) = read_item_prose(&mut ctx.xml, is_empty)?;
-        ctx.bozo |= had_bozo;
+        let text = read_item_prose(&mut ctx.xml, form).into_string();
         if !text.is_empty() {
             itunes_entry_meta(entry).subtitle = Some(text);
         }
         Ok(true)
     } else if is_itunes_tag(tag, b"summary", ctx.namespaces) {
-        let (text, had_bozo) = read_item_prose(&mut ctx.xml, is_empty)?;
-        ctx.bozo |= had_bozo;
+        let text = read_item_prose(&mut ctx.xml, form).into_string();
         if !text.is_empty() {
             itunes_entry_meta(entry).summary = Some(text);
         }
         Ok(true)
     } else if is_itunes_tag(tag, b"explicit", ctx.namespaces) {
-        let (text, had_bozo) = read_item_text(&mut ctx.xml, is_empty)?;
-        ctx.bozo |= had_bozo;
+        let text = read_item_text(&mut ctx.xml, form);
         if !text.is_empty() {
             itunes_entry_meta(entry).explicit = parse_explicit(&text);
         }
@@ -389,12 +379,12 @@ pub(super) fn parse_item_itunes(
             itunes_entry_meta(entry).image =
                 Some(truncate_to_length(value, ctx.xml.limits.max_attribute_length).into());
         }
-        if !is_empty {
+        if !form.is_empty() {
             skip_element(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, depth)?;
         }
         Ok(true)
     } else {
-        parse_item_itunes_value(ctx, tag, entry, is_empty)
+        Ok(parse_item_itunes_value(ctx, tag, entry, form))
     }
 }
 
@@ -404,8 +394,8 @@ fn parse_item_itunes_value(
     ctx: &mut EntryCtx,
     tag: &[u8],
     entry: &mut Entry,
-    is_empty: bool,
-) -> Result<bool> {
+    form: ElementForm,
+) -> bool {
     let field: fn(&mut crate::types::ItunesEntryMeta) -> &mut Option<String> =
         if is_itunes_tag(tag, b"duration", ctx.namespaces) {
             |meta| &mut meta.duration
@@ -416,15 +406,14 @@ fn parse_item_itunes_value(
         } else if is_itunes_tag(tag, b"episodeType", ctx.namespaces) {
             |meta| &mut meta.episode_type
         } else {
-            return Ok(false);
+            return false;
         };
-    let (text, had_bozo) = read_item_text(&mut ctx.xml, is_empty)?;
-    ctx.bozo |= had_bozo;
+    let text = read_item_text(&mut ctx.xml, form);
     // An empty element must not create the iTunes block either.
     if !text.is_empty() {
         *field(itunes_entry_meta(entry)) = Some(text);
     }
-    Ok(true)
+    true
 }
 
 /// `Some` of `value` unless it is missing or blank.

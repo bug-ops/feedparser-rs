@@ -33,19 +33,26 @@ fn rdf(body: &str) -> Result<ParsedFeed> {
 
 #[test]
 fn text_after_a_child_element_is_kept() -> Result<()> {
+    // Sanitized prose keeps the child markup (#621).
     let feed = item("<title>head <b>x <i>y</i></b> tail</title><link>http://a</link>")?;
-    assert_eq!(feed.entries[0].title.as_deref(), Some("head x y tail"));
+    assert_eq!(
+        feed.entries[0].title.as_deref(),
+        Some("head <b>x <i>y</i></b> tail")
+    );
     assert_eq!(feed.entries[0].link.as_deref(), Some("http://a"));
     assert!(!feed.bozo);
 
     let feed = entry(r#"<summary type="html">head <b>x</b> tail</summary><id>i</id>"#)?;
-    assert_eq!(feed.entries[0].summary.as_deref(), Some("head x tail"));
+    assert_eq!(
+        feed.entries[0].summary.as_deref(),
+        Some("head <b>x</b> tail")
+    );
     assert_eq!(feed.entries[0].id.as_deref(), Some("i"));
 
     let feed = item("<title>a <b>x</b> &bogus; tail</title>")?;
     assert_eq!(
         feed.entries[0].title.as_deref(),
-        Some("a x &amp;bogus; tail")
+        Some("a <b>x</b> &amp;bogus; tail")
     );
     assert!(feed.bozo);
     Ok(())
@@ -192,7 +199,12 @@ fn over_deep_inline_markup_keeps_later_items() -> Result<()> {
     ))?;
     assert!(feed.bozo);
     assert_eq!(feed.entries.len(), 2);
-    assert_eq!(feed.entries[0].title.as_deref(), Some("a  c"));
+    let title = feed.entries[0].title.as_deref().unwrap_or_default();
+    assert!(
+        title.starts_with("a <b>") && title.ends_with("</b> c"),
+        "{title}"
+    );
+    assert_eq!(title.replace("<b>", "").replace("</b>", ""), "a  c");
     assert_eq!(feed.entries[1].title.as_deref(), Some("next"));
     Ok(())
 }
@@ -217,7 +229,10 @@ fn text_and_skipped_elements_share_the_depth_limit() -> Result<()> {
         "<item><title>t</title></item>".repeat(10)
     );
     let feed = parse_with_limits(xml.as_bytes(), limits)?;
-    assert_eq!(feed.feed.title.as_deref(), Some("x"));
+    assert_eq!(
+        feed.feed.title.as_deref(),
+        Some(r#"<a rel="nofollow noopener noreferrer">x</a>"#)
+    );
     Ok(())
 }
 
@@ -227,7 +242,7 @@ fn recovered_mismatched_end_tags_do_not_inflate_the_depth() -> Result<()> {
     let feed = atom(&format!("{bad}<entry><title>a <b>x</b> c</title></entry>"))?;
     assert!(feed.bozo);
     let title = feed.entries.last().and_then(|e| e.title.as_deref());
-    assert_eq!(title, Some("a x c"));
+    assert_eq!(title, Some("a <b>x</b> c"));
     Ok(())
 }
 

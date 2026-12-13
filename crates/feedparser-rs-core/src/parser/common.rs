@@ -13,12 +13,12 @@ use crate::{
     },
     types::{
         Entry, FeedMeta, FeedVersion, ItunesEntryMeta, ItunesFeedMeta, MediaContent,
-        MediaThumbnail, ParsedFeed, Person, PodcastMeta,
+        MediaThumbnail, ParsedFeed, Person, PodcastMeta, TextType,
     },
     util::text::truncate_to_length,
 };
-use quick_xml::events::{BytesRef, BytesStart, Event};
-use std::{collections::HashMap, ops::Range};
+use quick_xml::events::{BytesRef, BytesStart, BytesText, Event, attributes::Attribute};
+use std::{borrow::Cow, collections::HashMap, ops::Range};
 
 pub use crate::types::{FromAttributes, LimitedCollectionExt};
 
@@ -86,8 +86,6 @@ pub fn entry_capacity_hint(data_len: usize, limits: &ParserLimits) -> usize {
 /// `TextType::from_type_attr`.
 #[inline]
 pub fn text_construct_from_content(content: &crate::types::Content) -> crate::types::TextConstruct {
-    use crate::types::TextType;
-
     crate::types::TextConstruct {
         value: content.value.clone(),
         content_type: content
@@ -408,13 +406,10 @@ pub fn collect_attributes(e: &BytesStart<'_>) -> (Vec<(Vec<u8>, String)>, bool) 
 
     for result in e.attributes() {
         match result {
-            Ok(attr) => {
-                if let Ok(v) = attr.normalized_value(quick_xml::XmlVersion::Implicit1_0) {
-                    attrs.push((attr.key.as_ref().as_bytes().to_vec(), v.to_string()));
-                } else {
-                    has_errors = true;
-                }
-            }
+            Ok(attr) => attrs.push((
+                attr.key.as_ref().as_bytes().to_vec(),
+                attribute_value(&attr).into_owned(),
+            )),
             Err(_) => {
                 has_errors = true;
             }
@@ -461,11 +456,7 @@ pub fn extract_xml_base(
             key == "xml:base" || key == "base"
         })
         .filter(|attr| attr.value.len() <= max_attr_length)
-        .and_then(|attr| {
-            attr.normalized_value(quick_xml::XmlVersion::Implicit1_0)
-                .ok()
-        })
-        .map(|s| s.to_string())
+        .map(|attr| attribute_value(&attr).into_owned())
 }
 
 /// Extract xml:lang attribute from element
@@ -506,11 +497,7 @@ pub fn extract_xml_lang(
             key == "xml:lang" || key == "lang"
         })
         .filter(|attr| attr.value.len() <= max_attr_length.min(MAX_LANGUAGE_TAG_LEN))
-        .and_then(|attr| {
-            attr.normalized_value(quick_xml::XmlVersion::Implicit1_0)
-                .ok()
-        })
-        .map(|s| s.to_string())
+        .map(|attr| attribute_value(&attr).into_owned())
 }
 
 /// Extract XML namespace declarations from element attributes.
@@ -558,13 +545,7 @@ pub fn extract_namespaces(
             continue;
         }
 
-        let uri = if let Ok(v) = attr.normalized_value(quick_xml::XmlVersion::Implicit1_0) {
-            v.to_string()
-        } else {
-            feed.bozo = true;
-            feed.bozo_exception = Some("Malformed namespace URI value".to_string());
-            continue;
-        };
+        let uri = attribute_value(&attr).into_owned();
 
         if feed.namespaces.len() >= limits.max_namespaces {
             feed.bozo = true;
@@ -594,39 +575,194 @@ enum ChildText {
 /// children are not glued together (`<author><name>A</name><uri>u</uri></author>`
 /// is `A`). The element is still consumed up to its own end tag.
 ///
-/// Returns `(text, had_bozo)` where `had_bozo` is `true` if any unresolved
-/// entity references were collected.
-/// Unlike feedparser-py (which treats all entities atomically and fails if any one
-/// fails), this implementation resolves each entity independently and signals bozo
-/// per-entity. This is a known deviation.
-pub fn read_text(
-    reader: &mut XmlReader<'_>,
-    buf: &mut Vec<u8>,
-    limits: &ParserLimits,
-) -> Result<(String, bool)> {
+/// An unresolvable entity reference is kept as written; the reader records it and
+/// marks the feed as bozo. Unlike feedparser-py (which treats all entities
+/// atomically and fails if any one fails), each entity is resolved independently.
+/// This is a known deviation.
+pub fn read_text(reader: &mut XmlReader<'_>, buf: &mut Vec<u8>, limits: &ParserLimits) -> String {
     read_element_text(reader, buf, limits, ChildText::Ignore)
 }
 
-/// Read a prose element: like [`read_text`], but child elements contribute their
-/// text (markup is dropped) and the text after them is kept.
+/// The value of a prose element that is sanitized after parsing.
+///
+/// A value that holds markup must never be stored as plain text, so that the
+/// sanitizer cannot skip it.
+pub enum Prose {
+    /// Decoded text of an element without child elements.
+    Text(String),
+    /// Serialized inner markup of an element with child elements.
+    Markup(String),
+}
+
+impl Prose {
+    /// The value, whatever it holds.
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Text(value) | Self::Markup(value) => value,
+        }
+    }
+
+    /// The value, for a field that is sanitized whatever it holds.
+    pub fn into_string(self) -> String {
+        match self {
+            Self::Text(value) | Self::Markup(value) => value,
+        }
+    }
+
+    /// The value with its type: markup is xhtml, whatever type the feed declared.
+    pub fn typed(self, declared: TextType) -> (String, TextType) {
+        match self {
+            Self::Text(value) => (value, declared),
+            Self::Markup(value) => (value, TextType::Xhtml),
+        }
+    }
+}
+
+/// What a CDATA section stands for once a prose value holds markup.
+#[derive(Clone, Copy)]
+pub enum CData {
+    /// Markup, as in the HTML that feeds wrap in CDATA.
+    Markup,
+    /// Literal text, for an element declared to be plain text.
+    Literal,
+}
+
+/// Read a prose element whose value is sanitized after parsing, keeping child markup.
+///
+/// Markup follows the rules of [`read_xhtml_content`], including its limits, except
+/// that CDATA sections stay markup.
+pub fn read_prose(reader: &mut XmlReader<'_>, buf: &mut Vec<u8>, limits: &ParserLimits) -> Prose {
+    read_prose_with(reader, buf, limits, CData::Markup)
+}
+
+/// [`read_prose`] with an explicit meaning of CDATA sections.
+pub fn read_prose_with(
+    reader: &mut XmlReader<'_>,
+    buf: &mut Vec<u8>,
+    limits: &ParserLimits,
+    cdata: CData,
+) -> Prose {
+    let mut text = String::with_capacity(TEXT_BUFFER_CAPACITY);
+    let mut prefix = MarkupPrefix::default();
+    loop {
+        buf.clear();
+        match reader.read_event_into(buf) {
+            event @ (Event::Text(_) | Event::CData(_) | Event::GeneralRef(_)) => {
+                prefix.push(&text, &event, cdata, limits.max_text_length);
+                push_text_event(reader, &mut text, &event, limits.max_text_length);
+            }
+            event @ (Event::Start(_) | Event::Empty(_)) => {
+                let child = event.into_owned();
+                if prefix.cut {
+                    reader.record_text_truncated(limits.max_text_length);
+                }
+                let mut scan = XhtmlScan::new(XhtmlWrapper::Disabled, cdata);
+                scan.start_with(prefix.markup.as_deref().unwrap_or(&text), prefix.cut);
+                scan.step(reader, child, limits);
+                let value = scan.read_rest(reader, buf, limits);
+                return Prose::Markup(value.replace('\0', ""));
+            }
+            Event::End(_) | Event::Eof => break,
+            _ => {}
+        }
+    }
+    Prose::Text(text.trim().replace('\0', ""))
+}
+
+/// The text ahead of the first child as it reads inside markup, where references stay
+/// references.
+#[derive(Default)]
+struct MarkupPrefix {
+    /// Absent while it equals the decoded text.
+    markup: Option<String>,
+    /// Whether the text limit cut it; nothing may follow a cut.
+    cut: bool,
+}
+
+impl MarkupPrefix {
+    /// Takes `event` before its decoded form is appended to `text`.
+    fn push(&mut self, text: &str, event: &Event<'_>, cdata: CData, max_len: usize) {
+        match event {
+            Event::GeneralRef(e) => {
+                self.append(text, &format!("&{};", e.as_ref()), false, max_len);
+            }
+            Event::CData(e) if matches!(cdata, CData::Literal) => {
+                for ch in e.as_ref().chars() {
+                    let mut utf8 = [0; 4];
+                    let unit: &str = match ch {
+                        '&' => "&amp;",
+                        '<' => "&lt;",
+                        '>' => "&gt;",
+                        other => other.encode_utf8(&mut utf8),
+                    };
+                    self.append(text, unit, false, max_len);
+                }
+            }
+            Event::Text(e) if self.markup.is_some() => {
+                self.append(text, e.as_ref(), true, max_len);
+            }
+            Event::CData(e) if self.markup.is_some() => {
+                self.append(text, e.as_ref(), true, max_len);
+            }
+            Event::Text(e) => self.cut |= text.len() + e.as_ref().len() > max_len,
+            Event::CData(e) => self.cut |= text.len() + e.as_ref().len() > max_len,
+            _ => {}
+        }
+    }
+
+    /// Appends `unit`, which may be cut at a char boundary only if it is `divisible`.
+    fn append(&mut self, text: &str, unit: &str, divisible: bool, max_len: usize) {
+        let markup = self.markup.get_or_insert_with(|| text.to_owned());
+        if self.cut {
+            return;
+        }
+        let room = max_len.saturating_sub(markup.len());
+        if unit.len() <= room {
+            markup.push_str(unit);
+            return;
+        }
+        if divisible {
+            let (kept, _) = unit.split_at(unit.floor_char_boundary(room));
+            markup.push_str(kept);
+        }
+        self.cut = true;
+    }
+}
+
+/// Read a prose element that is not sanitized: child elements contribute their
+/// text, their markup is dropped and the text after them is kept.
 ///
 /// Text nested beyond `limits.max_nesting_depth`, counted as in [`skip_element`],
 /// is dropped and marks the feed as bozo without aborting the element.
-pub fn read_prose(
+pub fn read_prose_text(
     reader: &mut XmlReader<'_>,
     buf: &mut Vec<u8>,
     limits: &ParserLimits,
-) -> Result<(String, bool)> {
+) -> String {
     read_element_text(reader, buf, limits, ChildText::Keep)
 }
 
-/// [`read_prose`] for call sites that do not need the per-read bozo flag.
-pub fn read_prose_str(
+/// Appends the text that a text, CDATA or reference event stands for.
+fn push_text_event(
     reader: &mut XmlReader<'_>,
-    buf: &mut Vec<u8>,
-    limits: &ParserLimits,
-) -> Result<String> {
-    read_prose(reader, buf, limits).map(|(t, _)| t)
+    text: &mut String,
+    event: &Event<'_>,
+    max_len: usize,
+) {
+    match event {
+        Event::Text(e) => push_bounded(reader, text, e.as_ref(), max_len),
+        Event::CData(e) => push_bounded(reader, text, e.as_ref(), max_len),
+        Event::GeneralRef(e) => {
+            if let Some(ch) = decode_entity(e) {
+                push_bounded(reader, text, ch.encode_utf8(&mut [0; 4]), max_len);
+            } else {
+                // Preserve the reference as written.
+                let raw = format!("&{};", e.as_ref());
+                push_bounded(reader, text, &raw, max_len);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// Read a Dublin Core element as prose or as a value, according to its name.
@@ -635,9 +771,9 @@ pub fn read_dc_text(
     buf: &mut Vec<u8>,
     limits: &ParserLimits,
     element: &str,
-) -> Result<(String, bool)> {
+) -> String {
     match element {
-        "title" | "description" | "rights" => read_prose(reader, buf, limits),
+        "title" | "description" | "rights" => read_prose(reader, buf, limits).into_string(),
         _ => read_text(reader, buf, limits),
     }
 }
@@ -647,54 +783,36 @@ fn read_element_text(
     buf: &mut Vec<u8>,
     limits: &ParserLimits,
     children: ChildText,
-) -> Result<(String, bool)> {
+) -> String {
     let mut text = String::with_capacity(TEXT_BUFFER_CAPACITY);
-    let mut had_bozo = false;
     let mut child_depth: usize = 0;
     let mut collecting = true;
 
     loop {
         match reader.read_event_into(buf) {
-            Ok(Event::Text(_) | Event::CData(_) | Event::GeneralRef(_))
+            Event::Text(_) | Event::CData(_) | Event::GeneralRef(_)
                 if !collecting || child_depth > 0 && reader.depth() >= limits.max_nesting_depth => {
             }
-            Ok(Event::Text(e)) => {
-                push_bounded(reader, &mut text, e.as_ref(), limits.max_text_length);
+            event @ (Event::Text(_) | Event::CData(_) | Event::GeneralRef(_)) => {
+                push_text_event(reader, &mut text, &event, limits.max_text_length);
             }
-            Ok(Event::CData(e)) => {
-                push_bounded(reader, &mut text, e.as_ref(), limits.max_text_length);
-            }
-            Ok(Event::GeneralRef(e)) => {
-                if let Some(ch) = decode_entity(&e) {
-                    let mut utf8 = [0; 4];
-                    let decoded = ch.encode_utf8(&mut utf8);
-                    push_bounded(reader, &mut text, decoded, limits.max_text_length);
-                } else {
-                    had_bozo = true;
-                    // Preserve the reference as written.
-                    let raw = format!("&{};", e.as_ref());
-                    push_bounded(reader, &mut text, &raw, limits.max_text_length);
-                }
-            }
-            Ok(Event::Start(_)) => {
+            Event::Start(_) => {
                 child_depth += 1;
                 if reader.depth() >= limits.max_nesting_depth {
                     reader.record_excess_depth();
                 }
             }
-            Ok(Event::End(_)) if child_depth > 0 => {
+            Event::End(_) if child_depth > 0 => {
                 child_depth -= 1;
                 collecting = matches!(children, ChildText::Keep);
             }
-            Ok(Event::End(_) | Event::Eof) => break,
-            Err(e) => return Err(FeedError::xml(e)),
+            Event::End(_) | Event::Eof => break,
             _ => {}
         }
         buf.clear();
     }
 
-    let trimmed = text.trim().replace('\0', "");
-    Ok((trimmed, had_bozo))
+    text.trim().replace('\0', "")
 }
 
 /// Decode a numeric or predefined XML entity reference without allocating.
@@ -716,6 +834,35 @@ pub(super) fn decode_entity(e: &BytesRef<'_>) -> Option<char> {
     }
 }
 
+/// The decoded value of an attribute, which never fails.
+///
+/// A value with a reference that XML rejects (a bare `&`, an unknown entity) keeps that
+/// text literally and decodes the rest; the reader records the bozo reason.
+pub fn attribute_value<'a>(attr: &'a Attribute<'_>) -> Cow<'a, str> {
+    attr.normalized_value(quick_xml::XmlVersion::Implicit1_0)
+        .unwrap_or_else(|_| Cow::Owned(decode_leniently(&attr.value)))
+}
+
+fn decode_leniently(raw: &str) -> String {
+    let normalized = raw.replace("\r\n", " ").replace(['\t', '\n', '\r'], " ");
+    let mut parts = normalized.split('&');
+    let mut value = String::with_capacity(normalized.len());
+    value.push_str(parts.next().unwrap_or_default());
+    for part in parts {
+        let reference = part
+            .split_once(';')
+            .and_then(|(name, rest)| Some((decode_entity(&BytesRef::new(name))?, rest)));
+        if let Some((decoded, rest)) = reference {
+            value.push(decoded);
+            value.push_str(rest);
+        } else {
+            value.push('&');
+            value.push_str(part);
+        }
+    }
+    value
+}
+
 /// Appends as much of `s` as fits in `max_len` bytes, cut at a char boundary.
 ///
 /// Text beyond the limit is dropped and recorded on `reader`, which marks the feed as bozo.
@@ -734,10 +881,10 @@ fn push_bounded(reader: &mut XmlReader<'_>, text: &mut String, s: &str, max_len:
 pub fn read_child_event<'b>(
     reader: &mut XmlReader<'_>,
     buf: &'b mut Vec<u8>,
-    is_empty: bool,
-) -> quick_xml::Result<Event<'b>> {
-    if is_empty {
-        return Ok(Event::Eof);
+    form: ElementForm,
+) -> Event<'b> {
+    if form.is_empty() {
+        return Event::Eof;
     }
     reader.read_event_into(buf)
 }
@@ -761,7 +908,7 @@ pub fn skip_element(
 
     loop {
         match reader.read_event_into(buf) {
-            Ok(Event::Start(_)) => {
+            Event::Start(_) => {
                 local_depth += 1;
                 if current_depth + local_depth > limits.max_nesting_depth {
                     return Err(FeedError::InvalidFormat(format!(
@@ -770,14 +917,13 @@ pub fn skip_element(
                     )));
                 }
             }
-            Ok(Event::End(_)) => {
+            Event::End(_) => {
                 local_depth = local_depth.saturating_sub(1);
                 if local_depth == 0 {
                     break;
                 }
             }
-            Ok(Event::Eof) => break,
-            Err(e) => return Err(FeedError::xml(e)),
+            Event::Eof => break,
             _ => {}
         }
         buf.clear();
@@ -813,12 +959,8 @@ const GML_DIMS_MISMATCH_BOZO: &str =
 
 /// Parse a `<georss:where>` element (`GeoRSS` GML profile) and return the
 /// geometry it contains (or `None` if no recognized geometry was found)
-/// together with whether a bozo condition occurred while reading it — either
-/// an entity-resolution error in the coordinate text, or a coordinate-count/
-/// `srsDimension` mismatch (see `GML_DIMS_MISMATCH_BOZO`) — and, for the
-/// latter, a specific description of it. The caller should OR the bool into
-/// its own bozo tracking (matching how `GeoRSS` Simple elements are
-/// handled) and prefer the description when present over a generic one.
+/// together with the description of a coordinate-count/`srsDimension` mismatch
+/// (see `GML_DIMS_MISMATCH_BOZO`), which the caller reports as bozo.
 /// When an entity-resolution error already occurred while reading a
 /// geometry's coordinate text, an odd resulting token count is attributed to
 /// that error rather than a `srsDimension` mismatch — the two are
@@ -849,14 +991,13 @@ pub fn parse_georss_where(
     buf: &mut Vec<u8>,
     limits: &ParserLimits,
     depth: usize,
-) -> Result<(Option<GeoLocation>, bool, Option<&'static str>)> {
+) -> Result<(Option<GeoLocation>, Option<&'static str>)> {
     let mut geometry = None;
-    let mut had_bozo = false;
     let mut bozo_reason = None;
 
     loop {
         match reader.read_event_into(buf) {
-            Ok(Event::Start(e)) => {
+            Event::Start(e) => {
                 let next_depth = depth + 1;
                 check_depth(next_depth, limits.max_nesting_depth)?;
 
@@ -865,11 +1006,12 @@ pub fn parse_georss_where(
                 } else if let Some((geo_type, end_tag, srs_name, dims)) =
                     gml_geometry_start(&e, limits)
                 {
+                    let entities = reader.unresolved_entities();
                     if geo_type == GeoType::Box {
-                        let (corners, bozo, dims) = find_gml_envelope_corners(
+                        let (corners, dims) = find_gml_envelope_corners(
                             reader, buf, limits, next_depth, &end_tag, dims,
                         )?;
-                        had_bozo |= bozo;
+                        let bozo = reader.unresolved_entities() != entities;
                         geometry = corners.and_then(|(lower, upper)| {
                             match georss::build_gml_envelope(srs_name, &lower, &upper, dims) {
                                 Ok(geo) => geo,
@@ -877,7 +1019,6 @@ pub fn parse_georss_where(
                                 // text (`bozo`) can itself produce an odd token count —
                                 // don't misattribute that to a dims mismatch (#478 S1).
                                 Err(georss::GmlDimsMismatch) if !bozo => {
-                                    had_bozo = true;
                                     bozo_reason.get_or_insert(GML_DIMS_MISMATCH_BOZO);
                                     None
                                 }
@@ -885,14 +1026,13 @@ pub fn parse_georss_where(
                             }
                         });
                     } else {
-                        let (coord_text, bozo, dims) =
+                        let (coord_text, dims) =
                             find_gml_coord_text(reader, buf, limits, next_depth, &end_tag, dims)?;
-                        had_bozo |= bozo;
+                        let bozo = reader.unresolved_entities() != entities;
                         geometry = coord_text.and_then(|text| {
                             match georss::build_gml_geometry(geo_type, srs_name, &text, dims) {
                                 Ok(geo) => geo,
                                 Err(georss::GmlDimsMismatch) if !bozo => {
-                                    had_bozo = true;
                                     bozo_reason.get_or_insert(GML_DIMS_MISMATCH_BOZO);
                                     None
                                 }
@@ -904,16 +1044,15 @@ pub fn parse_georss_where(
                     skip_element(reader, buf, limits, next_depth)?;
                 }
             }
-            Ok(Event::End(e)) if e.local_name().as_ref() == "where" => break,
-            Ok(Event::Eof) => break,
-            Err(e) => return Err(FeedError::xml(e)),
+            Event::End(e) if e.local_name().as_ref() == "where" => break,
+            Event::Eof => break,
             _ => {}
         }
         buf.clear();
     }
 
     let geometry = geometry.and_then(|geo| georss::cap_points(geo, limits.max_geo_points));
-    Ok((geometry, had_bozo, bozo_reason))
+    Ok((geometry, bozo_reason))
 }
 
 /// Extract the geometry type, matching end-tag local name, `srsName`, and
@@ -953,8 +1092,7 @@ fn gml_attr(start: &BytesStart<'_>, key: &str, max_len: usize) -> Option<String>
         .flatten()
         .find(|a| a.key.as_ref().eq_ignore_ascii_case(key))
         .filter(|a| a.value.len() <= max_len)
-        .and_then(|a| a.normalized_value(quick_xml::XmlVersion::Implicit1_0).ok())
-        .map(|v| v.to_string())
+        .map(|a| attribute_value(&a).into_owned())
 }
 
 /// Read `srsDimension` from a GML element, falling back to `inherited` when
@@ -971,17 +1109,15 @@ fn gml_srs_dimension(start: &BytesStart<'_>, limits: &ParserLimits, inherited: u
         .unwrap_or(inherited)
 }
 
-/// Coordinate text (if found), whether an entity-resolution error occurred,
-/// and the resolved `srsDimension`.
-type GmlCoordText = (Option<String>, bool, usize);
+/// Coordinate text (if found) and the resolved `srsDimension`.
+type GmlCoordText = (Option<String>, usize);
 
 /// Recursively search a GML geometry subtree for the first `gml:pos` or
 /// `gml:posList` element, transparently descending through wrapper
 /// elements (e.g. `gml:exterior`/`gml:LinearRing`) or skipping unrecognized
 /// nested content. Consumes events up through the matching `end_tag` close
 /// tag, so the caller's depth accounting stays balanced. Returns the
-/// coordinate text (if found), whether an entity-resolution error occurred
-/// while reading it, and the resolved `srsDimension`.
+/// coordinate text (if found) and the resolved `srsDimension`.
 ///
 /// Per the GML spec, `srsDimension` may be specified on `gml:pos`/
 /// `gml:posList` themselves rather than only on the geometry root element —
@@ -1002,12 +1138,11 @@ fn find_gml_coord_text(
     root_dims: usize,
 ) -> Result<GmlCoordText> {
     let mut found = None;
-    let mut had_bozo = false;
     let mut dims = root_dims;
 
     loop {
         match reader.read_event_into(buf) {
-            Ok(Event::Start(e)) => {
+            Event::Start(e) => {
                 let next_depth = depth + 1;
                 check_depth(next_depth, limits.max_nesting_depth)?;
                 let local = is_gml_tag(e.name().as_ref().as_bytes()).map(str::to_owned);
@@ -1016,12 +1151,11 @@ fn find_gml_coord_text(
                 let elem_dims = gml_srs_dimension(&e, limits, dims);
 
                 if found.is_none() && matches!(local.as_deref(), Some("pos" | "posList")) {
-                    let (text, bozo) = read_text(reader, buf, limits)?;
-                    had_bozo |= bozo;
+                    let text = read_text(reader, buf, limits);
                     found = Some(text);
                     dims = elem_dims;
                 } else if let Some(local) = local {
-                    let (inner, bozo, inner_dims) = find_gml_coord_text(
+                    let (inner, inner_dims) = find_gml_coord_text(
                         reader,
                         buf,
                         limits,
@@ -1029,7 +1163,6 @@ fn find_gml_coord_text(
                         local.as_bytes(),
                         elem_dims,
                     )?;
-                    had_bozo |= bozo;
                     // Invariant: dims changes only alongside found going
                     // None -> Some; an unsuccessful subtree (inner is None)
                     // must not leak its own srsDimension into the caller's
@@ -1044,20 +1177,18 @@ fn find_gml_coord_text(
                     skip_element(reader, buf, limits, next_depth)?;
                 }
             }
-            Ok(Event::End(e)) if e.local_name().as_ref().as_bytes() == end_tag => break,
-            Ok(Event::Eof) => break,
-            Err(e) => return Err(FeedError::xml(e)),
+            Event::End(e) if e.local_name().as_ref().as_bytes() == end_tag => break,
+            Event::Eof => break,
             _ => {}
         }
         buf.clear();
     }
 
-    Ok((found, had_bozo, dims))
+    Ok((found, dims))
 }
 
-/// `(lower_corner, upper_corner)` raw coordinate text, whether an
-/// entity-resolution error occurred, and the resolved `srsDimension`.
-type EnvelopeCorners = (Option<(String, String)>, bool, usize);
+/// `(lower_corner, upper_corner)` raw coordinate text and the resolved `srsDimension`.
+type EnvelopeCorners = (Option<(String, String)>, usize);
 
 /// Search a `gml:Envelope` subtree for its `gml:lowerCorner` and
 /// `gml:upperCorner` children, returning their raw coordinate text together
@@ -1083,11 +1214,10 @@ fn find_gml_envelope_corners(
     let mut lower = None;
     let mut upper = None;
     let mut dims = root_dims;
-    let mut had_bozo = false;
 
     loop {
         match reader.read_event_into(buf) {
-            Ok(Event::Start(e)) => {
+            Event::Start(e) => {
                 let next_depth = depth + 1;
                 check_depth(next_depth, limits.max_nesting_depth)?;
                 let name = e.name();
@@ -1097,28 +1227,25 @@ fn find_gml_envelope_corners(
                 match local {
                     Some("lowerCorner") if lower.is_none() => {
                         dims = corner_dims;
-                        let (text, bozo) = read_text(reader, buf, limits)?;
-                        had_bozo |= bozo;
+                        let text = read_text(reader, buf, limits);
                         lower = Some(text);
                     }
                     Some("upperCorner") if upper.is_none() => {
                         dims = corner_dims;
-                        let (text, bozo) = read_text(reader, buf, limits)?;
-                        had_bozo |= bozo;
+                        let text = read_text(reader, buf, limits);
                         upper = Some(text);
                     }
                     _ => skip_element(reader, buf, limits, next_depth)?,
                 }
             }
-            Ok(Event::End(e)) if e.local_name().as_ref().as_bytes() == end_tag => break,
-            Ok(Event::Eof) => break,
-            Err(e) => return Err(FeedError::xml(e)),
+            Event::End(e) if e.local_name().as_ref().as_bytes() == end_tag => break,
+            Event::Eof => break,
             _ => {}
         }
         buf.clear();
     }
 
-    Ok((lower.zip(upper), had_bozo, dims))
+    Ok((lower.zip(upper), dims))
 }
 
 /// Read xhtml content from the current element, per RFC 4287 §3.1.1.3.
@@ -1127,8 +1254,8 @@ fn find_gml_envelope_corners(
 /// and the markup inside it is serialized back to a string. When the content is not
 /// exactly one `<div>` (text or elements before or after it, or another element in
 /// its place), everything is kept, wrapper included. That, and an absent wrapper,
-/// are recorded on `reader`, which marks the feed as bozo. An XML error is recorded
-/// too and whatever was collected so far is returned.
+/// are recorded on `reader`, which marks the feed as bozo. On unreadable markup
+/// whatever was collected so far is returned.
 ///
 /// Limits apply while reading. Content beyond `limits.max_text_length` is cut at a char
 /// boundary and recorded on `reader`; once the budget is spent the rest is discarded
@@ -1142,40 +1269,14 @@ pub fn read_xhtml_content(
     buf: &mut Vec<u8>,
     limits: &ParserLimits,
 ) -> String {
-    let mut scan = XhtmlScan {
-        writer: quick_xml::Writer::new(Vec::with_capacity(TEXT_BUFFER_CAPACITY)),
-        wrapper: XhtmlWrapper::Pending,
-        depth: 0,
-        open_voids: Vec::new(),
-        dropped_from: None,
-    };
-
-    loop {
-        buf.clear();
-        match reader.read_event_into(buf) {
-            Ok(Event::End(_)) if scan.depth == 0 => break,
-            Ok(Event::Eof) => break,
-            Err(e) => {
-                reader.record_xml_error(&e);
-                if matches!(scan.wrapper, XhtmlWrapper::Pending) {
-                    return String::new();
-                }
-                break;
-            }
-            Ok(event) => scan.step(reader, event, limits),
-        }
-    }
-
-    finish_xhtml(
-        reader,
-        scan.writer.into_inner(),
-        &scan.wrapper,
-        limits.max_text_length,
-    )
+    XhtmlScan::new(XhtmlWrapper::Pending, CData::Literal).read_rest(reader, buf, limits)
 }
 
 /// State of one xhtml construct while it is read and serialized.
 struct XhtmlScan {
+    cdata: CData,
+    /// Whether the text limit cut the output, possibly inside a tag or a reference.
+    cut: bool,
     writer: quick_xml::Writer<Vec<u8>>,
     wrapper: XhtmlWrapper,
     depth: usize,
@@ -1185,6 +1286,58 @@ struct XhtmlScan {
 }
 
 impl XhtmlScan {
+    fn new(wrapper: XhtmlWrapper, cdata: CData) -> Self {
+        Self {
+            cdata,
+            writer: quick_xml::Writer::new(Vec::with_capacity(TEXT_BUFFER_CAPACITY)),
+            wrapper,
+            depth: 0,
+            open_voids: Vec::new(),
+            dropped_from: None,
+            cut: false,
+        }
+    }
+
+    /// Reads up to the end tag of the current element and returns the serialized value.
+    fn read_rest(
+        mut self,
+        reader: &mut XmlReader<'_>,
+        buf: &mut Vec<u8>,
+        limits: &ParserLimits,
+    ) -> String {
+        loop {
+            buf.clear();
+            match reader.read_event_into(buf) {
+                Event::End(_) if self.depth == 0 => break,
+                Event::Eof if reader.ended_by_error() => {
+                    if matches!(self.wrapper, XhtmlWrapper::Pending) {
+                        return String::new();
+                    }
+                    break;
+                }
+                Event::Eof => break,
+                event => self.step(reader, event, limits),
+            }
+        }
+        finish_xhtml(
+            reader,
+            self.writer.into_inner(),
+            &self.wrapper,
+            limits.max_text_length,
+            self.cut,
+        )
+    }
+
+    /// Puts the `prefix` that preceded the first child at the start of the output.
+    /// Nothing more is written after a `cut` one.
+    fn start_with(&mut self, prefix: &str, cut: bool) {
+        self.writer.get_mut().extend_from_slice(prefix.as_bytes());
+        if cut {
+            self.cut = true;
+            self.dropped_from = Some(0);
+        }
+    }
+
     fn step(&mut self, reader: &mut XmlReader<'_>, event: Event<'_>, limits: &ParserLimits) {
         let before = self.writer.get_ref().len();
         let level = self.depth;
@@ -1222,8 +1375,15 @@ impl XhtmlScan {
             .get_ref()
             .len()
             .saturating_sub(self.wrapper.content_start());
+        let event = match (event, self.cdata) {
+            (Event::CData(data), CData::Markup) => {
+                Event::Text(BytesText::from_escaped(data.into_inner()))
+            }
+            (event, _) => event,
+        };
         if write_xhtml_event(&mut self.writer, event, max_len.saturating_sub(kept)) {
             reader.record_text_truncated(max_len);
+            self.cut = true;
         }
     }
 }
@@ -1242,6 +1402,8 @@ enum XhtmlWrapper {
     Closed(Range<usize>),
     /// Something stands outside the wrapper, or there is none.
     Broken,
+    /// The construct has no wrapper to look for.
+    Disabled,
 }
 
 impl XhtmlWrapper {
@@ -1256,6 +1418,9 @@ impl XhtmlWrapper {
 
     /// Updates the state for an event that is a direct child of the construct.
     fn see_top_level(&mut self, event: &Event<'_>) {
+        if matches!(self, Self::Disabled) {
+            return;
+        }
         let is_div = |e: &BytesStart<'_>| e.local_name().as_ref() == "div";
         *self = match event {
             Event::Comment(_) | Event::PI(_) | Event::Decl(_) | Event::DocType(_) => return,
@@ -1400,12 +1565,35 @@ fn discards_content(event: &Event<'_>) -> bool {
     }
 }
 
+/// Removes a tag or a reference that a cut left unterminated at the end of `markup`.
+fn drop_partial_markup(markup: &mut String) {
+    let tag = markup.rfind('<').filter(|&at| {
+        let rest = &markup.as_bytes()[at + 1..];
+        !rest.contains(&b'>')
+            && rest
+                .first()
+                .is_none_or(|b| b.is_ascii_alphabetic() || matches!(b, b'/' | b'!' | b'?'))
+    });
+    if let Some(at) = tag {
+        markup.truncate(at);
+    }
+    let reference = markup.rfind('&').filter(|&at| {
+        markup.as_bytes()[at + 1..]
+            .iter()
+            .all(|&b| b.is_ascii_alphanumeric() || b == b'#')
+    });
+    if let Some(at) = reference {
+        markup.truncate(at);
+    }
+}
+
 /// Strips the wrapper, records a broken or absent one and bounds the result.
 fn finish_xhtml(
     reader: &mut XmlReader<'_>,
     mut output: Vec<u8>,
     wrapper: &XhtmlWrapper,
     max_len: usize,
+    mut cut: bool,
 ) -> String {
     match wrapper {
         XhtmlWrapper::Closed(inner) => {
@@ -1420,6 +1608,7 @@ fn finish_xhtml(
             reader.record_missing_xhtml_div();
             output.clear();
         }
+        XhtmlWrapper::Disabled => {}
         XhtmlWrapper::Broken | XhtmlWrapper::Opening | XhtmlWrapper::SelfClosed => {
             reader.record_missing_xhtml_div();
         }
@@ -1429,6 +1618,10 @@ fn finish_xhtml(
     if result.len() > max_len {
         result.truncate(result.floor_char_boundary(max_len));
         reader.record_text_truncated(max_len);
+        cut = true;
+    }
+    if cut {
+        drop_partial_markup(&mut result);
     }
     result.truncate(result.trim_end().len());
     result.drain(..result.len() - result.trim_start().len());
@@ -1436,33 +1629,21 @@ fn finish_xhtml(
     result
 }
 
-/// Read text content for call sites that do not need the per-read bozo flag.
-///
-/// Unresolvable entities are still recorded on `reader` and reach the feed.
-#[inline]
-pub fn read_text_str(
-    reader: &mut XmlReader<'_>,
-    buf: &mut Vec<u8>,
-    limits: &ParserLimits,
-) -> Result<String> {
-    read_text(reader, buf, limits).map(|(t, _)| t)
-}
-
-/// Text of the current item element and whether it held an unresolvable entity.
+/// Text of the current item element.
 ///
 /// A self-closing element yields empty text without reading, so `<x/>` and `<x></x>`
 /// give the same result and the following sibling is left in place.
-pub fn read_item_text(xml: &mut XmlCtx, is_empty: bool) -> Result<(String, bool)> {
-    if is_empty {
-        return Ok((String::new(), false));
+pub fn read_item_text(xml: &mut XmlCtx, form: ElementForm) -> String {
+    if form.is_empty() {
+        return String::new();
     }
     read_text(xml.reader, xml.buf, xml.limits)
 }
 
-/// [`read_item_text`] for a prose element, keeping the text of child elements.
-pub fn read_item_prose(xml: &mut XmlCtx, is_empty: bool) -> Result<(String, bool)> {
-    if is_empty {
-        return Ok((String::new(), false));
+/// [`read_item_text`] for a prose element that is sanitized after parsing.
+pub fn read_item_prose(xml: &mut XmlCtx, form: ElementForm) -> Prose {
+    if form.is_empty() {
+        return Prose::Text(String::new());
     }
     read_prose(xml.reader, xml.buf, xml.limits)
 }
@@ -1555,29 +1736,16 @@ pub fn build_media_content(
 }
 
 /// Skip to end of specified element (for attribute-only elements like `<link>`)
-pub fn skip_to_end(reader: &mut XmlReader<'_>, buf: &mut Vec<u8>, tag: &[u8]) -> Result<()> {
+pub fn skip_to_end(reader: &mut XmlReader<'_>, buf: &mut Vec<u8>, tag: &[u8]) {
     loop {
         match reader.read_event_into(buf) {
-            Ok(Event::End(e)) if e.local_name().as_ref().as_bytes() == tag => break,
-            Ok(Event::Eof) => break,
-            Err(e) => return Err(FeedError::xml(e)),
+            Event::End(e) if e.local_name().as_ref().as_bytes() == tag => break,
+            Event::Eof => break,
             _ => {}
         }
         buf.clear();
     }
-    Ok(())
 }
-
-/// Defensive cap on the number of events [`skip_to_end_qualified`] will read while
-/// draining. A malformed document could in principle make `read_event_into` return
-/// `Err` repeatedly without ever advancing to a matching `End` or `Eof`; since that
-/// function must never propagate an error (it is only ever called from an
-/// error-recovery path that already gave up on strict parsing), an unbounded loop
-/// would turn a would-be abort into a hang, which is a strictly worse failure mode.
-/// This is generous enough to never trigger on any legitimate document — feeds are
-/// already bounded by `ParserLimits::max_feed_size_bytes` well before this many
-/// events could occur — so it only protects against the pathological case.
-const MAX_DRAIN_EVENTS: u32 = 1_000_000;
 
 /// Drain the reader to the closing tag matching `tag` (fully-qualified name,
 /// including any namespace prefix), or `Eof`.
@@ -1587,9 +1755,7 @@ const MAX_DRAIN_EVENTS: u32 = 1_000_000;
 /// leftover children of the failing element (e.g. `<textInput>`'s own
 /// `<title>`) would be read by the *parent* loop next and could be
 /// misdispatched as if they were siblings of the failing element, silently
-/// corrupting unrelated fields. Tolerates further malformed XML while
-/// draining — never propagates an error — so it is always safe to call from
-/// an error-recovery path without risking another unbounded abort.
+/// corrupting unrelated fields.
 ///
 /// Tracks nesting via `Start`/`End` events that match `tag` by name, so a
 /// same-named descendant (e.g. `<textInput>` containing another `<textInput>`)
@@ -1603,17 +1769,17 @@ const MAX_DRAIN_EVENTS: u32 = 1_000_000;
 /// chase further.
 pub fn skip_to_end_qualified(reader: &mut XmlReader<'_>, buf: &mut Vec<u8>, tag: &[u8]) {
     let mut nested: u32 = 0;
-    for _ in 0..MAX_DRAIN_EVENTS {
+    loop {
         match reader.read_event_into(buf) {
-            Ok(Event::Start(e)) if e.name().as_ref().as_bytes() == tag => nested += 1,
-            Ok(Event::End(e)) if e.name().as_ref().as_bytes() == tag => {
+            Event::Start(e) if e.name().as_ref().as_bytes() == tag => nested += 1,
+            Event::End(e) if e.name().as_ref().as_bytes() == tag => {
                 if nested == 0 {
                     break;
                 }
                 nested -= 1;
             }
-            Ok(Event::Eof) => break,
-            Err(_) | Ok(_) => {}
+            Event::Eof => break,
+            _ => {}
         }
         buf.clear();
     }
@@ -1649,8 +1815,8 @@ pub const fn open_tag<'e, 'a>(event: &'e Event<'a>) -> Option<(&'e BytesStart<'a
 pub(super) fn advance_past_start(reader: &mut XmlReader<'_>, buf: &mut Vec<u8>) {
     loop {
         match reader.read_event_into(buf) {
-            Ok(Event::Start(_)) => break,
-            Ok(Event::Eof) => panic!("Unexpected EOF"),
+            Event::Start(_) => break,
+            Event::Eof => panic!("Unexpected EOF"),
             _ => {}
         }
         buf.clear();
@@ -1661,6 +1827,7 @@ pub(super) fn advance_past_start(reader: &mut XmlReader<'_>, buf: &mut Vec<u8>) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::assert_matches;
 
     #[test]
     fn test_read_text_basic() {
@@ -1672,17 +1839,17 @@ mod tests {
         // Skip to after the start tag
         loop {
             match reader.read_event_into(&mut buf) {
-                Ok(Event::Start(_)) => break,
-                Ok(Event::Eof) => panic!("Unexpected EOF"),
+                Event::Start(_) => break,
+                Event::Eof => panic!("Unexpected EOF"),
                 _ => {}
             }
             buf.clear();
         }
         buf.clear();
 
-        let (text, had_bozo) = read_text(&mut reader, &mut buf, &limits).unwrap();
+        let text = read_text(&mut reader, &mut buf, &limits);
         assert_eq!(text, "Test Title");
-        assert!(!had_bozo);
+        assert_eq!(reader.unresolved_entities(), 0);
     }
 
     #[test]
@@ -1698,15 +1865,15 @@ mod tests {
         // Skip to after the start tag
         loop {
             match reader.read_event_into(&mut buf) {
-                Ok(Event::Start(_)) => break,
-                Ok(Event::Eof) => panic!("Unexpected EOF"),
+                Event::Start(_) => break,
+                Event::Eof => panic!("Unexpected EOF"),
                 _ => {}
             }
             buf.clear();
         }
         buf.clear();
 
-        let (text, _) = read_text(&mut reader, &mut buf, &limits).unwrap();
+        let text = read_text(&mut reader, &mut buf, &limits);
         assert_eq!(text, "This is a");
         let mut feed = ParsedFeed::new();
         reader.report_defects(&mut feed);
@@ -1726,12 +1893,9 @@ mod tests {
             max_text_length: 5,
             ..ParserLimits::default()
         };
-        assert!(matches!(
-            reader.read_event_into(&mut buf),
-            Ok(Event::Start(_))
-        ));
+        assert_matches!(reader.read_event_into(&mut buf), Event::Start(_));
         buf.clear();
-        let (text, _) = read_text(&mut reader, &mut buf, &limits).unwrap();
+        let text = read_text(&mut reader, &mut buf, &limits);
         assert_eq!(text, "éé");
     }
 
@@ -1760,17 +1924,17 @@ mod tests {
 
         loop {
             match reader.read_event_into(&mut buf) {
-                Ok(Event::Start(_)) => break,
-                Ok(Event::Eof) => panic!("Unexpected EOF"),
+                Event::Start(_) => break,
+                Event::Eof => panic!("Unexpected EOF"),
                 _ => {}
             }
             buf.clear();
         }
         buf.clear();
 
-        let (text, had_bozo) = read_text(&mut reader, &mut buf, &limits).unwrap();
+        let text = read_text(&mut reader, &mut buf, &limits);
         assert_eq!(text, "https://example.com/?post_type=webcomic1&p=3172");
-        assert!(!had_bozo);
+        assert_eq!(reader.unresolved_entities(), 0);
     }
 
     #[test]
@@ -1782,17 +1946,17 @@ mod tests {
 
         loop {
             match reader.read_event_into(&mut buf) {
-                Ok(Event::Start(_)) => break,
-                Ok(Event::Eof) => panic!("Unexpected EOF"),
+                Event::Start(_) => break,
+                Event::Eof => panic!("Unexpected EOF"),
                 _ => {}
             }
             buf.clear();
         }
         buf.clear();
 
-        let (text, had_bozo) = read_text(&mut reader, &mut buf, &limits).unwrap();
+        let text = read_text(&mut reader, &mut buf, &limits);
         assert_eq!(text, "https://example.com/?a=1&b=2");
-        assert!(!had_bozo);
+        assert_eq!(reader.unresolved_entities(), 0);
     }
 
     #[test]
@@ -1804,17 +1968,17 @@ mod tests {
 
         loop {
             match reader.read_event_into(&mut buf) {
-                Ok(Event::Start(_)) => break,
-                Ok(Event::Eof) => panic!("Unexpected EOF"),
+                Event::Start(_) => break,
+                Event::Eof => panic!("Unexpected EOF"),
                 _ => {}
             }
             buf.clear();
         }
         buf.clear();
 
-        let (text, had_bozo) = read_text(&mut reader, &mut buf, &limits).unwrap();
+        let text = read_text(&mut reader, &mut buf, &limits);
         assert_eq!(text, "https://example.com/?a=1&b=2");
-        assert!(!had_bozo);
+        assert_eq!(reader.unresolved_entities(), 0);
     }
 
     #[test]
@@ -1826,17 +1990,17 @@ mod tests {
 
         loop {
             match reader.read_event_into(&mut buf) {
-                Ok(Event::Start(_)) => break,
-                Ok(Event::Eof) => panic!("Unexpected EOF"),
+                Event::Start(_) => break,
+                Event::Eof => panic!("Unexpected EOF"),
                 _ => {}
             }
             buf.clear();
         }
         buf.clear();
 
-        let (text, had_bozo) = read_text(&mut reader, &mut buf, &limits).unwrap();
+        let text = read_text(&mut reader, &mut buf, &limits);
         assert_eq!(text, "https://example.com/?a=1&b=2&c=3");
-        assert!(!had_bozo);
+        assert_eq!(reader.unresolved_entities(), 0);
     }
 
     #[test]
@@ -1849,17 +2013,17 @@ mod tests {
 
         loop {
             match reader.read_event_into(&mut buf) {
-                Ok(Event::Start(_)) => break,
-                Ok(Event::Eof) => panic!("Unexpected EOF"),
+                Event::Start(_) => break,
+                Event::Eof => panic!("Unexpected EOF"),
                 _ => {}
             }
             buf.clear();
         }
         buf.clear();
 
-        let (text, had_bozo) = read_text(&mut reader, &mut buf, &limits).unwrap();
+        let text = read_text(&mut reader, &mut buf, &limits);
         assert_eq!(text, "https://example.com/?a=1&customEntity;b=2");
-        assert!(had_bozo);
+        assert!(reader.unresolved_entities() > 0);
     }
 
     #[test]
@@ -1872,17 +2036,17 @@ mod tests {
 
         loop {
             match reader.read_event_into(&mut buf) {
-                Ok(Event::Start(_)) => break,
-                Ok(Event::Eof) => panic!("Unexpected EOF"),
+                Event::Start(_) => break,
+                Event::Eof => panic!("Unexpected EOF"),
                 _ => {}
             }
             buf.clear();
         }
         buf.clear();
 
-        let (text, had_bozo) = read_text(&mut reader, &mut buf, &limits).unwrap();
+        let text = read_text(&mut reader, &mut buf, &limits);
         assert_eq!(text, "AT&T&unknown;rocks");
-        assert!(had_bozo);
+        assert!(reader.unresolved_entities() > 0);
     }
 
     #[test]
@@ -1892,9 +2056,9 @@ mod tests {
         let mut reader = XmlReader::new(&xml[..]);
         let mut buf = Vec::new();
         advance_past_start(&mut reader, &mut buf);
-        let (text, had_bozo) = read_text(&mut reader, &mut buf, &ParserLimits::default()).unwrap();
+        let text = read_text(&mut reader, &mut buf, &ParserLimits::default());
         assert_eq!(text, "pre&#x;suf");
-        assert!(had_bozo);
+        assert!(reader.unresolved_entities() > 0);
     }
 
     #[test]
@@ -1904,9 +2068,9 @@ mod tests {
         let mut reader = XmlReader::new(&xml[..]);
         let mut buf = Vec::new();
         advance_past_start(&mut reader, &mut buf);
-        let (text, had_bozo) = read_text(&mut reader, &mut buf, &ParserLimits::default()).unwrap();
+        let text = read_text(&mut reader, &mut buf, &ParserLimits::default());
         assert_eq!(text, "pre&#;suf");
-        assert!(had_bozo);
+        assert!(reader.unresolved_entities() > 0);
     }
 
     #[test]
@@ -1916,9 +2080,9 @@ mod tests {
         let mut reader = XmlReader::new(&xml[..]);
         let mut buf = Vec::new();
         advance_past_start(&mut reader, &mut buf);
-        let (text, had_bozo) = read_text(&mut reader, &mut buf, &ParserLimits::default()).unwrap();
+        let text = read_text(&mut reader, &mut buf, &ParserLimits::default());
         assert_eq!(text, "pre&;suf");
-        assert!(had_bozo);
+        assert!(reader.unresolved_entities() > 0);
     }
 
     #[test]
@@ -1964,6 +2128,15 @@ mod tests {
         advance_past_start(&mut reader, &mut buf);
         let result = read_xhtml_content(&mut reader, &mut buf, &ParserLimits::default());
         assert_eq!(result, "");
+        assert!(reader.missing_xhtml_div());
+    }
+
+    #[test]
+    fn test_read_xhtml_content_truncated_before_the_wrapper_reports_it_missing() {
+        let mut reader = XmlReader::new(b"<content type=\"xhtml\">");
+        let mut buf = Vec::new();
+        advance_past_start(&mut reader, &mut buf);
+        read_xhtml_content(&mut reader, &mut buf, &ParserLimits::default());
         assert!(reader.missing_xhtml_div());
     }
 
@@ -2061,8 +2234,8 @@ mod tests {
         // Skip to after the start tag
         loop {
             match reader.read_event_into(&mut buf) {
-                Ok(Event::Start(_)) => break,
-                Ok(Event::Eof) => panic!("Unexpected EOF"),
+                Event::Start(_) => break,
+                Event::Eof => panic!("Unexpected EOF"),
                 _ => {}
             }
             buf.clear();
@@ -2087,7 +2260,7 @@ mod tests {
         let (result, mut reader, mut buf) = skip_after_first_start(b"<a><b>t</b><c/></a><s/>");
         assert!(result.is_ok());
         match reader.read_event_into(&mut buf) {
-            Ok(Event::Empty(e)) => assert_eq!(e.name().as_ref(), "s"),
+            Event::Empty(e) => assert_eq!(e.name().as_ref(), "s"),
             other => panic!("expected <s/> next, got {other:?}"),
         }
     }
@@ -2096,13 +2269,19 @@ mod tests {
     fn test_skip_element_stops_at_end_of_input_inside_the_element() {
         let (result, mut reader, mut buf) = skip_after_first_start(b"<a><b>text");
         assert!(result.is_ok());
-        assert!(matches!(reader.read_event_into(&mut buf), Ok(Event::Eof)));
+        assert_matches!(reader.read_event_into(&mut buf), Event::Eof);
     }
 
     #[test]
-    fn test_skip_element_returns_the_xml_error_inside_the_element() {
-        let (result, _, _) = skip_after_first_start(b"<a><b>x</b></");
-        assert!(matches!(result, Err(FeedError::XmlError(_))), "{result:?}");
+    fn test_skip_element_records_the_xml_error_inside_the_element() {
+        let (result, reader, _) = skip_after_first_start(b"<a><b>x</b></");
+        assert!(result.is_ok(), "{result:?}");
+        let mut feed = ParsedFeed::new();
+        reader.report_defects(&mut feed);
+        assert!(
+            feed.bozo_exception
+                .is_some_and(|e| e.starts_with("XML parsing error"))
+        );
     }
 
     #[test]
@@ -2113,10 +2292,7 @@ mod tests {
         advance_past_start(&mut reader, &mut buf);
         let limits = ParserLimits::default().with_max_nesting_depth(2);
         let result = skip_element(&mut reader, &mut buf, &limits, 1);
-        assert!(
-            matches!(result, Err(FeedError::InvalidFormat(_))),
-            "{result:?}"
-        );
+        assert_matches!(result, Err(FeedError::InvalidFormat(_)));
     }
 
     #[test]
@@ -2128,7 +2304,7 @@ mod tests {
         let result = parse_georss_where(&mut reader, &mut buf, &ParserLimits::default(), 1);
         assert_eq!(
             result.ok(),
-            Some((Some(GeoLocation::point(45.256, -71.92)), false, None))
+            Some((Some(GeoLocation::point(45.256, -71.92)), None))
         );
     }
 
@@ -2138,9 +2314,9 @@ mod tests {
         let mut reader = XmlReader::new(&xml[..]);
         let mut buf = Vec::new();
         advance_past_start(&mut reader, &mut buf);
-        let (text, had_bozo) = read_text(&mut reader, &mut buf, &ParserLimits::default()).unwrap();
+        let text = read_text(&mut reader, &mut buf, &ParserLimits::default());
         assert_eq!(text, "&");
-        assert!(!had_bozo);
+        assert_eq!(reader.unresolved_entities(), 0);
     }
 
     #[test]
@@ -2149,9 +2325,9 @@ mod tests {
         let mut reader = XmlReader::new(&xml[..]);
         let mut buf = Vec::new();
         advance_past_start(&mut reader, &mut buf);
-        let (text, had_bozo) = read_text(&mut reader, &mut buf, &ParserLimits::default()).unwrap();
+        let text = read_text(&mut reader, &mut buf, &ParserLimits::default());
         assert_eq!(text, "&");
-        assert!(!had_bozo);
+        assert_eq!(reader.unresolved_entities(), 0);
     }
 
     #[test]
@@ -2160,9 +2336,9 @@ mod tests {
         let mut reader = XmlReader::new(&xml[..]);
         let mut buf = Vec::new();
         advance_past_start(&mut reader, &mut buf);
-        let (text, had_bozo) = read_text(&mut reader, &mut buf, &ParserLimits::default()).unwrap();
+        let text = read_text(&mut reader, &mut buf, &ParserLimits::default());
         assert_eq!(text, "&foo;");
-        assert!(had_bozo);
+        assert!(reader.unresolved_entities() > 0);
     }
 
     #[test]
@@ -2171,9 +2347,9 @@ mod tests {
         let mut reader = XmlReader::new(&xml[..]);
         let mut buf = Vec::new();
         advance_past_start(&mut reader, &mut buf);
-        let (text, had_bozo) = read_text(&mut reader, &mut buf, &ParserLimits::default()).unwrap();
+        let text = read_text(&mut reader, &mut buf, &ParserLimits::default());
         assert_eq!(text, "hello &custom; world");
-        assert!(had_bozo);
+        assert!(reader.unresolved_entities() > 0);
     }
 
     #[test]
@@ -2182,9 +2358,9 @@ mod tests {
         let mut reader = XmlReader::new(&xml[..]);
         let mut buf = Vec::new();
         advance_past_start(&mut reader, &mut buf);
-        let (text, had_bozo) = read_text(&mut reader, &mut buf, &ParserLimits::default()).unwrap();
+        let text = read_text(&mut reader, &mut buf, &ParserLimits::default());
         assert_eq!(text, "a&b<c>");
-        assert!(!had_bozo);
+        assert_eq!(reader.unresolved_entities(), 0);
     }
 
     #[test]
@@ -2201,9 +2377,9 @@ mod tests {
         let mut reader = XmlReader::new(&xml[..]);
         let mut buf = Vec::new();
         advance_past_start(&mut reader, &mut buf);
-        let (text, had_bozo) = read_text(&mut reader, &mut buf, &ParserLimits::default()).unwrap();
+        let text = read_text(&mut reader, &mut buf, &ParserLimits::default());
         assert_eq!(text, "&&unknown;");
-        assert!(had_bozo);
+        assert!(reader.unresolved_entities() > 0);
     }
 
     fn parse_namespaces_from_element(xml: &[u8], limits: &ParserLimits) -> ParsedFeed {
@@ -2212,11 +2388,11 @@ mod tests {
         let mut feed = init_feed(crate::types::FeedVersion::Rss20);
         loop {
             match reader.read_event_into(&mut buf) {
-                Ok(Event::Start(e) | Event::Empty(e)) => {
+                Event::Start(e) | Event::Empty(e) => {
                     extract_namespaces(&e, &mut feed, limits);
                     break;
                 }
-                Ok(Event::Eof) => break,
+                Event::Eof => break,
                 _ => {}
             }
             buf.clear();
@@ -2377,14 +2553,14 @@ mod tests {
 
         loop {
             match reader.read_event_into(&mut buf) {
-                Ok(Event::Start(_)) => break,
-                Ok(Event::Eof) => panic!("Unexpected EOF"),
+                Event::Start(_) => break,
+                Event::Eof => panic!("Unexpected EOF"),
                 _ => {}
             }
             buf.clear();
         }
 
-        let (text, _bozo) = read_text(&mut reader, &mut buf, &limits).unwrap();
+        let text = read_text(&mut reader, &mut buf, &limits);
         assert_eq!(text, "HelloWorld");
     }
 
@@ -2401,7 +2577,7 @@ mod tests {
     fn test_admit_or_skip_entry_skips_the_over_limit_entry() {
         let limits = ParserLimits::default().with_max_entries(0);
         let admitted = admit_probe(b"<f><entry><a/></entry><s/></f>", &limits);
-        assert!(matches!(admitted, Ok(false)), "{admitted:?}");
+        assert_matches!(admitted, Ok(false));
     }
 
     #[test]
