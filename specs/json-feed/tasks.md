@@ -34,6 +34,8 @@ related:
 - [x] T014: Item `id` numeric handling and mistyped-id `bozo` (FR-014) (#665)
 - [x] T015: Keep leading data and set `bozo` on truncated JSON (FR-015) (#664)
 - [x] T016: `json_extensions` on `Person`, `Link`, `Enclosure` in bindings (FR-013) (#659)
+- [x] T017: Recognize a feed without a known `version` by its members (FR-009, FR-016) (#672)
+- [x] T018: Keep numeric item ids as written (FR-014) (#675)
 
 ## Open
 

@@ -1,5 +1,5 @@
-//! `itunes.categories` respects `max_tags`, and a later podcast attribute problem
-//! keeps the first bozo reason.
+//! `itunes.categories` respects `max_tags`, and a podcast attribute problem is
+//! preferred over the entity reason that the reader reports at the end.
 
 use feedparser_rs::{ParserLimits, Result, parse, parse_with_limits};
 
@@ -21,7 +21,7 @@ fn test_itunes_categories_respect_max_tags() -> Result<()> {
 }
 
 #[test]
-fn test_podcast_attribute_problem_keeps_first_bozo_reason() -> Result<()> {
+fn test_podcast_attribute_problem_outranks_an_unresolved_entity() -> Result<()> {
     let data = format!(
         r#"<feed xmlns="http://www.w3.org/2005/Atom" {NS}><entry><dc:subject>&nosuch;</dc:subject></entry>
 <podcast:follow url="http://a.example/f" url="http://a.example/g"/></feed>"#
@@ -30,7 +30,7 @@ fn test_podcast_attribute_problem_keeps_first_bozo_reason() -> Result<()> {
     assert!(feed.bozo);
     assert_eq!(
         feed.bozo_exception.as_deref(),
-        Some("Unresolvable entity in entry field")
+        Some("Malformed XML attributes")
     );
     Ok(())
 }

@@ -7,6 +7,7 @@ use feedparser_rs::{
 };
 use pyo3::IntoPyObjectExt;
 use pyo3::prelude::*;
+use pyo3::sync::PyOnceLock;
 use pyo3::types::{PyDict, PyList};
 use serde_json::Value;
 
@@ -47,8 +48,8 @@ pub fn json_value_to_py(py: Python<'_>, value: &Value) -> PyResult<Py<PyAny>> {
     }
 }
 
-/// Eagerly converts a JSON Feed extension capture map (`_key -> raw JSON value`)
-/// into a `Py<PyDict>`, once, at construction time — see [`json_value_to_py`] for
+/// Converts a JSON Feed extension capture map (`_key -> raw JSON value`)
+/// into a `Py<PyDict>` — see [`json_value_to_py`] for
 /// the per-value conversion rules.
 pub fn json_extensions_to_py_dict(
     py: Python<'_>,
@@ -59,6 +60,31 @@ pub fn json_extensions_to_py_dict(
         dict.set_item(key, json_value_to_py(py, value)?)?;
     }
     Ok(dict.unbind())
+}
+
+/// `json_extensions` dict built on first access, so every access returns the same object.
+struct JsonExtensions(PyOnceLock<Py<PyDict>>);
+
+impl JsonExtensions {
+    const fn new() -> Self {
+        Self(PyOnceLock::new())
+    }
+
+    fn get(
+        &self,
+        py: Python<'_>,
+        extensions: &std::collections::HashMap<String, Value>,
+    ) -> PyResult<Py<PyDict>> {
+        self.0
+            .get_or_try_init(py, || json_extensions_to_py_dict(py, extensions))
+            .map(|dict| dict.clone_ref(py))
+    }
+}
+
+impl Clone for JsonExtensions {
+    fn clone(&self) -> Self {
+        Python::attach(|py| Self(self.0.clone_ref(py)))
+    }
 }
 
 /// `dict.get()` semantics: `default` for a missing key or a `None` value.
@@ -172,11 +198,15 @@ impl PyTextConstruct {
 #[derive(Clone)]
 pub struct PyLink {
     inner: CoreLink,
+    json_extensions: JsonExtensions,
 }
 
 impl PyLink {
     pub const fn from_core(core: CoreLink) -> Self {
-        Self { inner: core }
+        Self {
+            inner: core,
+            json_extensions: JsonExtensions::new(),
+        }
     }
 }
 
@@ -244,7 +274,7 @@ impl PyLink {
     /// (always empty for XML feeds).
     #[getter]
     fn json_extensions(&self, py: Python<'_>) -> PyResult<Py<PyDict>> {
-        json_extensions_to_py_dict(py, &self.inner.json_extensions)
+        self.json_extensions.get(py, &self.inner.json_extensions)
     }
 
     fn __getitem__(&self, py: Python<'_>, key: &str) -> PyResult<Py<PyAny>> {
@@ -301,11 +331,15 @@ impl PyLink {
 #[derive(Clone)]
 pub struct PyPerson {
     inner: CorePerson,
+    json_extensions: JsonExtensions,
 }
 
 impl PyPerson {
     pub const fn from_core(core: CorePerson) -> Self {
-        Self { inner: core }
+        Self {
+            inner: core,
+            json_extensions: JsonExtensions::new(),
+        }
     }
 }
 
@@ -339,7 +373,7 @@ impl PyPerson {
     /// (always empty for XML feeds).
     #[getter]
     fn json_extensions(&self, py: Python<'_>) -> PyResult<Py<PyDict>> {
-        json_extensions_to_py_dict(py, &self.inner.json_extensions)
+        self.json_extensions.get(py, &self.inner.json_extensions)
     }
 
     fn __getitem__(&self, py: Python<'_>, key: &str) -> PyResult<Py<PyAny>> {
@@ -637,11 +671,15 @@ impl PyImage {
 #[derive(Clone)]
 pub struct PyEnclosure {
     inner: CoreEnclosure,
+    json_extensions: JsonExtensions,
 }
 
 impl PyEnclosure {
     pub const fn from_core(core: CoreEnclosure) -> Self {
-        Self { inner: core }
+        Self {
+            inner: core,
+            json_extensions: JsonExtensions::new(),
+        }
     }
 }
 
@@ -689,7 +727,7 @@ impl PyEnclosure {
     /// entry (always empty for XML feeds).
     #[getter]
     fn json_extensions(&self, py: Python<'_>) -> PyResult<Py<PyDict>> {
-        json_extensions_to_py_dict(py, &self.inner.json_extensions)
+        self.json_extensions.get(py, &self.inner.json_extensions)
     }
 
     fn __getitem__(&self, py: Python<'_>, key: &str) -> PyResult<Py<PyAny>> {

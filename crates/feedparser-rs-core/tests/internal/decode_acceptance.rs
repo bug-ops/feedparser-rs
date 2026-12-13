@@ -7,6 +7,7 @@
 use super::parse_with_content_type;
 use crate::util::encoding::{DecodeOutcome, decode_document};
 use crate::{ParseOptions, ParsedFeed, Result};
+use std::assert_matches;
 
 const KOI8_PRIVET: &[u8] = b"\xF0\xD2\xC9\xD7\xC5\xD4";
 
@@ -145,7 +146,7 @@ fn test_decode_document_clean_strips_bom() {
     let decoded = decode_document(b"\xEF\xBB\xBF<a/>", None);
     assert_eq!(decoded.text, "<a/>");
     assert_eq!(decoded.encoding.name(), "utf-8");
-    assert!(matches!(decoded.outcome, DecodeOutcome::Clean));
+    assert_matches!(decoded.outcome, DecodeOutcome::Clean);
 }
 
 #[test]
@@ -153,10 +154,8 @@ fn test_decode_document_overridden_records_declared_encoding() {
     let decoded = decode_document("aÁ".as_bytes(), Some("text/xml; charset=shift_jis"));
     assert_eq!(decoded.text, "aÁ");
     assert_eq!(decoded.encoding.name(), "utf-8");
-    assert!(matches!(
-        decoded.outcome,
-        DecodeOutcome::Overridden { declared } if declared.name() == "Shift_JIS"
-    ));
+    assert_matches!(decoded.outcome,
+        DecodeOutcome::Overridden { declared } if declared.name() == "Shift_JIS");
 }
 
 #[test]
@@ -164,5 +163,5 @@ fn test_decode_document_lossy_keeps_candidate_encoding() {
     let decoded = decode_document(b"\x83e\xFF", Some("text/xml; charset=shift_jis"));
     assert_eq!(decoded.text, "テ\u{FFFD}");
     assert_eq!(decoded.encoding.name(), "shift_jis");
-    assert!(matches!(decoded.outcome, DecodeOutcome::Lossy));
+    assert_matches!(decoded.outcome, DecodeOutcome::Lossy);
 }

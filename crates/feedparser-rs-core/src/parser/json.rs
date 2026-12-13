@@ -41,13 +41,16 @@ pub fn parse_json_feed_with_limits(data: &[u8], limits: ParserLimits) -> Result<
     let projected = project::project(data, &limits);
     let json = Value::Object(projected.fields);
 
-    match json.get("version").and_then(Value::as_str) {
-        Some(version) => feed.version = feed_version(version, &mut feed),
-        None if projected.error.is_some() => feed.version = FeedVersion::Unknown,
-        None => {
-            return Err(FeedError::InvalidFormat(
-                "Missing version field".to_string(),
-            ));
+    match json.get("version") {
+        Some(Value::String(version)) => feed.version = feed_version(version, &mut feed),
+        member => {
+            let reason = match member {
+                None | Some(Value::Null) => "Missing version field",
+                Some(_) => "JSON Feed version is not a string",
+            };
+            feed.version = FeedVersion::Unknown;
+            feed.bozo = true;
+            feed.bozo_exception = Some(reason.to_string());
         }
     }
 
@@ -272,28 +275,15 @@ enum IdMember {
 }
 
 impl IdMember {
-    /// Strings are kept, numbers are stringified, `null` reads as absent, anything else is mistyped.
-    ///
-    /// A number outside the `i64`/`u64` range arrives as an `f64` that has lost digits, so two
-    /// distinct ids could collide; an integral float that large is mistyped instead.
+    /// Strings are kept, `null` reads as absent, anything else is mistyped. The projection
+    /// has already turned a number into the string of its literal.
     fn from_member(member: Option<&Value>) -> Self {
         match member {
             None | Some(Value::Null) => Self::Absent,
             Some(Value::String(id)) => Self::Valid(id.clone()),
-            Some(Value::Number(id)) if is_lossy_float(id) => Self::Mistyped,
-            Some(Value::Number(id)) => Self::Valid(id.to_string()),
             Some(_) => Self::Mistyped,
         }
     }
-}
-
-/// Whether `number` is a float whose integral value exceeds the exactly representable range.
-fn is_lossy_float(number: &serde_json::Number) -> bool {
-    const EXACT_LIMIT: f64 = 9_007_199_254_740_992.0;
-    number.is_f64()
-        && number
-            .as_f64()
-            .is_none_or(|f| !f.is_finite() || (f.fract() == 0.0 && f.abs() >= EXACT_LIMIT))
 }
 
 fn parse_item(
@@ -704,9 +694,31 @@ mod tests {
 
     #[test]
     fn test_parse_missing_version() {
-        let json = br#"{"title": "Test"}"#;
-        let result = parse_json_feed(json);
-        assert!(result.is_err());
+        let feed = parse_json_feed(br#"{"title": "Test"}"#).unwrap();
+        assert!(feed.bozo);
+        assert_eq!(
+            feed.bozo_exception.as_deref(),
+            Some("Missing version field")
+        );
+        assert_eq!(feed.version, FeedVersion::Unknown);
+        assert_eq!(feed.feed.title.as_deref(), Some("Test"));
+    }
+
+    #[test]
+    fn test_parse_non_string_version() {
+        for (version, reason) in [
+            ("1", "JSON Feed version is not a string"),
+            ("true", "JSON Feed version is not a string"),
+            ("[1]", "JSON Feed version is not a string"),
+            (r#"{"a":1}"#, "JSON Feed version is not a string"),
+            ("null", "Missing version field"),
+        ] {
+            let json = format!(r#"{{"version":{version},"title":"Test"}}"#);
+            let feed = parse_json_feed(json.as_bytes()).unwrap();
+            assert!(feed.bozo, "{version}");
+            assert_eq!(feed.bozo_exception.as_deref(), Some(reason), "{version}");
+            assert_eq!(feed.version, FeedVersion::Unknown, "{version}");
+        }
     }
 
     #[test]
@@ -1597,12 +1609,6 @@ mod tests {
         assert_eq!(feed.version, FeedVersion::Unknown);
         assert_eq!(feed.feed.title.as_deref(), Some("Feed"));
         assert_eq!(feed.entries.len(), 2);
-    }
-
-    #[test]
-    fn test_missing_version_without_a_parse_error_is_an_error() {
-        let json = br#"{"title":"Feed"}"#;
-        assert!(parse_json_feed_with_limits(json, ParserLimits::default()).is_err());
     }
 
     #[test]

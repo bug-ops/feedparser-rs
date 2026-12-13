@@ -39,6 +39,7 @@ opaque_error! {
 }
 
 impl XmlParseError {
+    #[cfg(test)]
     pub(crate) const fn new(inner: quick_xml::Error) -> Self {
         Self(inner)
     }
@@ -62,7 +63,10 @@ impl UrlParseError {
 #[derive(Error, Debug)]
 #[non_exhaustive]
 pub enum FeedError {
-    /// XML parsing error
+    /// XML parsing error.
+    ///
+    /// The feed parser does not return it: it reports XML errors through
+    /// [`ParsedFeed::bozo`](crate::ParsedFeed) and keeps what it could read.
     #[error("XML parsing error: {0}")]
     XmlError(#[source] XmlParseError),
 
@@ -89,6 +93,7 @@ pub enum FeedError {
 }
 
 impl FeedError {
+    #[cfg(test)]
     pub(crate) const fn xml(error: quick_xml::Error) -> Self {
         Self::XmlError(XmlParseError::new(error))
     }

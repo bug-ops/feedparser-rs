@@ -237,7 +237,8 @@ fn sanitize_entry(entry: &mut Entry, limits: &ParserLimits) {
 
 /// Sanitize a flat/detail field pair, fail-closed on the detail's declared type.
 ///
-/// `TextType::Text` is the only type that skips sanitization. A missing detail
+/// Only a `TextType::Text` detail skips sanitization, and the flat value skips it only
+/// while it equals that detail: another source may have filled it. A missing detail
 /// (`None`) is treated the same as `Html`/`Xhtml`: the parser could not establish
 /// that the value is safe plain text, so it must not be trusted by default.
 fn sanitize_pair(
@@ -245,14 +246,16 @@ fn sanitize_pair(
     detail: &mut Option<TextConstruct>,
     limits: &ParserLimits,
 ) {
-    if matches!(
-        detail.as_ref().map(|d| d.content_type),
-        Some(TextType::Text)
-    ) {
+    if let Some(detail) = detail
+        && detail.content_type == TextType::Text
+        && value.as_deref() == Some(detail.value.as_str())
+    {
         return;
     }
     sanitize_opt(value, limits);
-    if let Some(detail) = detail {
+    if let Some(detail) = detail
+        && detail.content_type != TextType::Text
+    {
         detail.value = sanitize_html_bounded(&detail.value, limits.max_html_nesting_depth);
     }
 }
@@ -486,6 +489,15 @@ fn escape_html_plain(input: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sanitize_pair_cleans_a_value_that_differs_from_its_text_detail() {
+        let mut value = Some("<img src=x onerror=alert(1)>".to_string());
+        let mut detail = Some(TextConstruct::text("plain"));
+        sanitize_pair(&mut value, &mut detail, &ParserLimits::default());
+        assert!(!value.unwrap_or_default().contains("onerror"));
+        assert_eq!(detail.map(|d| d.value).as_deref(), Some("plain"));
+    }
 
     #[test]
     fn test_sanitize_removes_script() {

@@ -1,6 +1,6 @@
 """Acceptance tests for jiff AutoSi RFC 3339 formatting and Python datetime.fromisoformat()."""
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import feedparser_rs
 import pytest
@@ -58,26 +58,26 @@ def test_autosi_rfc3339_precision_on_dc_date_and_thr_updated(
 @pytest.mark.parametrize(
     ("raw_date", "expected_dt"),
     [
-        # 0, 3, and 6 fractional digits with +00:00 are accepted by Python 3.10+ fromisoformat()
+        # 0, 3, and 6 fractional digits with +00:00 are accepted by Python 3.11+ fromisoformat()
         (
             "2025-01-15T12:30:00Z",
-            datetime(2025, 1, 15, 12, 30, 0, 0, tzinfo=timezone.utc),
+            datetime(2025, 1, 15, 12, 30, 0, 0, tzinfo=UTC),
         ),
         (
             "2025-01-15T14:30:00.5+02:00",
-            datetime(2025, 1, 15, 12, 30, 0, 500_000, tzinfo=timezone.utc),
+            datetime(2025, 1, 15, 12, 30, 0, 500_000, tzinfo=UTC),
         ),
         (
             "2025-01-15T12:30:00.123Z",
-            datetime(2025, 1, 15, 12, 30, 0, 123_000, tzinfo=timezone.utc),
+            datetime(2025, 1, 15, 12, 30, 0, 123_000, tzinfo=UTC),
         ),
         (
             "2025-01-15T12:30:00.1234Z",
-            datetime(2025, 1, 15, 12, 30, 0, 123_400, tzinfo=timezone.utc),
+            datetime(2025, 1, 15, 12, 30, 0, 123_400, tzinfo=UTC),
         ),
         (
             "2025-01-15T07:30:00.123456-05:00",
-            datetime(2025, 1, 15, 12, 30, 0, 123_456, tzinfo=timezone.utc),
+            datetime(2025, 1, 15, 12, 30, 0, 123_456, tzinfo=UTC),
         ),
     ],
 )

@@ -8,9 +8,11 @@
 /// HTML content separate from the summary.
 ///
 /// Elements:
-/// - `content:encoded` → adds to entry.content with type "text/html"
+/// - `content:encoded` → adds to entry.content with type "text/html", or
+///   "application/xhtml+xml" when it holds child elements
 use crate::{
     ParserLimits,
+    parser::Prose,
     types::{Content, Entry, LimitedCollectionExt},
 };
 
@@ -35,12 +37,29 @@ pub fn handle_entry_element(
     base: Option<&str>,
     limits: &ParserLimits,
 ) {
+    let text = Prose::Text(text.to_owned());
+    handle_entry_prose(element, text, entry, lang, base, limits);
+}
+
+/// [`handle_entry_element`] for a value that may hold child markup.
+pub(crate) fn handle_entry_prose(
+    element: &str,
+    text: Prose,
+    entry: &mut Entry,
+    lang: Option<&str>,
+    base: Option<&str>,
+    limits: &ParserLimits,
+) {
     if element == "encoded" {
-        // content:encoded → add to entry.content as HTML
+        // content:encoded → add to entry.content as HTML, or as xhtml when it holds markup
+        let (value, content_type) = match text {
+            Prose::Text(value) => (value, "text/html"),
+            Prose::Markup(value) => (value, "application/xhtml+xml"),
+        };
         entry.content.try_push_limited(
             Content {
-                value: text.to_string(),
-                content_type: Some("text/html".into()),
+                value,
+                content_type: Some(content_type.into()),
                 language: lang.filter(|s| !s.is_empty()).map(Into::into),
                 base: base.filter(|s| !s.is_empty()).map(ToString::to_string),
                 src: None,

@@ -159,7 +159,8 @@ fn truncated_feed_keeps_earlier_data_and_is_bozo() -> Result<()> {
     let feed = parse(xml)?;
     assert!(feed.bozo);
     assert_eq!(feed.feed.title.as_deref(), Some("T"));
-    assert_eq!(titles(&feed), ["A"]);
+    // The item cut off mid-tag is kept with what was read of it (#671).
+    assert_eq!(titles(&feed), ["A", ""]);
     Ok(())
 }
 

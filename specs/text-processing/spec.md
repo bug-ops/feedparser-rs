@@ -90,7 +90,7 @@ way. `feed.link` keeps the full channel link.
 WHEN a text value exceeds `max_text_length` in XML content THE SYSTEM SHALL truncate it to the
 limit at a UTF-8 character boundary and set `bozo` ("Text field exceeds maximum length of N bytes",
 N being the limit; ranked after the mismatched-end-tag defect). This covers plain text and xhtml
-content (an xhtml block cut this way can end inside a tag). JSON strings are truncated or dropped
+content and prose markup; a cut markup value drops a trailing unterminated tag or reference. JSON strings are truncated or dropped
 without `bozo` as [[json-feed/spec]] FR-012 describes.
 
 **Priority**: must
@@ -124,7 +124,8 @@ it as absent, without `bozo`.
 WHEN an xhtml construct is written out THE SYSTEM SHALL write CDATA as escaped text, a self-closed
 non-void element as an empty start and end pair, and a void element (the 14 HTML void names) once
 as an empty tag with its end tag dropped, so the sanitizer never reads `<div/>` as an opening tag
-(#640).
+(#640). Prose values with child elements are written the same way, except that their CDATA stays markup
+unless the construct is declared plain text ([[core-parsing/spec]] FR-021, #621).
 
 **Priority**: must
 

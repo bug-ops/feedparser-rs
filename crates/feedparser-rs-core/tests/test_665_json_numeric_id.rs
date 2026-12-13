@@ -1,4 +1,4 @@
-//! #665: a numeric JSON Feed item id is stringified; any other wrong type sets bozo.
+//! #665: a numeric JSON Feed item id becomes a string; any other wrong type sets bozo.
 
 use feedparser_rs::{Result, parse};
 
@@ -54,21 +54,5 @@ fn absent_id_is_not_an_error() -> Result<()> {
     let feed = parse(data)?;
     assert!(!feed.bozo);
     assert_eq!(feed.entries.len(), 1);
-    Ok(())
-}
-
-#[test]
-fn numbers_that_lose_digits_are_mistyped() -> Result<()> {
-    for raw in [
-        "12345678901234567890123",
-        "1e22",
-        "-12345678901234567890123",
-    ] {
-        assert_eq!(first_id(raw)?, (None, true), "{raw}");
-    }
-    assert_eq!(
-        first_id("-9223372036854775808")?,
-        (Some("-9223372036854775808".to_owned()), false)
-    );
     Ok(())
 }

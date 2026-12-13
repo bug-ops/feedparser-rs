@@ -131,7 +131,7 @@ Unknown elements are skipped without setting `bozo`, within the nesting limit.
 | Unresolvable entity inside a geometry | `bozo` |
 | Self-closing text element in an RSS 2.0 item | Same as the empty open/close form ([[core-parsing/spec]] FR-017) |
 | Unresolvable entity in any namespace element, read or skipped | `bozo` ([[core-parsing/spec]] FR-006) |
-| Child elements in Dublin Core `title`, `description`, `rights`, `content:encoded`, Media RSS title or description | All text kept ([[core-parsing/spec]] FR-021); other namespace values end at the first child end tag |
+| Child elements in Dublin Core `title`, `description`, `rights`, `content:encoded`, Media RSS title or description | Markup kept and sanitized ([[core-parsing/spec]] FR-021); other namespace values end at the first child end tag |
 | Empty Dublin Core, `content:encoded`, licence or `wfw:commentRss` element in an RSS item | No overwrite and no empty person, tag or content ([[core-parsing/spec]] FR-019) |
 | Empty `dc:language` in an RSS 2.0 or RSS 1.0 channel | Ignored ([[core-parsing/spec]] FR-020) |
 | RSS 1.0 channel without `dc:language`, `rdf:RDF xml:lang="fr"` | `feed.language` is `fr` ([[core-parsing/spec]] FR-020, #612) |

@@ -136,30 +136,25 @@ description = "Install Python dependencies"
 command = "uv"
 args = ["pip", "install", "--system", "maturin", "pytest"]
 
+# A stale wheel left in dist would win over the fresh abi3 one.
+[tasks.clean-python-dist]
+cwd = "./crates/feedparser-rs-py"
+script_runner = "@duckscript"
+script = "rm -r ./dist"
+
 [tasks.test-python-build]
 description = "Build Python wheel with maturin"
+dependencies = ["clean-python-dist"]
 cwd = "./crates/feedparser-rs-py"
 command = "maturin"
 args = ["build", "--release", "--out", "dist"]
 
 [tasks.test-python-install]
+# Without --no-index the published wheel of the same version is installed instead.
 description = "Install built wheel"
 cwd = "./crates/feedparser-rs-py"
 command = "uv"
-args = ["pip", "install", "--system", "--reinstall", "--no-deps", "dist/feedparser_rs-0.1.0-cp39-abi3-${CARGO_MAKE_RUST_TARGET_TRIPLE}.whl"]
-# Note: wheel name pattern may need adjustment per platform
-
-[tasks.test-python-install.linux]
-command = "uv"
-args = ["pip", "install", "--system", "--reinstall", "--no-deps", "--find-links", "dist", "feedparser-rs"]
-
-[tasks.test-python-install.mac]
-command = "uv"
-args = ["pip", "install", "--system", "--reinstall", "--no-deps", "--find-links", "dist", "feedparser-rs"]
-
-[tasks.test-python-install.windows]
-command = "uv"
-args = ["pip", "install", "--system", "--reinstall", "--no-deps", "--find-links", "dist", "feedparser-rs"]
+args = ["pip", "install", "--system", "--reinstall", "--no-deps", "--no-index", "--find-links", "dist", "feedparser-rs"]
 
 [tasks.test-python-run]
 description = "Run pytest"
@@ -251,6 +246,7 @@ args = ["pip", "install", "--system", "maturin", "pytest", "pytest-cov"]
 
 [tasks.coverage-python-build]
 description = "Build Python wheel for coverage"
+dependencies = ["clean-python-dist"]
 cwd = "./crates/feedparser-rs-py"
 command = "maturin"
 args = ["build", "--release", "--out", "dist"]
@@ -259,7 +255,7 @@ args = ["build", "--release", "--out", "dist"]
 description = "Install built wheel for coverage"
 cwd = "./crates/feedparser-rs-py"
 command = "uv"
-args = ["pip", "install", "--system", "--reinstall", "--no-deps", "--find-links", "dist", "feedparser-rs"]
+args = ["pip", "install", "--system", "--reinstall", "--no-deps", "--no-index", "--find-links", "dist", "feedparser-rs"]
 
 [tasks.coverage-python-run]
 description = "Run pytest with coverage"

@@ -166,10 +166,11 @@ impl Error for TransportError {
 /// # Examples
 ///
 /// ```
+/// use std::assert_matches;
 /// use feedparser_rs::http::{FetchError, validate_url};
 ///
 /// let err = validate_url("http://127.0.0.1/feed.xml").unwrap_err();
-/// assert!(matches!(err, FetchError::BlockedAddress { .. }));
+/// assert_matches!(err, FetchError::BlockedAddress { .. });
 /// ```
 #[derive(Debug, Clone, Error)]
 #[non_exhaustive]
@@ -237,6 +238,7 @@ impl FetchError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::assert_matches;
 
     #[test]
     fn http_status_accepts_only_400_to_999() {
@@ -276,10 +278,10 @@ mod tests {
             .get(format!("{}/r", server.url()))
             .send()
             .expect_err("redirect is rejected");
-        assert!(matches!(
+        assert_matches!(
             FetchError::from_request_error(err),
             FetchError::TooManyRedirects
-        ));
+        );
     }
 
     #[expect(
@@ -325,9 +327,9 @@ mod tests {
             .get("http://127.0.0.1:1/")
             .send()
             .expect_err("nothing listens on port 1");
-        assert!(matches!(
+        assert_matches!(
             FetchError::from_request_error(err),
             FetchError::Transport(_)
-        ));
+        );
     }
 }

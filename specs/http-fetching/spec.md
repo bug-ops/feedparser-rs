@@ -125,7 +125,9 @@ allowed" and `BlockedAddress` shows only the SSRF text. Both bindings map the va
 
 ### NFR-SEC-001
 
-TLS uses `rustls`.
+TLS uses `rustls` (0.23.48 or newer in the lock file) with `aws-lc-rs`, which offers the hybrid
+`X25519MLKEM768` key exchange first (#681). Classical peers and Web PKI signatures remain a recorded
+post-quantum risk (#692).
 
 ### NFR-SEC-002
 

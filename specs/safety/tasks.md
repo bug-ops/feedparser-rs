@@ -32,6 +32,8 @@ related:
 
 - [x] T015: `ParserLimits` and `ParseOptions` builders, limits in both bindings (FR-012) (#633)
 - [x] T016: Resynchronise on mismatched end tags (FR-013) (#641)
+- [x] T018: Sanitize kept child markup and media fallback values (FR-001, FR-002, FR-014) (#621)
+- [x] T019: Property tests for parser invariants (NFR-REL-002) (#576)
 
 ## Open
 

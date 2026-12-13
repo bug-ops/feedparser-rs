@@ -26,7 +26,7 @@ High-performance RSS/Atom/JSON Feed parser for Python with feedparser-compatible
 pip install feedparser-rs
 ```
 
-> **Important:** Requires Python 3.10 or later.
+> **Important:** Requires Python 3.11 or later.
 
 ## Usage
 
@@ -313,7 +313,9 @@ Pre-built wheels available for:
 | Linux | x64, arm64 |
 | Windows | x64 |
 
-Supported Python versions: 3.10, 3.11, 3.12, 3.13, 3.14
+Supported Python versions: 3.11, 3.12, 3.13, 3.14, 3.15
+
+Each platform has one stable ABI (`abi3`) wheel, tagged `cp311-abi3`, that serves all of these versions.
 
 ## Development
 

@@ -235,7 +235,7 @@ fn unresolved_entity_in_atom_content_encoded_is_attributed_to_the_entry() -> Res
     assert!(feed.bozo);
     assert_eq!(
         feed.bozo_exception.as_deref(),
-        Some("Unresolvable entity in entry field")
+        Some("Unresolvable entity in text")
     );
     Ok(())
 }
@@ -267,7 +267,7 @@ fn unresolved_entity_in_itunes_values_is_attributed_to_the_entry() -> Result<()>
             assert!(feed.bozo, "{body}");
             assert_eq!(
                 feed.bozo_exception.as_deref(),
-                Some("Unresolvable entity in entry field"),
+                Some("Unresolvable entity in text"),
                 "{body}"
             );
         }

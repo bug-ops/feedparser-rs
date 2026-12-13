@@ -818,7 +818,7 @@ fn test_issue_454_gml_pos_entity_error_sets_bozo() {
     // misdiagnosed with the dims-mismatch description.
     assert_eq!(
         feed.bozo_exception.as_deref(),
-        Some("Unresolvable entity in entry field")
+        Some("Unresolvable entity in text")
     );
 }
 

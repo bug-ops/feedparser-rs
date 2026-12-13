@@ -33,6 +33,8 @@ related:
 - [x] T009: Build without the `http` feature (#565)
 - [x] T015: Shared `geo_location_to_py_dict`; `doc = false` on the py lib (#566, #570)
 - [x] T016: `json_extensions` on `Person`, `Link`, `Enclosure` (FR-007) (#659)
+- [x] T017: Support Python 3.11 to 3.15 with `abi3-py311` wheels (NFR-POR-001) (#678, #679)
+- [x] T018: One `json_extensions` dict per object (FR-007) (#674)
 
 ## See Also
 

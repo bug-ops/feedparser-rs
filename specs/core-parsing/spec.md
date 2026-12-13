@@ -96,6 +96,10 @@ WHEN the format is unknown THE SYSTEM SHALL return `Ok` with `version=""`, `bozo
 
 WHEN XML is malformed or truncated THE SYSTEM SHALL keep the data read so far and set `bozo`.
 
+WHEN reading ends on an XML error that cannot be recovered THE SYSTEM SHALL treat every later read as
+end of file, keep the partly read item or entry with what was read (#671), and report
+"XML parsing error: ...", which the truncation reason does not replace.
+
 **Priority**: must
 
 ### FR-005
@@ -109,10 +113,15 @@ its closing tag and continue with siblings.
 
 WHEN the RSS 2.0, RSS 1.0 or Atom parser meets an unknown named entity or invalid character
 reference in element content, in text it reads as well as in elements it skips or ignores, THE
-SYSTEM SHALL set `bozo`; text that is read keeps the reference literally. An earlier, more specific
-`bozo_exception` is kept; otherwise it is "Unresolvable entity in text" or a message naming the
-affected scope. Only the five XML predefined entities and numeric references are resolved;
-DTD-declared entities are never expanded. Attribute values are outside this requirement.
+SYSTEM SHALL set `bozo`; text that is read keeps the reference literally. The entity reason is
+"Unresolvable entity in text" everywhere (#609). Only the five XML predefined entities and numeric
+references are resolved; DTD-declared entities are never expanded. Attribute values: FR-026.
+
+WHEN several reasons apply in an XML feed THE SYSTEM SHALL keep a reason set by a parser for a
+specific field or element (for example "Malformed XML attributes" or a GML dimension mismatch) over
+every reason the reader records. The reader reasons rank, highest first: XML parsing error,
+mismatched end tag, text truncation, unresolved entity, missing xhtml `div` wrapper, excess nesting
+depth, bare `&` in text, bare `&` in an attribute value.
 
 WHEN the RSS 2.0, RSS 1.0 or Atom parser meets a bare `&` in element text (not a reference) THE
 SYSTEM SHALL keep it literally (it reads `&amp;` after sanitization), keep the item and channel
@@ -157,7 +166,8 @@ item has content but no summary THE SYSTEM SHALL use the first content block as 
 WHEN parsing Atom 0.3/1.0 THE SYSTEM SHALL map `title`, `subtitle`/`tagline`, `summary`,
 `content`, `id`, `link`, `category`, `author`, `contributor`, `generator`, `icon`, `logo`,
 `rights`/`copyright`, `updated`/`modified`, `published`/`issued`, `created`, `source`,
-honouring `type` on text constructs (text, html, xhtml), `xml:lang` and `xml:base`.
+honouring `type` on text constructs (text, html, xhtml), `xml:lang` and `xml:base`. Source title and
+rights follow their declared `type`.
 
 **Priority**: must
 
@@ -300,19 +310,26 @@ WHEN an element read as text by an XML parser contains child elements THE SYSTEM
 whole element, so no child is taken for a field of the enclosing feed or entry, and SHALL build the
 value by field kind:
 
-- Prose fields keep the text of the element and of every descendant, in document order; child markup
-  is dropped. Prose fields are titles, subtitles, descriptions, summaries, rights and copyright,
-  Atom `content` and other non-xhtml text constructs, `content:encoded`, iTunes title, subtitle and
-  summary, Media RSS title and description, Dublin Core `title`, `description` and `rights`, image
-  and textInput title and description, and source title and rights.
-- Every other field (ids, URLs, dates, person names and the like) keeps the value up to the first
-  child end tag, so `<author><name>A</name><uri>u</uri></author>` is `A`.
+- Sanitized prose fields (the fields of [[safety/spec]] FR-001: titles, subtitles, descriptions,
+  summaries, rights, content, `content:encoded`, iTunes and Media RSS text, Dublin Core `title`,
+  `description` and `rights`, image, textInput and source text) keep the child markup (#621). The value
+  is the inner XML of the element and, where the field has a type, is typed `xhtml` (content: `application/xhtml+xml`) whatever type the
+  feed declared.
+- Other prose fields (podcast funding message, soundbite title) keep the text of the element and of
+  every descendant, in document order, and drop the markup.
+- Every other field (ids, URLs, dates, person names and the like) keeps the value up to the first child
+  end tag, so `<author><name>A</name><uri>u</uri></author>` is `A`.
 
-Text inside child elements nested beyond `max_nesting_depth` is dropped and sets `bozo` ("XML
-nesting depth exceeds maximum inside a text element"); direct text, the element, its siblings and
-later items are kept. The event loop that opens a child element is the only place that decrements
-the nesting depth again, so an over-limit item leaves the depth unchanged for its siblings (#608). The double decrement
-was observable only in RSS 2.0; Atom and RSS 1.0 were already correct and now share the same rule. W3C Geo wrappers are not consumed ([[namespaces/spec]] FR-006).
+In a markup value, references in the text before the first child stay as written, and CDATA stays
+markup, except in an Atom `type="text"` construct or `text/plain` content, where it is literal text.
+A value without child elements is the decoded text. The value never exceeds `max_text_length` bytes
+before sanitization and a cut leaves no partial tag or reference; a cut sets `bozo`.
+
+Content inside child elements nested beyond `max_nesting_depth` is dropped and sets `bozo` ("XML nesting
+depth exceeds maximum"); direct text, the element, its siblings and later items are kept. The event loop
+that opens a child element is the only place that decrements the nesting depth again, so an over-limit
+item leaves the depth unchanged for its siblings (#608). W3C Geo wrappers are not consumed
+([[namespaces/spec]] FR-006).
 
 **Priority**: must
 
@@ -345,11 +362,24 @@ skipped element and continue, as RSS 2.0 and Atom do, instead of returning `Err`
 
 WHEN the XML reader returns a `SyntaxError` THE SYSTEM SHALL recreate the reader from the next `<`
 and continue, at most once per `SyntaxError` kind; a second error of the same kind (for example a
-second broken CDATA) loses the tail of the document (#663). WHEN the first pass resynchronised THE
-SYSTEM SHALL run a second pass that implies end tags before the format's exact item or entry name
-(`item` for RSS 2.0, the local name for RSS 1.0, `entry` for Atom) and SHALL take its result only
-when it has strictly more entries. An item nested below another item (a foreign or xhtml subtree
-inside it) does not trigger an implied close; an item directly inside an unclosed item does.
+second broken CDATA) ends reading (FR-004) (#663).
+
+WHEN the first pass resynchronised THE SYSTEM SHALL run a second pass that implies end tags before the
+format's item or entry start tag (`item` for RSS 2.0 and RSS 1.0, `entry` for Atom) and SHALL take its
+result only when it has strictly more entries (#668, #669, #670). The first pass records which
+elements it closed because they were left open (at most 4096). In the second pass:
+
+- An item that is open innermost, with no other item open above the container, is closed as the
+  direct predecessor of the new item.
+- An open item with elements above it is closed only when the first pass recorded the item and every
+  element above it as left open; so an item inside a properly closed foreign or xhtml subtree closes
+  nothing.
+- The RSS 1.0 `channel` is closed implicitly only when the first pass recorded it as left open, so the
+  items of an unclosed `channel` are extracted.
+
+An RSS 1.0 item is `item`, unprefixed or with a prefix that the root does not bind to a namespace
+other than RSS 1.0 or RSS 0.90 (`http`/`https`, trailing slash and case ignored).
+
 WHEN a `<textInput>` is nested inside a `<textInput>` THE SYSTEM SHALL count the nesting so the
 inner end tag does not end the outer element.
 
@@ -375,10 +405,23 @@ fields have `new(..)` constructors and no `Default`: `Generator::new(name)`,
 `new(url)` for `Image`, `Enclosure`, `MediaThumbnail`, `MediaContent`, `PodcastFunding` and
 `PodcastTranscript`. `Source` derives `Default`.
 `FeedError::XmlError` holds the opaque `XmlParseError` (exported at the crate root; `source()`
-returns the `quick_xml` error) and `FeedError::xml` is its only constructor. `FeedError` has no
+returns the `quick_xml` error). The parser never returns this variant (XML errors are reported through
+`bozo`); `FeedError::xml` exists only for tests. `FeedError` has no
 JSON or URL variants (nothing produced them); the opaque `UrlParseError` exists only with the
 `http` feature, for `FetchError::InvalidUrl`. CI runs `cargo semver-checks` on pull requests
 ([[constitution]] section V; #637).
+
+**Priority**: must
+
+### FR-026
+
+WHEN an XML parser reads an attribute value THE SYSTEM SHALL decode the predefined entities and numeric
+references, including Atom `link`, `category`, `generator` `uri` and `version`, `content` `src` and
+enclosure and media attributes (#680, #682), so URL checks see the decoded value.
+
+WHEN an attribute value holds a bare `&` or an unknown entity THE SYSTEM SHALL keep that text
+literally, decode the rest, keep the element and set `bozo` ("Bare ampersand in attribute value" or
+"Unresolvable entity in text"), also for elements it skips (#673).
 
 **Priority**: must
 
@@ -425,18 +468,21 @@ Dates are `jiff::Timestamp` (UTC).
 | Empty input or HTML page | FR-003 |
 | `<rss>` without `<channel>` before end of file | `bozo`, "Feed is truncated or has unclosed XML elements" |
 | Bytes invalid in, or contradicting, the declared encoding | Data extracted where possible, `bozo` set ([[text-processing/spec]] FR-002) |
-| Nesting beyond `max_nesting_depth` | The affected element is abandoned and `bozo` set |
+| Nesting beyond `max_nesting_depth` | Inline markup and categories are dropped ("XML nesting depth exceeds maximum"); a skipped unknown element abandons its item ("... exceeds maximum of N"); `bozo` |
 | Attribute errors in an RSS element | Remaining attributes used, `bozo` set |
 | Namespace declarations over `max_namespaces` | Extra ones dropped, `bozo` set |
 | `compat::is_valid_version` | True exactly for the strings of FR-002, `json10` and `json11`; `rss091` and the empty string are rejected |
 | Self-closing RSS `<item/>` or Atom `<entry/>` | An entry is produced (FR-018) |
 | Empty element after one with a value | The value is kept in the cases of FR-019 |
-| Text after a child element inside a prose field | Kept (FR-021) |
+| Child elements inside a prose field | Markup kept and typed `xhtml` in sanitized fields, text only elsewhere (FR-021) |
 | Child elements inside an id, URL, date or name field | Value ends at the first child end tag (FR-021) |
 | xhtml construct without a `div` wrapper, or with content around it | Content kept, `bozo` (FR-022) |
 | Whitespace, comments or whitespace CDATA around the `div` wrapper | Stripped, no `bozo` (FR-022) |
 | Mismatched or stray end tag | Resynchronised, `bozo` (FR-023) |
-| Second `SyntaxError` of the same kind | Tail of the document lost, `bozo` (FR-023) |
+| Second `SyntaxError` of the same kind | Reading ends, the partial item is kept, `bozo` (FR-004, FR-023) |
+| Document truncated inside the last item | The partial item is kept, `bozo` (FR-004) |
+| Elements left open inside an item | Later items are extracted, `bozo` (FR-023) |
+| Bare `&` in an attribute value | Element kept, `bozo` (FR-026) |
 | Bare `&` in RSS 2.0, RSS 1.0 or Atom text | Kept as `&amp;`, titles kept, `bozo` (FR-006) |
 | XML text over `max_text_length` | Truncated, `bozo` (FR-023) |
 | Nesting overflow while skipping an RSS 1.0 element or entry | Resynchronised, `bozo`, no `Err` (FR-023) |
@@ -448,7 +494,7 @@ Dates are `jiff::Timestamp` (UTC).
 |----|--------|--------|
 | SC-001 | Workspace tests and doctests | pass |
 | SC-002 | Well-formed fixtures in `tests/fixtures/` | `bozo=false` |
-| SC-003 | `test_acceptance_detection_decoding.rs`, `test_self_closing_elements.rs`, `test_channel_image_and_keywords.rs`, `test_acceptance_inheritance_bounds.rs`, `test_entity_lang_empty_elements.rs`, `test_nested_text_and_empty_values.rs`, `test_empty_elements_and_xhtml_wrapper.rs`, `test_639_empty_elements.rs`, `test_641_mismatched_end_tags.rs`, `test_642_rss10_channel_qnames.rs`, `test_662_bare_ampersand.rs`, `test_663_resync_recovery.rs` | pass |
+| SC-003 | `test_acceptance_detection_decoding.rs`, `test_self_closing_elements.rs`, `test_channel_image_and_keywords.rs`, `test_acceptance_inheritance_bounds.rs`, `test_entity_lang_empty_elements.rs`, `test_nested_text_and_empty_values.rs`, `test_empty_elements_and_xhtml_wrapper.rs`, `test_639_empty_elements.rs`, `test_641_mismatched_end_tags.rs`, `test_642_rss10_channel_qnames.rs`, `test_662_bare_ampersand.rs`, `test_663_resync_recovery.rs`, `test_609_entity_reason.rs`, `test_621_prose_markup.rs`, `test_668_unclosed_in_item.rs`, `test_669_broken_markup_split.rs`, `test_670_rss10_item_names.rs`, `test_671_partial_item.rs`, `test_673_bare_ampersand_attribute.rs`, `test_680_atom_attribute_unescape.rs`, `test_682_atom_attributes.rs`, `test_recovery_edges.rs`, `test_recovery_review.rs` | pass |
 
 ## 8. Agent Boundaries
 
@@ -464,12 +510,9 @@ Dates are `jiff::Timestamp` (UTC).
 ## 9. Known Discrepancies and Open Items
 
 - Empty elements outside the FR-019 list may still overwrite values or block fallbacks.
-- Child markup is dropped from prose fields, so the text of adjacent block elements is glued
-  together (#621).
-- Per-parser entity `bozo` plumbing duplicates the reader-level record (#609).
-- `parse_json_feed` (crate-internal path) returns `Err` for a missing `version`; unreachable
-  through `parse`, which classifies such input as unknown.
-- The element form is passed to parser helpers as `is_empty: bool` (#562).
+- Items of a feed that is both damaged and truncated are not recovered (#685).
+- Recovery stops at about half of `max_nesting_depth` items when every item leaves an element open (#686).
+- A foreign `item` whose prefix is declared on the element itself is still taken for an item (#687).
 
 ## See Also
 

@@ -34,10 +34,10 @@ pub struct XmlReader<'d> {
     input: &'d [u8],
     /// Syntax errors already recovered from, to bound the recovery work.
     recovered: Vec<Discriminant<SyntaxError>>,
-    /// Element names that close unclosed inner elements before an item or entry.
-    implied_ends: Option<ItemScope>,
-    /// An event held back while synthesized end events are emitted first.
-    replay: Option<Event<'static>>,
+    /// Set in the second pass: closes unclosed elements before an item or entry.
+    implied_ends: Option<ImpliedEnds<'d>>,
+    /// An event held back, with its offset, while synthesized end events are emitted first.
+    replay: Option<(Event<'static>, usize)>,
     /// The text that follows a split-off bare ampersand.
     pending_text: Option<String>,
     /// Whether a mismatched end tag forced a resynchronisation.
@@ -47,6 +47,14 @@ pub struct XmlReader<'d> {
     /// End offset in `names` of each open element, outermost first; its length is the
     /// number of tracked levels, at most `max_tracked`.
     ends: Vec<usize>,
+    /// Document offset of the start tag of each tracked level, parallel to `ends`.
+    starts: Vec<usize>,
+    /// Document offset of `input`, which moves forward on each restart.
+    origin: usize,
+    /// Namespaces declared on the root element, for [`ItemName::Namespace`].
+    namespaces: HashMap<String, String>,
+    /// The elements that the first pass found left open.
+    unclosed: Vec<usize>,
     max_tracked: usize,
     /// Open elements nested deeper than `max_tracked`; their names are not kept.
     untracked: usize,
@@ -57,6 +65,10 @@ pub struct XmlReader<'d> {
     /// The text limit that cut a field, for the [`Defect::TextTruncated`] reason.
     truncated_at: usize,
     xml_error: Option<String>,
+    /// Entity references that could not be resolved so far.
+    unresolved_entities: usize,
+    /// Whether reading stopped at markup that cannot be recovered from.
+    ended: bool,
 }
 
 /// A defect that makes the feed bozo, in the order its reason is preferred.
@@ -68,16 +80,18 @@ enum Defect {
     MissingXhtmlDiv,
     ExcessDepth,
     BareAmpersand,
+    BareAmpersandInAttribute,
 }
 
 impl Defect {
-    const BY_PRIORITY: [Self; 6] = [
+    const BY_PRIORITY: [Self; 7] = [
         Self::MismatchedEndTag,
         Self::TextTruncated,
         Self::UnresolvedEntity,
         Self::MissingXhtmlDiv,
         Self::ExcessDepth,
         Self::BareAmpersand,
+        Self::BareAmpersandInAttribute,
     ];
 
     const fn bit(self) -> u8 {
@@ -90,8 +104,9 @@ impl Defect {
             Self::TextTruncated => "Text field exceeds maximum length",
             Self::UnresolvedEntity => "Unresolvable entity in text",
             Self::MissingXhtmlDiv => "xhtml text construct without a div wrapper",
-            Self::ExcessDepth => "XML nesting depth exceeds maximum inside a text element",
+            Self::ExcessDepth => "XML nesting depth exceeds maximum",
             Self::BareAmpersand => "Bare ampersand in text",
+            Self::BareAmpersandInAttribute => "Bare ampersand in attribute value",
         }
     }
 }
@@ -99,9 +114,9 @@ impl Defect {
 /// Names that scope the implied end tags before an item or entry.
 ///
 /// An item start tag that arrives while elements other than `container` are open
-/// closes them, because an item is always a direct child of its container. An item
-/// name nested below another open element that is not the item itself belongs to
-/// foreign or xhtml content and closes nothing.
+/// closes them, because an item is always a direct child of its container. Below
+/// another open item it closes them only if the first pass found that item and every
+/// element above it left open; otherwise it may belong to foreign or xhtml content.
 #[derive(Clone, Copy, Debug)]
 pub struct ItemScope {
     /// Name of the item element (`item` or `entry`).
@@ -123,17 +138,57 @@ pub struct ItemScope {
 pub enum ItemName {
     /// The whole qualified name, so `x:item` is not an item.
     Qualified,
-    /// The part after the prefix, so `rss:item` is an item.
-    Local,
+    /// The part after the prefix, unless the root binds the prefix to a namespace
+    /// outside this list: see [`names_item`].
+    Namespace(&'static [&'static str]),
+}
+
+/// Whether `name` is the item element `item` of a format whose namespace is one of `uris`.
+///
+/// An unprefixed name and a prefix that the root does not bind are accepted.
+pub fn names_item(
+    name: &str,
+    item: &str,
+    uris: &[&str],
+    namespaces: &HashMap<String, String>,
+) -> bool {
+    match name.split_once(':') {
+        None => name == item,
+        Some((prefix, local)) => {
+            local == item
+                && namespaces
+                    .get(prefix)
+                    .is_none_or(|uri| uris.iter().any(|known| same_namespace(uri, known)))
+        }
+    }
 }
 
 impl ItemScope {
-    fn is_item(&self, name: &str) -> bool {
+    fn is_item(&self, name: &str, namespaces: &HashMap<String, String>) -> bool {
         match self.naming {
             ItemName::Qualified => name == self.item,
-            ItemName::Local => local_name(name) == self.item,
+            ItemName::Namespace(uris) => names_item(name, self.item, uris, namespaces),
         }
     }
+}
+
+/// Upper bound of the left-open elements that a first pass records.
+const MAX_UNCLOSED: usize = 4096;
+
+/// The elements of one document that the first pass closed because they were left open.
+///
+/// Only [`XmlReader::into_resync`] builds one, and only after a resynchronisation.
+#[derive(Debug)]
+pub struct Resync {
+    /// Sorted document offsets of their start tags.
+    unclosed: Vec<usize>,
+}
+
+/// What the second pass needs to imply end tags.
+#[derive(Clone, Copy, Debug)]
+pub struct ImpliedEnds<'e> {
+    scope: ItemScope,
+    resync: &'e Resync,
 }
 
 /// Runs `pass` and, when it had to resynchronise, runs it again with implied end tags.
@@ -143,18 +198,41 @@ impl ItemScope {
 /// that is already broken, and the second result is kept only if it has more entries.
 pub fn parse_with_implied_ends(
     scope: ItemScope,
-    mut pass: impl FnMut(Option<ItemScope>) -> (ParsedFeed, bool),
+    mut pass: impl FnMut(Option<ImpliedEnds<'_>>) -> (ParsedFeed, Option<Resync>),
 ) -> ParsedFeed {
-    let (first, resynced) = pass(None);
-    if !resynced {
+    let (first, resync) = pass(None);
+    let Some(resync) = resync else {
         return first;
-    }
-    let (second, _) = pass(Some(scope));
+    };
+    let (second, _) = pass(Some(ImpliedEnds {
+        scope,
+        resync: &resync,
+    }));
     if second.entries.len() > first.entries.len() {
         second
     } else {
         first
     }
+}
+
+/// Compares namespace URIs as feeds misspell them: scheme `http` or `https`, with or
+/// without the trailing slash.
+fn same_namespace(found: &str, known: &str) -> bool {
+    fn key(uri: &str) -> &str {
+        let uri = uri.trim().trim_end_matches('/');
+        uri.strip_prefix("http://")
+            .or_else(|| uri.strip_prefix("https://"))
+            .unwrap_or(uri)
+    }
+    key(found).eq_ignore_ascii_case(key(known))
+}
+
+/// Whether `name` can stand between `&` and `;` of an entity or character reference.
+fn is_reference_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '#' | '_' | '-' | '.' | ':'))
 }
 
 fn local_name(name: &str) -> &str {
@@ -185,46 +263,65 @@ impl<'d> XmlReader<'d> {
             resynced: false,
             names: String::new(),
             ends: Vec::new(),
+            starts: Vec::new(),
+            origin: 0,
+            namespaces: HashMap::new(),
+            unclosed: Vec::new(),
             max_tracked: limits.max_nesting_depth,
             untracked: 0,
             pending_ends: 0,
             defects: 0,
             truncated_at: 0,
             xml_error: None,
+            unresolved_entities: 0,
+            ended: false,
         }
     }
 
     /// Enables implied end tags before an item or entry for this reader.
     #[must_use]
-    pub const fn with_implied_ends(mut self, scope: Option<ItemScope>) -> Self {
-        self.implied_ends = scope;
+    pub const fn with_implied_ends(mut self, implied: Option<ImpliedEnds<'d>>) -> Self {
+        self.implied_ends = implied;
         self
     }
 
-    /// Whether a mismatched end tag forced a resynchronisation.
+    /// Hands over the namespaces declared on the root element.
+    pub fn bind_item_namespace(&mut self, namespaces: &HashMap<String, String>) {
+        self.namespaces.clone_from(namespaces);
+    }
+
+    /// The evidence for a second pass, if a mismatched end tag forced a resynchronisation.
     ///
     /// Recovery from unreadable markup does not count: it needs no second pass.
-    pub const fn resynced(&self) -> bool {
-        self.resynced
+    pub fn into_resync(mut self) -> Option<Resync> {
+        self.resynced.then(|| {
+            self.unclosed.sort_unstable();
+            Resync {
+                unclosed: self.unclosed,
+            }
+        })
     }
 
     /// Reads the next event, recording an entity reference that cannot be resolved.
     ///
     /// The events are properly nested: see the type documentation. A bare ampersand
     /// is reported as an `amp` reference, and markup that cannot be read is skipped up
-    /// to the next `<`; both set bozo.
-    ///
-    /// # Errors
-    ///
-    /// Returns the XML error when the rest of the input cannot be read.
-    pub fn read_event_into<'b>(&mut self, buf: &'b mut Vec<u8>) -> quick_xml::Result<Event<'b>> {
+    /// to the next `<`; both set bozo. When the rest of the input cannot be read, the
+    /// error is recorded and every further read returns `Eof`.
+    pub fn read_event_into<'b>(&mut self, buf: &'b mut Vec<u8>) -> Event<'b> {
         if let Some(event) = self.next_synthesized() {
-            return Ok(event);
+            return event;
+        }
+        if self.ended {
+            return Event::Eof;
         }
         let before = self.inner.buffer_position();
         match self.inner.read_event_into(buf) {
-            Ok(event) => Ok(self.track(event)),
-            Err(error) => self.recover(error, before),
+            Ok(event) => {
+                let at = usize::try_from(before).map_or(usize::MAX, |b| self.origin + b);
+                self.track(event, at)
+            }
+            Err(error) => self.recover(&error, before),
         }
     }
 
@@ -236,28 +333,32 @@ impl<'d> XmlReader<'d> {
         if let Some(text) = self.pending_text.take() {
             return Some(Event::Text(BytesText::from_escaped(text)));
         }
-        let event = self.replay.take()?;
+        let (event, at) = self.replay.take()?;
         if let Event::Start(start) = &event {
-            self.open(start.name().as_ref());
+            self.open(start.name().as_ref(), at);
         }
         Some(event)
     }
 
-    fn track<'b>(&mut self, event: Event<'b>) -> Event<'b> {
+    fn track<'b>(&mut self, event: Event<'b>, at: usize) -> Event<'b> {
+        if let Event::Start(start) | Event::Empty(start) = &event {
+            self.check_attribute_references(start.attributes_raw());
+        }
         let implied = match &event {
             Event::Start(start) | Event::Empty(start) => self.implied_closes(start),
             _ => 0,
         };
         if implied > 0 {
             self.resync(implied);
-            self.replay = Some(event.into_owned());
+            self.replay = Some((event.into_owned(), at));
             return Event::End(self.synthesized_end());
         }
         match &event {
-            Event::Start(start) => self.open(start.name().as_ref()),
+            Event::Start(start) => self.open(start.name().as_ref(), at),
             Event::End(end) => match self.close(end.name().as_ref()) {
                 EndAction::Pass => {}
                 EndAction::Resync(unclosed) => {
+                    self.record_unclosed(unclosed);
                     self.resync(self.untracked + unclosed + 1);
                     return Event::End(self.synthesized_end());
                 }
@@ -268,12 +369,32 @@ impl<'d> XmlReader<'d> {
                 }
             },
             Event::GeneralRef(reference) if decode_entity(reference).is_none() => {
+                self.unresolved_entities += 1;
                 self.record(Defect::UnresolvedEntity);
             }
             Event::Text(text) if text.starts_with('&') => return self.split_bare_ampersand(text),
             _ => {}
         }
         event
+    }
+
+    /// Records references in the raw attributes of a tag that cannot be decoded.
+    ///
+    /// Checked here so that skipped elements are covered too.
+    fn check_attribute_references(&mut self, raw: &str) {
+        for after in raw.split('&').skip(1) {
+            let name = after
+                .split_once(';')
+                .map(|(name, _)| name)
+                .filter(|name| is_reference_name(name));
+            match name {
+                Some(name) if decode_entity(&BytesRef::new(name)).is_none() => {
+                    self.record(Defect::UnresolvedEntity);
+                }
+                Some(_) => {}
+                None => self.record(Defect::BareAmpersandInAttribute),
+            }
+        }
     }
 
     /// Records a resynchronisation that emits `ends` synthesized end events in total.
@@ -283,12 +404,27 @@ impl<'d> XmlReader<'d> {
         self.pending_ends = ends - 1;
     }
 
+    /// Records the `levels` innermost tracked elements as left open, in the first pass.
+    fn record_unclosed(&mut self, levels: usize) {
+        if self.implied_ends.is_some() {
+            return;
+        }
+        let room = MAX_UNCLOSED - self.unclosed.len();
+        let left_open = &self.starts[self.starts.len() - levels..];
+        self.unclosed
+            .extend_from_slice(&left_open[..levels.min(room)]);
+    }
+
     /// Number of open elements to close before an item or entry start tag, 0 if none.
+    ///
+    /// An item below another open item is a sibling of it only if the first pass found
+    /// that item and every element above it left open; otherwise it may belong to
+    /// foreign or xhtml content and closes nothing.
     fn implied_closes(&self, start: &BytesStart<'_>) -> usize {
-        let Some(scope) = self.implied_ends else {
+        let Some(ImpliedEnds { scope, resync }) = self.implied_ends else {
             return 0;
         };
-        if !scope.is_item(start.name().as_ref()) {
+        if !scope.is_item(start.name().as_ref(), &self.namespaces) {
             return 0;
         }
         let Some(container) = (0..self.ends.len())
@@ -297,16 +433,31 @@ impl<'d> XmlReader<'d> {
         else {
             return 0;
         };
+        if container == 0 {
+            return 0;
+        }
         let name_at = |from_top| self.name_from_top(from_top);
+        let left_open = |from_top: usize| {
+            let at = self.starts[self.starts.len() - 1 - from_top];
+            resync.unclosed.binary_search(&at).is_ok()
+        };
         let barred = (0..container).any(|from_top| {
             scope
                 .barrier
                 .is_some_and(|b| local_name(name_at(from_top)) == b)
+                && !left_open(from_top)
         });
-        if barred || (1..container).any(|from_top| scope.is_item(name_at(from_top))) {
+        if barred {
             return 0;
         }
-        container + self.untracked
+        // The innermost element, when it is an item, is the direct parent of nothing else.
+        let first = usize::from(self.untracked == 0);
+        match (first..container)
+            .find(|&from_top| scope.is_item(name_at(from_top), &self.namespaces))
+        {
+            Some(item) if self.untracked > 0 || !(0..=item).all(left_open) => 0,
+            _ => container + self.untracked,
+        }
     }
 
     /// Turns the text of a bare ampersand into an `amp` reference followed by the rest.
@@ -323,22 +474,20 @@ impl<'d> XmlReader<'d> {
     /// An ill-formed construct is replaced by an empty text event. A syntax error ends
     /// the inner reader, so a new one is started at the next `<`; each kind of syntax
     /// error is recovered once, because its terminator is then missing from the rest of
-    /// the input and the same failure again is final.
-    fn recover<'b>(
-        &mut self,
-        error: quick_xml::Error,
-        before: u64,
-    ) -> quick_xml::Result<Event<'b>> {
-        let recovered = match &error {
+    /// the input and the same failure again is final. A final error ends the document.
+    fn recover<'b>(&mut self, error: &quick_xml::Error, before: u64) -> Event<'b> {
+        let recovered = match error {
             quick_xml::Error::IllFormed(_) => self.inner.buffer_position() > before,
             quick_xml::Error::Syntax(kind) => self.restart_after(*kind),
             _ => false,
         };
-        if !recovered {
-            return Err(error);
+        self.record_xml_error(error);
+        if recovered {
+            Event::Text(BytesText::new(""))
+        } else {
+            self.ended = true;
+            Event::Eof
         }
-        self.record_xml_error(&error);
-        Ok(Event::Text(BytesText::new("")))
     }
 
     fn restart_after(&mut self, kind: SyntaxError) -> bool {
@@ -356,16 +505,18 @@ impl<'d> XmlReader<'d> {
         };
         self.recovered.push(seen);
         self.input = &self.input[from + offset..];
+        self.origin += from + offset;
         let config = self.inner.config().clone();
         self.inner = Reader::from_reader(self.input);
         *self.inner.config_mut() = config;
         true
     }
 
-    fn open(&mut self, name: &str) {
+    fn open(&mut self, name: &str, at: usize) {
         if self.ends.len() < self.max_tracked {
             self.names.push_str(name);
             self.ends.push(self.names.len());
+            self.starts.push(at);
         } else {
             self.untracked += 1;
         }
@@ -407,6 +558,7 @@ impl<'d> XmlReader<'d> {
             .checked_sub(2)
             .map_or(0, |prev| self.ends[prev]);
         self.ends.pop();
+        self.starts.pop();
         self.names.truncate(start);
     }
 
@@ -423,8 +575,7 @@ impl<'d> XmlReader<'d> {
         BytesEnd::new(name)
     }
 
-    /// Records an XML error that the caller recovers from instead of returning.
-    pub fn record_xml_error(&mut self, error: &quick_xml::Error) {
+    fn record_xml_error(&mut self, error: &quick_xml::Error) {
         self.xml_error
             .get_or_insert_with(|| format!("XML parsing error: {error}"));
     }
@@ -434,7 +585,17 @@ impl<'d> XmlReader<'d> {
         self.ends.len() + self.untracked
     }
 
-    /// Records markup inside a text element that exceeds the nesting limit.
+    /// Whether reading stopped at markup that cannot be recovered from.
+    pub const fn ended_by_error(&self) -> bool {
+        self.ended
+    }
+
+    /// Number of entity references read so far that could not be resolved.
+    pub const fn unresolved_entities(&self) -> usize {
+        self.unresolved_entities
+    }
+
+    /// Records content beyond the nesting limit that was dropped.
     pub const fn record_excess_depth(&mut self) {
         self.record(Defect::ExcessDepth);
     }
@@ -545,18 +706,9 @@ pub struct EntryCtx<'r, 'd, 'p> {
     pub lang: Option<&'p str>,
     /// Declared namespace prefix -> URI mapping for the whole feed.
     pub namespaces: &'p HashMap<String, String>,
-    /// Bozo accumulator (entity-resolution errors, GML coordinate/dims
-    /// mismatches, ...), returned to the caller once the item/entry has been
-    /// fully parsed.
-    pub bozo: bool,
-    /// Specific description for `bozo`, set only by the `GeoRSS` GML
-    /// `srsDimension`-mismatch case (currently the sole writer); the flush
-    /// site falls back to a generic "unresolvable entity" description when
-    /// this is `None`. Not a general first-set-wins arbiter across every
-    /// bozo cause in the item/entry — an unrelated entity-resolution error
-    /// elsewhere in the same item/entry does not compete with this field for
-    /// which description wins; the GML message always takes precedence over
-    /// the generic fallback when both occurred, regardless of document order.
+    /// The first bozo cause the reader cannot see itself (`GeoRSS` GML
+    /// `srsDimension` mismatch, malformed attributes), reported once the
+    /// item/entry has been fully parsed.
     pub bozo_reason: Option<&'static str>,
 }
 
@@ -571,7 +723,7 @@ mod tests {
         let mut tags = Vec::new();
         loop {
             buf.clear();
-            match reader.read_event_into(&mut buf).unwrap() {
+            match reader.read_event_into(&mut buf) {
                 Event::Start(e) => tags.push(format!("<{}>", e.name().as_ref())),
                 Event::End(e) => tags.push(format!("</{}>", e.name().as_ref())),
                 Event::Eof => break,
@@ -639,13 +791,26 @@ mod tests {
         barrier: None,
     };
 
+    /// A second pass for which the first one found nothing left open.
+    const NOTHING_LEFT_OPEN: &Resync = &Resync {
+        unclosed: Vec::new(),
+    };
+
+    const fn implied(scope: ItemScope) -> ImpliedEnds<'static> {
+        ImpliedEnds {
+            scope,
+            resync: NOTHING_LEFT_OPEN,
+        }
+    }
+
     fn trace_implied(xml: &[u8], limits: &ParserLimits) -> (String, bool) {
-        let mut reader = XmlReader::with_limits(xml, limits).with_implied_ends(Some(ITEM_SCOPE));
+        let mut reader =
+            XmlReader::with_limits(xml, limits).with_implied_ends(Some(implied(ITEM_SCOPE)));
         let mut buf = Vec::new();
         let mut tags = Vec::new();
         loop {
             buf.clear();
-            match reader.read_event_into(&mut buf).unwrap() {
+            match reader.read_event_into(&mut buf) {
                 Event::Start(e) => tags.push(format!("<{}>", e.name().as_ref())),
                 Event::Empty(e) => tags.push(format!("<{}/>", e.name().as_ref())),
                 Event::End(e) => tags.push(format!("</{}>", e.name().as_ref())),
@@ -653,7 +818,7 @@ mod tests {
                 _ => {}
             }
         }
-        (tags.concat(), reader.resynced())
+        (tags.concat(), reader.into_resync().is_some())
     }
 
     #[test]
@@ -695,6 +860,63 @@ mod tests {
     }
 
     #[test]
+    fn only_elements_left_open_are_recorded_at_their_offsets() {
+        let (_, reader) = trace(b"<a><b><c><d></d></b></a>", &ParserLimits::default());
+        let resync = reader.into_resync();
+        assert_eq!(resync.map(|r| r.unclosed), Some(vec![6]));
+    }
+
+    #[test]
+    fn offsets_stay_absolute_after_a_restart() {
+        let (_, reader) = trace(b"<a><!-- x <b><c></b></a>", &ParserLimits::default());
+        let resync = reader.into_resync();
+        assert_eq!(resync.map(|r| r.unclosed), Some(vec![13]));
+    }
+
+    #[test]
+    fn recorded_evidence_is_capped() {
+        let xml = format!("<a>{}</a>", "<b>".repeat(MAX_UNCLOSED + 100));
+        let limits = ParserLimits::default().with_max_nesting_depth(MAX_UNCLOSED * 2);
+        let (_, reader) = trace(xml.as_bytes(), &limits);
+        let resync = reader.into_resync();
+        assert_eq!(resync.map(|r| r.unclosed.len()), Some(MAX_UNCLOSED));
+    }
+
+    #[test]
+    fn only_unreadable_markup_ends_reading_by_error() {
+        let limits = ParserLimits::default();
+        let (_, truncated) = trace(b"<a><b>", &limits);
+        assert!(!truncated.ended_by_error());
+        let (_, unreadable) = trace(b"<a><!-- x", &limits);
+        assert!(unreadable.ended_by_error());
+    }
+
+    #[test]
+    fn item_below_a_left_open_item_closes_it() {
+        let xml = b"<channel><item><foo><item/></channel>";
+        let limits = ParserLimits::default();
+        let feed = parse_with_implied_ends(ITEM_SCOPE, |implied| {
+            let mut reader = XmlReader::with_limits(xml, &limits).with_implied_ends(implied);
+            let mut buf = Vec::new();
+            let mut feed = ParsedFeed::new();
+            loop {
+                buf.clear();
+                match reader.read_event_into(&mut buf) {
+                    Event::Start(e) | Event::Empty(e) if e.name().as_ref() == "item" => {
+                        if reader.depth() <= 2 {
+                            feed.entries.push(crate::types::Entry::default());
+                        }
+                    }
+                    Event::Eof => break,
+                    _ => {}
+                }
+            }
+            (feed, reader.into_resync())
+        });
+        assert_eq!(feed.entries.len(), 2);
+    }
+
+    #[test]
     fn item_nested_in_foreign_content_below_an_item_closes_nothing() {
         let (out, _) = trace_implied(
             b"<channel><item><p><item/></p></item></channel>",
@@ -704,18 +926,18 @@ mod tests {
     }
 
     #[test]
-    fn local_naming_accepts_a_prefixed_item() {
+    fn namespace_naming_accepts_an_unbound_prefix() {
         let scope = ItemScope {
-            naming: ItemName::Local,
+            naming: ItemName::Namespace(&["urn:items"]),
             ..ITEM_SCOPE
         };
-        let mut reader =
-            XmlReader::new(b"<channel><foo><r:item/></channel>").with_implied_ends(Some(scope));
+        let mut reader = XmlReader::new(b"<channel><foo><r:item/></channel>")
+            .with_implied_ends(Some(implied(scope)));
         let mut buf = Vec::new();
         let mut tags = Vec::new();
         loop {
             buf.clear();
-            match reader.read_event_into(&mut buf).unwrap() {
+            match reader.read_event_into(&mut buf) {
                 Event::End(e) => tags.push(format!("</{}>", e.name().as_ref())),
                 Event::Eof => break,
                 _ => {}
@@ -732,11 +954,23 @@ mod tests {
     }
 
     #[test]
+    fn a_prefix_bound_to_another_namespace_is_not_an_item() {
+        let namespaces = HashMap::from([
+            ("p".to_string(), "urn:items".to_string()),
+            ("x".to_string(), "urn:x".to_string()),
+        ]);
+        let is_item = |name| names_item(name, "item", &["urn:items"], &namespaces);
+        assert!(is_item("item"));
+        assert!(is_item("p:item"));
+        assert!(!is_item("x:item"));
+    }
+
+    #[test]
     fn second_pass_wins_only_with_strictly_more_entries() {
         let passes = |second: usize| {
             parse_with_implied_ends(ITEM_SCOPE, |implied| match implied {
-                None => (feed_titled("first", 2), true),
-                Some(_) => (feed_titled("second", second), true),
+                None => (feed_titled("first", 2), Some(Resync { unclosed: vec![] })),
+                Some(_) => (feed_titled("second", second), None),
             })
         };
         assert_eq!(passes(2).feed.title.as_deref(), Some("first"));
@@ -747,7 +981,7 @@ mod tests {
     fn second_pass_is_skipped_without_a_resync() {
         let feed = parse_with_implied_ends(ITEM_SCOPE, |implied| {
             assert!(implied.is_none());
-            (feed_titled("first", 0), false)
+            (feed_titled("first", 0), None)
         });
         assert_eq!(feed.feed.title.as_deref(), Some("first"));
     }
@@ -759,7 +993,7 @@ mod tests {
         let mut seen = Vec::new();
         loop {
             buf.clear();
-            match reader.read_event_into(&mut buf).unwrap() {
+            match reader.read_event_into(&mut buf) {
                 Event::Text(t) => seen.push(format!("text:{}", &*t)),
                 Event::GeneralRef(r) => seen.push(format!("ref:{}", r.as_ref())),
                 Event::Eof => break,
@@ -777,14 +1011,14 @@ mod tests {
         let mut tags = Vec::new();
         loop {
             buf.clear();
-            match reader.read_event_into(&mut buf).unwrap() {
+            match reader.read_event_into(&mut buf) {
                 Event::Start(e) => tags.push(e.name().as_ref().to_owned()),
                 Event::Eof => break,
                 _ => {}
             }
         }
         assert_eq!(tags, ["a", "b"]);
-        assert!(!reader.resynced());
+        assert!(reader.into_resync().is_none());
     }
 
     #[test]
@@ -806,16 +1040,16 @@ mod tests {
             container: "RDF",
             ..ITEM_SCOPE
         };
-        let mut reader =
-            XmlReader::new(b"<RDF><channel><item/></channel></RDF>").with_implied_ends(Some(scope));
+        let mut reader = XmlReader::new(b"<RDF><channel><item/></channel></RDF>")
+            .with_implied_ends(Some(implied(scope)));
         let mut buf = Vec::new();
         loop {
             buf.clear();
-            if matches!(reader.read_event_into(&mut buf).unwrap(), Event::Eof) {
+            if matches!(reader.read_event_into(&mut buf), Event::Eof) {
                 break;
             }
         }
-        assert!(!reader.resynced());
+        assert!(reader.into_resync().is_none());
     }
 
     #[test]
@@ -824,7 +1058,7 @@ mod tests {
         let mut buf = Vec::new();
         loop {
             buf.clear();
-            if matches!(reader.read_event_into(&mut buf).unwrap(), Event::Eof) {
+            if matches!(reader.read_event_into(&mut buf), Event::Eof) {
                 break;
             }
         }
@@ -845,7 +1079,7 @@ mod tests {
         let mut depths = Vec::new();
         loop {
             buf.clear();
-            let event = reader.read_event_into(&mut buf).unwrap();
+            let event = reader.read_event_into(&mut buf);
             if matches!(event, Event::Eof) {
                 break;
             }

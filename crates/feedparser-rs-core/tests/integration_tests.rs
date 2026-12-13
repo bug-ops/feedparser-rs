@@ -252,7 +252,7 @@ fn test_rss20_entry_entity_bozo() {
     assert!(feed.bozo);
     assert_eq!(
         feed.bozo_exception.as_deref(),
-        Some("Unresolvable entity in entry field")
+        Some("Unresolvable entity in text")
     );
     assert_eq!(feed.entries.len(), 1);
 }
@@ -264,7 +264,7 @@ fn test_atom10_entry_entity_bozo() {
     assert!(feed.bozo);
     assert_eq!(
         feed.bozo_exception.as_deref(),
-        Some("Unresolvable entity in entry field")
+        Some("Unresolvable entity in text")
     );
     assert_eq!(feed.entries.len(), 1);
 }
@@ -276,7 +276,7 @@ fn test_rss10_entry_entity_bozo() {
     assert!(feed.bozo);
     assert_eq!(
         feed.bozo_exception.as_deref(),
-        Some("Unresolvable entity in entry field")
+        Some("Unresolvable entity in text")
     );
     assert_eq!(feed.entries.len(), 1);
 }

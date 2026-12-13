@@ -76,7 +76,7 @@ pip install feedparser-rs
 ```
 
 > [!NOTE]
-> Requires Python 3.10 or later.
+> Requires Python 3.11 or later.
 
 ### Node.js
 
@@ -269,7 +269,7 @@ feedparser-rs = { version = "0.8", default-features = false }
 
 ## Development
 
-Building and linting the whole workspace needs a Python 3.10+ interpreter, because it includes the PyO3 bindings. See the [Contributing Guide](CONTRIBUTING.md) for setup, lint policy, and fuzzing.
+Building and linting the whole workspace needs a Python 3.11+ interpreter, because it includes the PyO3 bindings. See the [Contributing Guide](CONTRIBUTING.md) for setup, lint policy, and fuzzing.
 
 ```bash
 # Install cargo-make

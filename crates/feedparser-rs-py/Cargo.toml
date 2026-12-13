@@ -18,7 +18,7 @@ doc = false
 [dependencies]
 feedparser-rs = { path = "../feedparser-rs-core" }
 jiff = { workspace = true, features = ["std"] }
-pyo3 = { workspace = true }
+pyo3 = { workspace = true, features = ["abi3-py311"] }
 serde_json = { workspace = true }
 
 [features]
