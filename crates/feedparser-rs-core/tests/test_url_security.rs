@@ -366,16 +366,9 @@ fn test_absolute_malicious_private_ip_in_href_blocked() {
     </feed>"#;
 
     let feed = parse(xml).unwrap();
-    let link_href = &feed.feed.links[0].href;
-    assert!(
-        !link_href.contains("192.168"),
-        "Absolute malicious private IP in href should be blocked, got: {link_href}"
-    );
-    // Should return empty string for dangerous absolute URLs
-    assert!(
-        link_href.is_empty(),
-        "Dangerous absolute URL should result in empty string, got: {link_href}"
-    );
+    // A blocked URL is not stored as a link at all
+    assert_eq!(feed.feed.link, None);
+    assert!(feed.feed.links.is_empty(), "got: {:?}", feed.feed.links);
 }
 
 #[test]

@@ -6,9 +6,6 @@
 //! Example: `feed.description` → `feed.subtitle`
 //!          `entry.guid` → `entry.id`
 
-use std::collections::HashMap;
-use std::sync::LazyLock;
-
 use super::keys::{EntryKey, FeedKey};
 
 /// Targets of a deprecated feed-level name, in the order they are tried.
@@ -50,20 +47,6 @@ pub fn entry_alias(name: &str) -> Option<&'static [EntryKey]> {
     Some(targets)
 }
 
-/// Container-level field mappings for `PyParsedFeed`.
-pub static CONTAINER_FIELD_MAP: LazyLock<HashMap<&'static str, &'static str>> =
-    LazyLock::new(|| {
-        let mut map = HashMap::new();
-
-        // RSS uses <channel>, Atom uses <feed>
-        map.insert("channel", "feed");
-
-        // RSS uses <item>, Atom uses <entry>
-        map.insert("items", "entries");
-
-        map
-    });
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -86,10 +69,5 @@ mod tests {
             Some([EntryKey::Published].as_slice())
         );
         assert_eq!(entry_alias("url"), None);
-    }
-
-    #[test]
-    fn test_container_field_map_channel() {
-        assert_eq!(CONTAINER_FIELD_MAP.get("channel"), Some(&"feed"));
     }
 }

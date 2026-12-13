@@ -1,5 +1,9 @@
 //! #572: a non-self-closed `media:thumbnail` nested in `media:content` is collected.
 
+#[expect(
+    dead_code,
+    reason = "shared test helpers; this test binary uses a subset"
+)]
 mod common;
 
 use common::item;

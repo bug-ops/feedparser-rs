@@ -1,5 +1,9 @@
 //! #642: the RSS 1.0 channel matches `title`/`link`/`description` by qualified name.
 
+#[expect(
+    dead_code,
+    reason = "shared test helpers; this test binary uses a subset"
+)]
 mod common;
 
 use common::{rdf, rss};

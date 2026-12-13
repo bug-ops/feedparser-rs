@@ -46,21 +46,23 @@ WHEN a vocabulary below appears THE SYSTEM SHALL populate the listed fields.
 | Dublin Core `dc:` | creator, date, subject, description, publisher, rights, title, language, identifier, contributor | `dc_*`, and fallbacks into common fields | yes | yes | yes |
 | Content `content:encoded` | encoded | `Entry::content` | yes | yes | yes |
 | Syndication `sy:`/`syn:` | updatePeriod, updateFrequency, updateBase | `FeedMeta::syndication` | yes | no | yes |
-| Media RSS `media:` | content, group, thumbnail, title, description, keywords, category, rating, credit, copyright | `media_*`, tags, enclosures | yes | yes | channel only |
+| Media RSS `media:` | content, group, thumbnail, title, description, keywords, category, rating, credit, copyright | `media_*`, tags, enclosures | yes | yes | yes |
 | GeoRSS `georss:` incl. GML `where` | point, line, polygon, box, where | `r#where` (`GeoLocation`) | yes | yes | yes |
 | W3C Geo `geo:` | lat, long | `geo_lat`, `geo_long`, `where` | yes | yes | yes |
-| Creative Commons | `creativeCommons:license`, `license` elements (RSS 2.0); `link rel="license"` (Atom) | `license` | yes | yes | no |
+| Creative Commons | `creativeCommons:license`, `cc:license` (sets `license` and a `rel="license"` link), bare `license`; `link rel="license"` | `license` | yes | yes | yes |
+| Atom in RSS | `atom:link`, `id`, `title`, `summary`, `content`, `category`, `author`, `contributor`, `updated`, `published` and the other core text elements | as for Atom entries ([[core-parsing/spec]] FR-029) | yes | native | yes |
 | Threading `thr:` | in-reply-to, total, link count/updated | `in_reply_to`, `thr_total`, `Link::thr_*` | yes | yes | yes |
-| Slash, WFW | comments, hit_parade, commentRss | `slash_*`, `wfw_comment_rss` | yes | yes | no |
+| Slash, WFW | comments, hit_parade, commentRss | `slash_*`, `wfw_comment_rss` | yes | yes | yes |
 
 **Priority**: must
 
 ### FR-003
 
 WHEN Dublin Core or Media RSS (and prefixed iTunes) use a non-standard prefix bound to the
-canonical URI THE SYSTEM SHALL still recognize them. The other vocabularies are matched by
-literal prefix, except the Podcast namespace ([[podcast/spec]] FR-010). The public handlers in
-`namespace/cc.rs` are not called by any parser.
+canonical URI THE SYSTEM SHALL still recognize them. On item and entry children every
+vocabulary of FR-002 is recognized by the URI bound to its prefix (or default namespace) in scope,
+where a declaration on the element or an ancestor counts, and by its conventional prefix when no
+known URI is bound (FR-009). Feed-level dispatch is per format.
 
 **Priority**: should
 
@@ -111,6 +113,35 @@ WHEN an RSS 1.0 channel holds elements of other vocabularies THE SYSTEM SHALL ke
 
 **Priority**: must
 
+### FR-009
+
+WHEN an RSS 2.0 item, RSS 1.0 item or Atom entry has a child that is not a core element of its
+format THE SYSTEM SHALL classify it and read it through one shared dispatch, so the three formats
+give equal entry fields for equal elements (#714, #697):
+
+- `content:encoded` is the summary fallback, and iTunes elements and `enclosure` are read, in RSS
+  1.0 as in RSS 2.0.
+- An unprefixed element that is not core (no default namespace, or the format's own) is read as a
+  bare iTunes element, then as bare `license`, in all three formats.
+- An element bound to an unknown namespace is skipped. In RSS 1.0 an element with an unknown prefix
+  is no longer read as `title`, `link` or `description`.
+
+**Priority**: must
+
+### FR-010
+
+WHEN `resolve_relative_uris` is true THE SYSTEM SHALL resolve RSS 1.0 links against `xml:base`
+(#714).
+
+**Priority**: should
+
+### FR-011
+
+WHEN an RSS 0.90 channel writes its elements with a prefix bound to the RSS 0.90 namespace THE
+SYSTEM SHALL read them as core elements (#714).
+
+**Priority**: should
+
 ## 4. Non-Functional Requirements
 
 ### NFR-REL-001
@@ -144,11 +175,14 @@ Unknown elements are skipped without setting `bozo`, within the nesting limit.
 `test_media_namespace.rs`, `test_632_namespace_parity.rs`, `test_642_rss10_channel_qnames.rs`, `test_slash_wfw_namespaces.rs`, `test_thr_namespace.rs` and
 `test_threading_namespace.rs`, `test_acceptance_collection_limits.rs` and
 `test_namespace_text_bozo.rs`, `test_entity_lang_empty_elements.rs` and
-`test_nested_text_and_empty_values.rs` pass.
+`test_nested_text_and_empty_values.rs`, `test_696_atom_in_rss.rs`,
+`test_697_rss10_item_elements.rs` and `test_714_namespace_dispatch.rs` pass.
 
 ## 8. Agent Boundaries
 
 ### Always
+- Add item and entry namespace support in the shared dispatch (`parser/item_ns.rs`), never in one
+  format parser.
 - Use the helpers in `parser/common.rs` for tag matching.
 
 ### Ask First
@@ -160,6 +194,9 @@ Unknown elements are skipped without setting `bozo`, within the nesting limit.
 ## 9. Known Discrepancies and Open Items
 
 - A polygon truncated by `max_geo_points` may be left unclosed.
+- Prefixes declared inline on children of `media:group` and `media:content` are missed (#724).
+- `media:keywords` are not exposed as tags (#726).
+- Feed-level namespace dispatch is written separately per format (#723).
 
 ## See Also
 

@@ -241,7 +241,7 @@ def test_container_channel_alias():
 
 
 def test_container_items_alias():
-    """d.items should map to d.entries (RSS uses <item>)"""
+    """d['items'] maps to d.entries; the attribute `items` is the mapping method."""
     xml = """<rss version="2.0">
         <channel>
             <item><title>Item 1</title></item>
@@ -253,9 +253,8 @@ def test_container_items_alias():
 
     # Both should work and return the same list
     assert len(d.entries) == 2
-    assert len(d.items) == 2
-    assert d.items[0].title == "Item 1"
-    assert d.items[1].title == "Item 2"
+    assert [e.title for e in d["items"]] == ["Item 1", "Item 2"]
+    assert [key for key, _ in d.items()] == list(d.keys())
 
 
 def test_unknown_field_raises_attribute_error():

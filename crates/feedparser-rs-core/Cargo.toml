@@ -15,6 +15,7 @@ ammonia.workspace = true
 compact_str.workspace = true
 encoding_rs.workspace = true
 html-escape.workspace = true
+html5ever.workspace = true
 jiff = { workspace = true, features = ["perf-inline", "std"] }
 quick-xml.workspace = true
 reqwest = { workspace = true, features = [
@@ -33,10 +34,14 @@ url.workspace = true
 [features]
 default = ["http"]
 http = ["dep:reqwest", "dep:tokio"]
+# Serialize/Deserialize on the result types. Deserialize bypasses parser limits and
+# sanitization, so use it only to round-trip data this crate produced.
+serde = ["jiff/serde"]
 
 [dev-dependencies]
 criterion = { workspace = true, features = ["html_reports"] }
 dhat = "0.3.3"
+markup5ever_rcdom.workspace = true
 mockito.workspace = true
 proptest.workspace = true
 flate2.workspace = true

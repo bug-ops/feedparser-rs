@@ -1,6 +1,7 @@
 pub mod common;
 pub mod compat;
 pub mod datetime;
+pub mod dict;
 pub mod entry;
 pub mod feed_meta;
 pub mod geo;

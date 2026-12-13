@@ -18,13 +18,15 @@ keywords = ["rss", "atom", "feed", "parser", "feedparser"]
 categories = ["parsing", "web-programming"]
 
 [workspace.dependencies]
-ammonia = "4.2"
+ammonia = "4.2.6"
 compact_str = { version = "0.10", features = ["serde"] }
 criterion = "0.8"
 encoding_rs = "0.8"
 flate2 = "1.1"
 html-escape = "0.3"
+html5ever = "0.40.1"
 jiff = { version = "1.0.3", default-features = false }
+markup5ever_rcdom = "=0.40.1"
 mockito = "1.7"
 napi = "3.16"
 napi-derive = "3.7"
@@ -56,6 +58,7 @@ expect_used = "deny"
 panic = "deny"
 string_slice = "deny"
 unreachable = "deny"
+allow_attributes = "deny"
 allow_attributes_without_reason = "warn"
 
 [profile.release]

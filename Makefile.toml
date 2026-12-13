@@ -134,9 +134,9 @@ dependencies = ["test-python-deps", "test-python-build", "test-python-install", 
 [tasks.test-python-deps]
 description = "Install Python dependencies"
 command = "uv"
-args = ["pip", "install", "--system", "maturin", "pytest"]
+args = ["pip", "install", "--system", "maturin", "pytest", "feedparser==6.0.14"]
 
-# A stale wheel left in dist would win over the fresh abi3 one.
+# A stale wheel left in dist would win over the fresh one.
 [tasks.clean-python-dist]
 cwd = "./crates/feedparser-rs-py"
 script_runner = "@duckscript"
@@ -147,7 +147,8 @@ description = "Build Python wheel with maturin"
 dependencies = ["clean-python-dist"]
 cwd = "./crates/feedparser-rs-py"
 command = "maturin"
-args = ["build", "--release", "--out", "dist"]
+# Without -i only the abi3 wheel is built, which free-threaded interpreters cannot install.
+args = ["build", "--release", "--out", "dist", "-i", "python"]
 
 [tasks.test-python-install]
 # Without --no-index the published wheel of the same version is installed instead.
@@ -242,14 +243,15 @@ dependencies = ["coverage-python-deps", "coverage-python-build", "coverage-pytho
 [tasks.coverage-python-deps]
 description = "Install Python coverage dependencies"
 command = "uv"
-args = ["pip", "install", "--system", "maturin", "pytest", "pytest-cov"]
+args = ["pip", "install", "--system", "maturin", "pytest", "pytest-cov", "feedparser==6.0.14"]
 
 [tasks.coverage-python-build]
 description = "Build Python wheel for coverage"
 dependencies = ["clean-python-dist"]
 cwd = "./crates/feedparser-rs-py"
 command = "maturin"
-args = ["build", "--release", "--out", "dist"]
+# Without -i only the abi3 wheel is built, which free-threaded interpreters cannot install.
+args = ["build", "--release", "--out", "dist", "-i", "python"]
 
 [tasks.coverage-python-install]
 description = "Install built wheel for coverage"

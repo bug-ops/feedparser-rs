@@ -43,7 +43,7 @@ fn string_id_is_unchanged_and_null_id_is_absent() -> Result<()> {
 
 #[test]
 fn non_scalar_and_out_of_range_ids_set_bozo() -> Result<()> {
-    for literal in ["true", "[1]", r#"{"a":1}"#, "1e400"] {
+    for literal in ["true", "[1]", r#"{"a":1}"#, "[1e400]"] {
         assert!(feed_with_id(literal)?.bozo, "{literal}");
     }
     Ok(())

@@ -1,10 +1,5 @@
 //! Shared document builders for the acceptance tests of the #628-#642 batch.
 
-#![allow(
-    dead_code,
-    reason = "each test crate uses a different subset of the helpers"
-)]
-
 use feedparser_rs::{FeedError, ItunesFeedMeta, ParsedFeed, Result, parse};
 
 const NS: &str = r#"xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" xmlns:media="http://search.yahoo.com/mrss/" xmlns:content="http://purl.org/rss/1.0/modules/content/""#;

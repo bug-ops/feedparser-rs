@@ -79,8 +79,9 @@ constructs. A feed or item `language` longer than 64 bytes is treated as absent.
 
 ### FR-005
 
-WHEN titles, descriptions and summaries are stored THE SYSTEM SHALL type them as HTML so that
-sanitization applies even though the format declares them plain text.
+WHEN titles, descriptions and summaries are stored THE SYSTEM SHALL type them `text/plain`, as
+the format declares them, and return them verbatim: they are not sanitized and consumers must
+escape them ([[safety/spec]] FR-016, #694).
 
 **Priority**: must
 
@@ -197,8 +198,8 @@ WHEN an item `id` is a string THE SYSTEM SHALL keep it. WHEN it is a number THE 
 literal text as written (`1e15`, `1.10`, integers beyond `u64`), without `bozo` (#675). WHEN it is
 `null`, or a string or number literal over `max_text_length`, THE SYSTEM SHALL read it as absent without
 `bozo`. WHEN it is a bool, array or object THE SYSTEM SHALL set `id` to `None` and `bozo` with
-"JSON Feed item id has an unsupported type" (#665). A number outside the `f64` range is a JSON parse
-error (FR-015).
+"JSON Feed item id has an unsupported type" (#665). A number outside the `f64` range is kept as
+written too, without `bozo`, and later items are kept (#688).
 
 **Priority**: must
 
@@ -218,6 +219,15 @@ WHEN a document recognized as JSON Feed has no `version` member, or it is `null`
 return `Ok` with version unknown, `bozo` and "Missing version field"; when the member is present and
 not a string the reason is "JSON Feed version is not a string"; an unknown string gives the
 unknown-version reason. The parsed data is kept in every case.
+
+**Priority**: must
+
+### FR-017
+
+WHEN a `home_page_url`, `feed_url`, item `url`, `external_url`, `image`, `banner_image`, hub or
+attachment URL has an unacceptable scheme ([[safety/spec]] FR-009) THE SYSTEM SHALL treat it as
+absent: no link or enclosure is stored, and a rejected hub or attachment does not count against its
+collection limit (#683).
 
 **Priority**: must
 
@@ -270,7 +280,7 @@ the per-document memory budget (FR-007).
 | ID | Metric | Target |
 |----|--------|--------|
 | SC-001 | JSON Feed fixtures in `tests/fixtures/json/` | parse as expected |
-| SC-002 | `test_acceptance_detection_decoding.rs`, `test_acceptance_collection_limits.rs`, `test_acceptance_inheritance_bounds.rs`, `test_json_extension_memory.rs`, `test_json_nested_extensions.rs`, `test_664_json_truncated.rs`, `test_665_json_numeric_id.rs`, `test_672_json_shape_detection.rs`, `test_675_json_id_literal.rs` | pass |
+| SC-002 | `test_acceptance_detection_decoding.rs`, `test_acceptance_collection_limits.rs`, `test_acceptance_inheritance_bounds.rs`, `test_json_extension_memory.rs`, `test_json_nested_extensions.rs`, `test_664_json_truncated.rs`, `test_665_json_numeric_id.rs`, `test_672_json_shape_detection.rs`, `test_675_json_id_literal.rs`, `test_688_json_huge_id.rs` | pass |
 
 ## 8. Agent Boundaries
 
@@ -285,7 +295,6 @@ the per-document memory budget (FR-007).
 
 ## 9. Known Discrepancies and Open Items
 
-- A numeric id outside the `f64` range drops its item and every later one (#688).
 - The memory estimate is about 1.4 times too low for very short strings (#617).
 - Decoding follows [[text-processing/spec]] FR-001 and FR-002: a header charset is ignored for
   JSON bodies, and JSON content is never read as an XML declaration.

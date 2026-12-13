@@ -17,7 +17,11 @@
 /// - `dc:language` → language
 /// - `dc:identifier` → id (fallback)
 use crate::types::{Entry, FeedMeta, LimitedCollectionExt, Person, Tag};
-use crate::{ParserLimits, util::date::parse_date};
+use crate::{
+    ParserLimits,
+    parser::{guessed_construct, push_tag},
+    util::date::parse_date,
+};
 
 /// Dublin Core namespace URI
 pub const DC_NAMESPACE: &str = "http://purl.org/dc/elements/1.1/";
@@ -64,11 +68,10 @@ pub fn handle_feed_element(element: &str, text: &str, feed: &mut FeedMeta, limit
         }
         "subject" => {
             // dc:subject → tags
-            feed.tags.try_push_limited(Tag::new(text), limits.max_tags);
+            push_tag(&mut feed.tags, Tag::new(text), limits.max_tags);
         }
         "description" if is_vacant(feed.subtitle.as_deref()) => {
-            feed.subtitle = Some(text.to_string());
-            feed.subtitle_detail = None;
+            feed.set_subtitle(guessed_construct(text.to_string()));
         }
         "publisher" => {
             if is_vacant(feed.publisher.as_deref()) {
@@ -78,14 +81,12 @@ pub fn handle_feed_element(element: &str, text: &str, feed: &mut FeedMeta, limit
         }
         "rights" => {
             if is_vacant(feed.rights.as_deref()) {
-                feed.rights = Some(text.to_string());
-                feed.rights_detail = None;
+                feed.set_rights(guessed_construct(text.to_string()));
             }
             feed.dc_rights = Some(text.to_string());
         }
         "title" if is_vacant(feed.title.as_deref()) => {
-            feed.title = Some(text.to_string());
-            feed.title_detail = None;
+            feed.set_title(guessed_construct(text.to_string()));
         }
         "language" if is_vacant(feed.language.as_deref()) => {
             feed.language = Some(text.into());
@@ -142,15 +143,13 @@ pub fn handle_entry_element(element: &str, text: &str, entry: &mut Entry, limits
             entry
                 .dc_subject
                 .try_push_limited(text.to_string(), limits.max_tags);
-            entry.tags.try_push_limited(Tag::new(text), limits.max_tags);
+            push_tag(&mut entry.tags, Tag::new(text), limits.max_tags);
         }
         "description" if is_vacant(entry.summary.as_deref()) => {
-            entry.summary = Some(text.to_string());
-            entry.summary_detail = None;
+            entry.set_summary(guessed_construct(text.to_string()));
         }
         "title" if is_vacant(entry.title.as_deref()) => {
-            entry.title = Some(text.to_string());
-            entry.title_detail = None;
+            entry.set_title(guessed_construct(text.to_string()));
         }
         "identifier" if is_vacant(entry.id.as_deref()) => {
             entry.id = Some(text.into());
@@ -162,8 +161,7 @@ pub fn handle_entry_element(element: &str, text: &str, entry: &mut Entry, limits
         }
         "rights" => {
             if is_vacant(entry.rights.as_deref()) {
-                entry.rights = Some(text.to_string());
-                entry.rights_detail = None;
+                entry.set_rights(guessed_construct(text.to_string()));
             }
             entry.dc_rights = Some(text.to_string());
         }

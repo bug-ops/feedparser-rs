@@ -9,13 +9,16 @@ use feedparser_rs as core;
 mod error;
 mod fetch_error;
 mod limits;
+mod pickle;
+mod source;
 mod types;
 
 use error::convert_feed_error;
 use limits::PyParserLimits;
+use source::{Document, read_document};
 use types::PyParsedFeed;
 
-#[pymodule]
+#[pymodule(gil_used = false)]
 #[expect(
     clippy::used_underscore_items,
     reason = "the leading underscore is the maturin `module-name`; `PyO3` calls it by that name"
@@ -29,6 +32,7 @@ fn _feedparser_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(parse_url_with_limits, m)?)?;
     m.add_function(wrap_pyfunction!(detect_format, m)?)?;
     fetch_error::register_exceptions(m)?;
+    pickle::register(m)?;
     m.add_class::<PyParsedFeed>()?;
     m.add_class::<PyParserLimits>()?;
     m.add_class::<types::geo::PyGeoLocation>()?;
@@ -75,7 +79,7 @@ fn _feedparser_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
 ///
 /// # Arguments
 ///
-/// * `source` - URL string, feed content string, or bytes
+/// * `source` - URL string, feed content string, bytes, or an object with a `read` method
 /// * `etag` - Optional `ETag` from previous fetch (for URLs with conditional GET)
 /// * `modified` - Optional Last-Modified timestamp (for URLs with conditional GET)
 /// * `user_agent` - Optional custom User-Agent header (for URLs)
@@ -135,7 +139,7 @@ fn parse(
 ///
 /// # Arguments
 ///
-/// * `source` - URL string, feed content string, or bytes
+/// * `source` - URL string, feed content string, bytes, or an object with a `read` method
 /// * `etag` - Optional `ETag` from previous fetch (for URLs)
 /// * `modified` - Optional Last-Modified timestamp (for URLs)
 /// * `user_agent` - Optional custom User-Agent header (for URLs)
@@ -242,19 +246,20 @@ fn parse_internal(
 
         // Code points never outnumber UTF-8 bytes; the core rechecks the byte length.
         check_source_size(&options.limits, s.len()?)?;
-        let text = s.to_str()?;
-        let parsed = py
-            .detach(|| core::parse_str_with_options(text, &options))
-            .map_err(convert_feed_error)?;
-        return PyParsedFeed::from_core(py, parsed);
+        return parse_text(py, s.to_str()?, &options);
     }
 
     if let Ok(b) = source.cast::<PyBytes>() {
         let bytes = b.as_bytes();
-        let parsed = py
-            .detach(|| core::parse_with_options(bytes, &options))
-            .map_err(convert_feed_error)?;
-        return PyParsedFeed::from_core(py, parsed);
+        check_source_size(&options.limits, bytes.len())?;
+        return parse_bytes(py, bytes, &options);
+    }
+
+    if source.hasattr("read")? {
+        return match read_document(source, &options.limits)? {
+            Document::Text(text) => parse_text(py, &text, &options),
+            Document::Bytes(bytes) => parse_bytes(py, &bytes, &options),
+        };
     }
 
     // Other buffers, such as `bytearray`
@@ -262,22 +267,41 @@ fn parse_internal(
         check_source_size(&options.limits, len)?;
     }
     if let Ok(b) = source.extract::<Vec<u8>>() {
-        let parsed = py
-            .detach(|| core::parse_with_options(&b, &options))
-            .map_err(convert_feed_error)?;
-        return PyParsedFeed::from_core(py, parsed);
+        return parse_bytes(py, &b, &options);
     }
 
     Err(pyo3::exceptions::PyTypeError::new_err(
-        "source must be str, bytes, or URL",
+        "source must be str, bytes, URL, or an object with a read method",
     ))
+}
+
+fn parse_text(py: Python<'_>, text: &str, options: &core::ParseOptions) -> PyResult<PyParsedFeed> {
+    let parsed = py
+        .detach(|| core::parse_str_with_options(text, options))
+        .map_err(convert_feed_error)?;
+    PyParsedFeed::from_core(py, parsed)
+}
+
+fn parse_bytes(
+    py: Python<'_>,
+    bytes: &[u8],
+    options: &core::ParseOptions,
+) -> PyResult<PyParsedFeed> {
+    let parsed = py
+        .detach(|| core::parse_with_options(bytes, options))
+        .map_err(convert_feed_error)?;
+    PyParsedFeed::from_core(py, parsed)
 }
 
 /// Raises the same `ValueError` as the core's size check.
 fn check_source_size(limits: &core::ParserLimits, len: usize) -> PyResult<()> {
-    limits
-        .check_feed_size(len)
-        .map_err(|e| convert_feed_error(core::FeedError::InvalidFormat(e.to_string())))
+    // The message leaves out `len`: a `read()` source is abandoned before its size is known.
+    limits.check_feed_size(len).map_err(|_| {
+        convert_feed_error(core::FeedError::InvalidFormat(format!(
+            "Feed size exceeds maximum ({} bytes)",
+            limits.max_feed_size_bytes
+        )))
+    })
 }
 
 /// Detect feed format without full parsing

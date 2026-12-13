@@ -19,14 +19,17 @@ PyO3 `cdylib` built with maturin; native module `feedparser_rs._feedparser_rs` r
 `python/feedparser_rs/__init__.py`. `src/lib.rs` functions, `src/limits.rs`, `src/error.rs`,
 `src/types/`
 (`keys.rs`: macro-generated `EntryKey` and `FeedKey`, the single list for name parsing and
-`keys()`).
+`keys()`; `dict.rs`: the `DictLike` mapping protocol). `src/source.rs` reads file-like objects and
+`src/pickle.rs` restores pickled results from the core `serde` form.
 
 ## 2. Contracts
 
 | Item | Preconditions | Postconditions | Undefined behaviour |
 |------|---------------|----------------|---------------------|
-| `parse`, `parse_with_limits` | `source` is `str`, `bytes` or another byte buffer | `FeedParserDict` or an exception per FR-006 and FR-008; `UnicodeEncodeError` for lone surrogates | none |
+| `parse`, `parse_with_limits` | `source` is `str`, `bytes`, another byte buffer or an object with a blocking `read` | `FeedParserDict` or an exception per FR-006 and FR-008; `UnicodeEncodeError` for lone surrogates | none |
 | `parse_url`, `parse_url_with_limits` | `url` is `str` | Same | none |
+| `keys`, `values`, `items`, `in`, `len`, iteration on result, feed, entry | none | Spec FR-012; no error for a non-`str` key | none |
+| `pickle`, `copy`, `deepcopy` on result, feed, entry | none | Spec FR-013 | State written by another package version |
 | `detect_format(source)` | `str` or `bytes` | Version string, empty if unknown | none |
 
 ## 3. Testing Strategy

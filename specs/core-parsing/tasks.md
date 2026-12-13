@@ -71,6 +71,16 @@ related:
 - [x] T048: Decode attribute values and report bare `&` in them (FR-026) (#673, #680, #682)
 - [x] T049: Replace the `is_empty: bool` helper parameter with `ElementForm` (#562)
 
+## Plain-text parity
+
+- [x] T050: Report ill-formed XML through `bozo` (FR-027) (#701)
+- [x] T051: Resynchronise a damaged prolog to the feed root (FR-028) (#700)
+- [x] T052: Hold a stray container end tag while items follow (FR-023) (#702)
+- [x] T053: Recover items of a damaged and truncated feed; scope-aware item names (FR-023) (#685, #687)
+- [x] T054: Atom elements in RSS, precedence and guid link handling (FR-029) (#696, #703)
+- [x] T055: RSS authors and tag deduplication (FR-030) (#698, #706)
+- [x] T056: `serde` feature for the result types (FR-031) (#707)
+
 ## Open
 
 (none)

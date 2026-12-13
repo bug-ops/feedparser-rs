@@ -7,14 +7,14 @@ macro_rules! field_keys {
         $(#[$meta:meta])*
         $name:ident {
             listed { $($variant:ident => $key:literal $(| $alt:literal)?),+ $(,)? }
-            unlisted { $($hidden:ident => $hidden_key:literal),+ $(,)? }
+            unlisted { $($hidden:ident => $hidden_key:literal),* $(,)? }
         }
     ) => {
         $(#[$meta])*
         #[derive(Debug, Clone, Copy, PartialEq, Eq)]
         pub enum $name {
             $($variant,)+
-            $($hidden,)+
+            $($hidden,)*
         }
 
         impl $name {
@@ -22,13 +22,13 @@ macro_rules! field_keys {
             pub const LISTED: &[Self] = &[$(Self::$variant),+];
 
             #[cfg(test)]
-            const ALL: &[Self] = &[$(Self::$variant,)+ $(Self::$hidden),+];
+            const ALL: &[Self] = &[$(Self::$variant,)+ $(Self::$hidden),*];
 
             /// Canonical Python name of the field.
             pub const fn as_str(self) -> &'static str {
                 match self {
                     $(Self::$variant => $key,)+
-                    $(Self::$hidden => $hidden_key,)+
+                    $(Self::$hidden => $hidden_key,)*
                 }
             }
 
@@ -36,12 +36,33 @@ macro_rules! field_keys {
             pub fn from_key(key: &str) -> Option<Self> {
                 match key {
                     $($key $(| $alt)? => Some(Self::$variant),)+
-                    $($hidden_key => Some(Self::$hidden),)+
+                    $($hidden_key => Some(Self::$hidden),)*
                     _ => None,
                 }
             }
         }
     };
+}
+
+field_keys! {
+    /// Field of a parse result; `channel` and `items` are the deprecated container names.
+    ParsedFeedKey {
+        listed {
+            Feed => "feed" | "channel",
+            Entries => "entries" | "items",
+            Bozo => "bozo",
+            BozoException => "bozo_exception",
+            Encoding => "encoding",
+            Version => "version",
+            Namespaces => "namespaces",
+            Status => "status",
+            Href => "href",
+            Etag => "etag",
+            Modified => "modified",
+            Headers => "headers",
+        }
+        unlisted {}
+    }
 }
 
 field_keys! {
@@ -205,6 +226,17 @@ mod tests {
         for &key in EntryKey::ALL {
             assert_eq!(EntryKey::from_key(key.as_str()), Some(key));
         }
+        for &key in ParsedFeedKey::ALL {
+            assert_eq!(ParsedFeedKey::from_key(key.as_str()), Some(key));
+        }
+        assert_eq!(
+            ParsedFeedKey::from_key("channel"),
+            Some(ParsedFeedKey::Feed)
+        );
+        assert_eq!(
+            ParsedFeedKey::from_key("items"),
+            Some(ParsedFeedKey::Entries)
+        );
         for &key in FeedKey::ALL {
             assert_eq!(FeedKey::from_key(key.as_str()), Some(key));
         }

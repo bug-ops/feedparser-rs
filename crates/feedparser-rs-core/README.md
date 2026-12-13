@@ -13,7 +13,7 @@ This is the core parsing library that powers the Python and Node.js bindings.
 
 - **Multi-format**: RSS 0.9x/1.0/2.0, Atom 0.3/1.0, JSON Feed 1.0/1.1
 - **Tolerant**: Bozo flag for graceful handling of malformed feeds
-- **Sanitized by default**: HTML-bearing fields are sanitized against XSS unless explicitly disabled via `ParseOptions`
+- **Sanitized by default**: values typed as HTML or XHTML are sanitized against XSS unless disabled via `ParseOptions`; [`TextType::Text` values are returned raw](#sanitization-and-escaping)
 - **Fast**: Native Rust performance (200+ MB/s throughput)
 - **Safe**: `unsafe_code` is forbidden (the crate contains no `unsafe`), comprehensive error handling
 - **HTTP support**: Fetch feeds from URLs with compression and conditional GET
@@ -197,6 +197,21 @@ jiff = "1"
 | Feature | Description | Default |
 |---------|-------------|---------|
 | `http` | URL fetching with reqwest (gzip/deflate/brotli) | Yes |
+| `serde` | `Serialize` and `Deserialize` for the result types | No |
+
+```toml
+[dependencies]
+feedparser-rs = { version = "0.8", features = ["serde"] }
+serde_json = "1"
+```
+
+```rust,ignore
+let feed = feedparser_rs::parse(b"<rss version=\"2.0\"></rss>")?;
+let json = serde_json::to_string(&feed)?;
+let restored: feedparser_rs::ParsedFeed = serde_json::from_str(&json)?;
+```
+
+The serialized layout follows the Rust types and is not a stable format across crate versions. The `serde` feature is not part of the 0.8.0 release.
 
 ## Error Handling
 
@@ -275,10 +290,29 @@ let feed = parse_with_options(xml, &options)?;
 # Ok::<(), feedparser_rs::FeedError>(())
 ```
 
-> [!IMPORTANT]
-> `sanitize_html` defaults to `true`: HTML-bearing fields (titles, summaries, `content:encoded`,
-> etc.) are sanitized against XSS by default, matching Python feedparser's sanitizer coverage.
-> Disable it only for feed sources you fully trust.
+## Sanitization and Escaping
+
+`sanitize_html` defaults to `true`: values typed `TextType::Html` or `TextType::Xhtml` are sanitized against XSS, matching Python feedparser's sanitizer coverage. Disable it only for feed sources you fully trust.
+
+> [!WARNING]
+> Values typed `TextType::Text` are **not** sanitized or escaped. This covers values without markup, Atom text constructs without `type`, and JSON Feed `title`, `description` (the feed subtitle) and `summary`. Escape them before rendering as HTML.
+
+```rust
+use feedparser_rs::parse;
+use feedparser_rs::types::TextType;
+
+let atom = br#"<feed xmlns="http://www.w3.org/2005/Atom"><title>&lt;script&gt;x&lt;/script&gt;</title></feed>"#;
+let feed = parse(atom)?;
+let title = feed.feed.title_detail.as_ref();
+
+assert!(title.is_some_and(|t| t.content_type == TextType::Text));
+assert_eq!(feed.feed.title.as_deref(), Some("<script>x</script>")); // escape before rendering
+# Ok::<(), feedparser_rs::FeedError>(())
+```
+
+Fields without a `*_detail` companion, such as author names and tags, need escaping too. HTML that is too expensive to sanitize is returned as escaped text.
+
+`javascript:`, `data:` and other unacceptable URL schemes are blanked in every URL field, even with sanitization off. `tel:` is allowed.
 
 ## Benchmarks
 

@@ -35,6 +35,14 @@ related:
 - [x] T018: Sanitize kept child markup and media fallback values (FR-001, FR-002, FR-014) (#621)
 - [x] T019: Property tests for parser invariants (NFR-REL-002) (#576)
 
+## Plain-text parity
+
+- [x] T020: URL scheme scrub of every URL field (FR-009) (#683)
+- [x] T021: Serialization cost pre-flight and single `html5ever` version (FR-005, FR-015, NFR-PERF-001) (#684)
+- [x] T022: Plain-text values left unsanitized (FR-016) (#694)
+- [x] T023: `ammonia` 4.2.6 for `cite` URLs (FR-004) (#709)
+- [x] T024: Refresh yanked dependencies and the fuzz lockfile (NFR-SEC-002) (#689, #710)
+
 ## Open
 
 - [x] T010: Count limit for GeoRSS and GML points (FR-006) (#596)

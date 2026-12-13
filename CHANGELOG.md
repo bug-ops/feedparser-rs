@@ -11,6 +11,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Python 3.15 support; wheels use the stable ABI (`abi3`), one per platform (#693)
 - Property tests for parser invariants and a secret scanning CI job (#693)
+- Python: `in`, iteration, `len`, `keys()`, `values()` and `items()` on parse results, feeds and entries (#695, #732)
+- Python: `parse()` accepts file-like objects (#708, #732)
+- Python: parse results, feeds and entries can be pickled and deep-copied (#707, #732)
+- Python: free-threaded interpreter support and `cp314t`/`cp315t` wheels (#691, #732)
+- Core `serde` feature for the result types, off by default (#707, #732)
+- `itunes:keywords` are exposed as feed and entry tags (#706, #732)
+- A differential test against Python feedparser over a fixture corpus (#715, #732)
 
 ### Changed
 
@@ -21,6 +28,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `FeedError::XmlError` is no longer returned by the parser; XML errors are reported through `bozo` (#693)
 - **Breaking**: a JSON Feed without a `version` field is recognized by its shape and parsed with `bozo` "Missing version field" instead of failing as an unknown format (#693)
 - A Python object returns the same `json_extensions` dictionary on repeated access (#693)
+- **Breaking**: values without markup are typed `text/plain` and returned unescaped, including RSS copyright, image and textinput fields (#694, #732)
+- **Breaking**: Atom text constructs without `type` and JSON Feed `title`, `description` and `summary` are `text/plain` and are not sanitized; escape them before rendering as HTML (#694, #732)
+- **Breaking**: `javascript:`, `data:` and other unacceptable URL schemes are blanked in every URL field, also with sanitization off; `tel:` is allowed (#683, #732)
+- **Breaking**: a link or enclosure whose URL is blanked is not stored as `link`, in `links` or in `enclosures`, so it cannot replace a good one (#683, #732)
+- **Breaking**: HTML whose sanitization cost exceeds the budget is returned as escaped text (#684, #732)
+- **Breaking**: documents that are not well-formed XML set `bozo` (#701, #732)
+- **Breaking**: in RSS the last `author` element wins and `<author>` is listed in `authors` (#698, #732)
+- **Breaking**: in RSS the last `link` wins and repeated alternate and enclosure links are collapsed (#696, #703, #732)
+- **Breaking**: tags with the same term, scheme and label are reported once (#706, #732)
+- **Breaking**: in RSS 1.0 an element with an unknown prefix is no longer read as `title`, `link` or `description` (#714, #732)
+- **Breaking** (Python): `d.items` is the mapping method; use `d.entries` or `d["items"]` (#695, #732)
+- **Breaking** (Python): the oversize feed error no longer states the actual size (#708, #732)
+- Atom and RSS 1.0 items read bare `license` and iTunes elements; `cc:license` sets `license` in all formats (#714, #732)
+- RSS 1.0 links are resolved against `xml:base` (#714, #732)
+- Non-finite podcast numbers are ignored (#707, #732)
 
 ### Fixed
 
@@ -31,10 +53,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Deeply nested `itunes:category` elements are dropped without losing the rest of the feed (#693)
 - Media title and description fallback values are sanitized (#693)
 - Numeric JSON Feed ids keep their original notation (#693)
+- RSS 1.0 items use `content:encoded` as the summary fallback and keep `enclosure` and iTunes elements (#697, #732)
+- Atom elements in RSS items and the channel `id` and `author` are read (#696, #732)
+- A permalink `guid` before `link` no longer duplicates the alternate link (#703, #732)
+- A stray container end tag no longer drops the following items (#702, #732)
+- Items are recovered from a damaged feed that is also truncated (#685, #732)
+- A damaged XML declaration or markup before the root no longer makes the feed unrecognized (#700, #732)
+- An item element with a locally declared foreign prefix no longer creates an entry (#687, #732)
+- An out-of-range numeric JSON Feed id no longer drops items (#688, #732)
+- Dates with a colon offset after a space are parsed (#699, #732)
+- BOM-less UTF-16 with an XML declaration and the `macroman` label are decoded (#704, #732)
+- RSS 0.90 prefixed channel elements are read (#714, #732)
 
 ### Security
 
 - Update `serde_json` to 1.0.157 (RUSTSEC-2026-0649, RUSTSEC-2026-0650, RUSTSEC-2026-0659) and `rustls` to 0.23.48 (#693)
+- Sanitizing text with many `&` or U+0080-U+00BF characters is no longer quadratic (#684, #732)
+- Update `ammonia` to 4.2.6, so `cite` attributes no longer keep `javascript:` and `data:` URLs (#709, #732)
+- Update `serde` to 1.0.228 and `pin-project-lite` to replace yanked releases, and refresh the fuzz lockfile (#689, #710, #732)
 
 ## [0.8.0] - 2026-12-02
 

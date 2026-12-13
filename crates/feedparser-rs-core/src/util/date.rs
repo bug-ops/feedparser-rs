@@ -1,5 +1,7 @@
 //! Multi-format date parsing for RSS and Atom feeds
 
+use std::borrow::Cow;
+
 use jiff::{
     Timestamp,
     civil::Date,
@@ -25,6 +27,7 @@ const DATE_FORMATS: &[&str] = &[
     "%Y-%m-%d",                // 2024-12-14
     // W3C Date-Time variants
     "%Y-%m-%d %H:%M:%S%:z", // 2024-12-14 10:30:45+00:00
+    "%Y-%m-%d %H:%M:%S %z", // 2024-12-14 10:30:45 +0000
     "%Y/%m/%d %H:%M:%S",    // 2024/12/14 10:30:45
     "%Y/%m/%d",             // 2024/12/14
     // RFC 822 variants (RSS pubDate)
@@ -125,6 +128,8 @@ pub fn parse_date(input: &str) -> Option<Timestamp> {
         return Some(ts);
     }
 
+    let input = &*compact_offset(input);
+
     // Try RFC 2822 (RSS pubDate format) with relaxed weekday validation (#143)
     if let Ok(ts) = RFC2822_PARSER.parse_timestamp(input) {
         return Some(ts);
@@ -167,6 +172,20 @@ pub fn parse_date(input: &str) -> Option<Timestamp> {
 
     // Could not parse
     None
+}
+
+/// Rewrites a trailing ` +HH:MM` offset to ` +HHMM`, which the formats accept.
+fn compact_offset(input: &str) -> Cow<'_, str> {
+    match input.as_bytes() {
+        [.., b' ', b'+' | b'-', h1, h2, b':', m1, m2]
+            if [h1, h2, m1, m2].iter().all(|b| b.is_ascii_digit()) =>
+        {
+            let mut compact = input.to_owned();
+            compact.remove(input.len() - 3);
+            Cow::Owned(compact)
+        }
+        _ => Cow::Borrowed(input),
+    }
 }
 
 #[cfg(test)]

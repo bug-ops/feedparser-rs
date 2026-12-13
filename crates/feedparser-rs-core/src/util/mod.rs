@@ -5,11 +5,14 @@
 pub mod base_url;
 pub mod date;
 pub mod encoding;
+mod html_cost;
 pub mod sanitize;
 /// Shared SSRF validation logic, reused by `http::validation` and `base_url`
 pub(crate) mod ssrf;
 /// Text processing utilities
 pub mod text;
+/// URL scheme allow-list applied to every URL-valued output field
+pub(crate) mod url_scheme;
 
 // Re-export commonly used functions
 pub use base_url::{BaseUrlContext, combine_bases, is_safe_url, resolve_url};

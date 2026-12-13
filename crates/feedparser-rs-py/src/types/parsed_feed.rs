@@ -2,12 +2,15 @@ use feedparser_rs::ParsedFeed as CoreParsedFeed;
 use pyo3::IntoPyObjectExt;
 use pyo3::exceptions::{PyAttributeError, PyKeyError};
 use pyo3::prelude::*;
-use pyo3::types::PyDict;
+use pyo3::types::{PyDict, PyIterator};
+
+use crate::pickle::restorer;
 
 use super::common::dict_get;
-use super::compat::CONTAINER_FIELD_MAP;
+use super::dict::DictLike;
 use super::entry::PyEntry;
 use super::feed_meta::PyFeedMeta;
+use super::keys::ParsedFeedKey;
 
 #[pyclass(name = "FeedParserDict", module = "feedparser_rs")]
 pub struct PyParsedFeed {
@@ -67,6 +70,50 @@ impl PyParsedFeed {
             #[cfg(feature = "http")]
             headers,
         })
+    }
+}
+
+/// Top-level scalar fields in the pickle state, in the order of `PyParsedFeed`.
+type Scalars = (
+    bool,
+    Option<String>,
+    String,
+    String,
+    Option<u16>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
+
+type ReduceArgs = (
+    Py<PyFeedMeta>,
+    Vec<Py<PyEntry>>,
+    Py<PyDict>,
+    Option<Py<PyDict>>,
+    Scalars,
+);
+
+impl PyParsedFeed {
+    /// Python object for `key`; an absent field is the Python `None`.
+    fn value(&self, py: Python<'_>, key: ParsedFeedKey) -> PyResult<Py<PyAny>> {
+        use ParsedFeedKey as K;
+        match key {
+            K::Feed => Ok(self.feed.clone_ref(py).into()),
+            K::Entries => self.entries(py).into_py_any(py),
+            K::Bozo => self.bozo.into_py_any(py),
+            K::BozoException => self.bozo_exception().into_py_any(py),
+            K::Encoding => self.encoding().into_py_any(py),
+            K::Version => self.version().into_py_any(py),
+            K::Namespaces => Ok(self.namespaces(py).into()),
+            K::Status => self.status.into_py_any(py),
+            K::Href => self.href().into_py_any(py),
+            K::Etag => self.etag().into_py_any(py),
+            K::Modified => self.modified().into_py_any(py),
+            #[cfg(feature = "http")]
+            K::Headers => self.headers(py).into_py_any(py),
+            #[cfg(not(feature = "http"))]
+            K::Headers => Ok(py.None()),
+        }
     }
 }
 
@@ -156,6 +203,60 @@ impl PyParsedFeed {
         self.__repr__()
     }
 
+    /// Returns a list of field names whose values are not None.
+    fn keys(&self, py: Python<'_>) -> PyResult<Vec<&'static str>> {
+        self.field_names(py)
+    }
+
+    /// Returns a list of field values for all non-None fields.
+    fn values(&self, py: Python<'_>) -> PyResult<Vec<Py<PyAny>>> {
+        self.field_values(py)
+    }
+
+    /// Returns a list of `(key, value)` pairs for all non-None fields.
+    fn items(&self, py: Python<'_>) -> PyResult<Vec<(&'static str, Py<PyAny>)>> {
+        self.field_items(py)
+    }
+
+    fn __contains__(&self, key: &Bound<'_, PyAny>) -> bool {
+        self.has_field(key)
+    }
+
+    fn __iter__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyIterator>> {
+        self.iter_names(py)
+    }
+
+    fn __len__(&self, py: Python<'_>) -> PyResult<usize> {
+        Ok(self.field_names(py)?.len())
+    }
+
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<(Py<PyAny>, ReduceArgs)> {
+        #[cfg(feature = "http")]
+        let headers = self.headers(py);
+        #[cfg(not(feature = "http"))]
+        let headers = None;
+        let scalars = (
+            self.bozo,
+            self.bozo_exception.clone(),
+            self.encoding.clone(),
+            self.version.clone(),
+            self.status,
+            self.href.clone(),
+            self.etag.clone(),
+            self.modified.clone(),
+        );
+        Ok((
+            restorer(py, "_restore_result")?,
+            (
+                self.feed.clone_ref(py),
+                self.entries(py),
+                self.namespaces.clone_ref(py),
+                headers,
+                scalars,
+            ),
+        ))
+    }
+
     /// Provides backward compatibility for deprecated Python feedparser container names.
     ///
     /// Maps old container names to their modern equivalents:
@@ -163,13 +264,10 @@ impl PyParsedFeed {
     /// - `items` → `entries` (RSS uses <item>, Atom uses <entry>)
     ///
     /// This method is called by Python when normal attribute lookup fails.
+    /// `items` itself is the mapping method, so only `d['items']` reaches the entries.
     fn __getattr__(&self, py: Python<'_>, name: &str) -> PyResult<Py<PyAny>> {
-        match CONTAINER_FIELD_MAP.get(name) {
-            Some(&"feed") => Ok(self.feed.clone_ref(py).into()),
-            Some(&"entries") => {
-                let entries: Vec<_> = self.entries.iter().map(|e| e.clone_ref(py)).collect();
-                entries.into_py_any(py)
-            }
+        match ParsedFeedKey::from_key(name) {
+            Some(key @ (ParsedFeedKey::Feed | ParsedFeedKey::Entries)) => self.value(py, key),
             _ => Err(PyAttributeError::new_err(format!(
                 "'FeedParserDict' object has no attribute '{name}'"
             ))),
@@ -187,65 +285,54 @@ impl PyParsedFeed {
     ///
     /// This method is called by Python when using dict-style access: `d[key]`.
     fn __getitem__(&self, py: Python<'_>, key: &str) -> PyResult<Py<PyAny>> {
-        // Check for known fields first
-        match key {
-            "feed" => Ok(self.feed.clone_ref(py).into()),
-            "entries" => {
-                let entries: Vec<_> = self.entries.iter().map(|e| e.clone_ref(py)).collect();
-                Ok(entries.into_pyobject(py)?.into_any().unbind())
-            }
-            "bozo" => {
-                let pybozo = self.bozo.into_pyobject(py)?.to_owned();
-                Ok(pybozo.into_any().unbind())
-            }
-            "bozo_exception" => Ok(self
-                .bozo_exception
-                .as_deref()
-                .into_pyobject(py)?
-                .into_any()
-                .unbind()),
-            "encoding" => Ok(self
-                .encoding
-                .as_str()
-                .into_pyobject(py)?
-                .into_any()
-                .unbind()),
-            "version" => Ok(self.version.as_str().into_pyobject(py)?.into_any().unbind()),
-            "namespaces" => Ok(self.namespaces.clone_ref(py).into()),
-            "status" => Ok(self.status.into_pyobject(py)?.into_any().unbind()),
-            "href" => Ok(self.href.as_deref().into_pyobject(py)?.into_any().unbind()),
-            "etag" => Ok(self.etag.as_deref().into_pyobject(py)?.into_any().unbind()),
-            "modified" => Ok(self
-                .modified
-                .as_deref()
-                .into_pyobject(py)?
-                .into_any()
-                .unbind()),
-            #[cfg(feature = "http")]
-            "headers" => {
-                if let Some(ref headers) = self.headers {
-                    Ok(headers.clone_ref(py).into())
-                } else {
-                    Ok(py.None().into_pyobject(py)?.into_any().unbind())
-                }
-            }
-            // Check for deprecated container name aliases
-            _ => {
-                if let Some(new_name) = CONTAINER_FIELD_MAP.get(key) {
-                    match *new_name {
-                        "feed" => Ok(self.feed.clone_ref(py).into()),
-                        "entries" => {
-                            let entries: Vec<_> =
-                                self.entries.iter().map(|e| e.clone_ref(py)).collect();
-                            Ok(entries.into_pyobject(py)?.into_any().unbind())
-                        }
-                        _ => Err(PyKeyError::new_err(format!("'{key}'"))),
-                    }
-                } else {
-                    // Field not found - raise KeyError
-                    Err(PyKeyError::new_err(format!("'{key}'")))
-                }
+        ParsedFeedKey::from_key(key)
+            .ok_or_else(|| PyKeyError::new_err(format!("'{key}'")))
+            .and_then(|key| self.value(py, key))
+    }
+}
+
+impl DictLike for PyParsedFeed {
+    fn field_names(&self, py: Python<'_>) -> PyResult<Vec<&'static str>> {
+        let mut names = Vec::new();
+        for &key in ParsedFeedKey::LISTED {
+            if !self.value(py, key)?.is_none(py) {
+                names.push(key.as_str());
             }
         }
+        Ok(names)
+    }
+
+    fn lookup(&self, py: Python<'_>, key: &str) -> PyResult<Py<PyAny>> {
+        self.__getitem__(py, key)
+    }
+}
+
+/// Rebuilds a result from the state written by its `__reduce__`.
+#[pyfunction]
+#[pyo3(name = "_restore_result")]
+pub fn restore_result(
+    feed: Py<PyFeedMeta>,
+    entries: Vec<Py<PyEntry>>,
+    namespaces: Py<PyDict>,
+    headers: Option<Py<PyDict>>,
+    scalars: Scalars,
+) -> PyParsedFeed {
+    let (bozo, bozo_exception, encoding, version, status, href, etag, modified) = scalars;
+    #[cfg(not(feature = "http"))]
+    drop(headers);
+    PyParsedFeed {
+        feed,
+        entries,
+        bozo,
+        bozo_exception,
+        encoding,
+        version,
+        namespaces,
+        status,
+        href,
+        etag,
+        modified,
+        #[cfg(feature = "http")]
+        headers,
     }
 }

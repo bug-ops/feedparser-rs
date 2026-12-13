@@ -32,6 +32,10 @@ related:
 - [x] T014: Build without the `http` feature; `index.d.ts` limit docs without snake_case names (#568, #646)
 - [x] T015: `jsonExtensions` on `Person`, `Link`, `Enclosure` (FR-007) (#659)
 
+## Plain-text parity
+
+- [x] T016: Remove the `#[allow]` attributes; generated bindings unchanged (NFR-MNT-001) (#712)
+
 ## See Also
 
 - [[MOC-specs]]

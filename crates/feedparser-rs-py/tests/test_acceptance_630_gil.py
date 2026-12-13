@@ -6,10 +6,12 @@ import time
 import feedparser_rs
 import pytest
 
+MIN_WINDOW_SECONDS = 0.5
+
 BIG_XML = (
     "<rss version='2.0'><channel><title>t</title>"
     + "".join(
-        f"<item><title>item {i}</title><description>{'x' * 300}</description></item>"
+        f"<item><title>item {i}</title><description>{'x' * 3000}</description></item>"
         for i in range(2500)
     )
     + "</channel></rss>"
@@ -39,13 +41,15 @@ class Ticker:
 
 
 def test_other_thread_progresses_during_an_in_memory_parse():
-    assert len(BIG_XML) > 700_000
+    assert len(BIG_XML) > 7_000_000
     with Ticker() as ticker:
         before = ticker.ticks
         started = time.perf_counter()
-        for _ in range(5):
+        elapsed = 0.0
+        # A short window holds too few sleeps on a loaded runner to compare tick counts.
+        while elapsed < MIN_WINDOW_SECONDS:
             d = feedparser_rs.parse(BIG_XML)
-        elapsed = time.perf_counter() - started
+            elapsed = time.perf_counter() - started
         gained = ticker.ticks - before
     assert len(d.entries) == 2500
     with Ticker() as control_ticker:

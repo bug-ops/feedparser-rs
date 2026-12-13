@@ -58,6 +58,15 @@ skip = []
 # Skip certain crates from being checked at all
 skip-tree = []
 
+# The sanitizer cost pre-flight must run the same parser ammonia runs
+[[bans.deny]]
+crate = "html5ever"
+deny-multiple-versions = true
+
+# No post-quantum support
+[[bans.deny]]
+crate = "ring"
+
 [sources]
 # Warn about crates from unknown registries
 unknown-registry = "warn"

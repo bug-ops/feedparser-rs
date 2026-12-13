@@ -2,7 +2,7 @@
 //! never consumed by any parse entry point, leaving stored XSS payloads intact in
 //! `ParsedFeed` output across every supported format.
 
-use feedparser_rs::{ParseOptions, parse, parse_with_options};
+use feedparser_rs::{ParseOptions, TextType, parse, parse_with_options};
 
 const DANGEROUS_MARKERS: &[&str] = &["<script", "onerror=", "onbegin="];
 
@@ -58,8 +58,10 @@ fn test_atom_xss_payload_sanitized_by_default() {
 
     let feed = parse(xml.as_bytes()).unwrap();
     assert!(!feed.bozo);
-    assert_no_dangerous_markup(feed.feed.title.as_deref().unwrap_or(""));
-    assert_no_dangerous_markup(feed.entries[0].title.as_deref().unwrap_or(""));
+    // Untyped Atom text is text/plain (RFC 4287), returned verbatim.
+    let title = feed.entries[0].title_detail.as_ref().unwrap();
+    assert_eq!(title.content_type, TextType::Text);
+    assert_eq!(title.value, "<script>alert(1)</script>Post");
     assert_no_dangerous_markup(feed.entries[0].summary.as_deref().unwrap_or(""));
 }
 
@@ -89,7 +91,7 @@ fn test_rss10_xss_payload_sanitized_by_default() {
 }
 
 #[test]
-fn test_json_feed_xss_payload_sanitized_by_default() {
+fn test_json_feed_content_html_sanitized_and_plain_text_verbatim() {
     let json = br#"{
         "version": "https://jsonfeed.org/version/1.1",
         "title": "<script>alert(1)</script>Feed",
@@ -106,10 +108,32 @@ fn test_json_feed_xss_payload_sanitized_by_default() {
 
     let feed = parse(json).unwrap();
     assert!(!feed.bozo);
-    assert_no_dangerous_markup(feed.feed.title.as_deref().unwrap_or(""));
-    assert_no_dangerous_markup(feed.feed.subtitle.as_deref().unwrap_or(""));
-    assert_no_dangerous_markup(feed.entries[0].title.as_deref().unwrap_or(""));
-    assert_no_dangerous_markup(feed.entries[0].summary.as_deref().unwrap_or(""));
+    // JSON Feed titles, description and summaries are plain text by specification (#694).
+    assert_eq!(
+        feed.feed.title.as_deref(),
+        Some("<script>alert(1)</script>Feed")
+    );
+    assert_eq!(
+        feed.feed.subtitle.as_deref(),
+        Some("<script>alert(1)</script>Description")
+    );
+    assert_eq!(
+        feed.feed.subtitle_detail.as_ref().map(|d| d.content_type),
+        Some(feedparser_rs::TextType::Text)
+    );
+    let entry = &feed.entries[0];
+    assert_eq!(
+        entry.title.as_deref(),
+        Some("<script>alert(1)</script>Post")
+    );
+    assert_eq!(
+        entry.summary.as_deref(),
+        Some("<script>alert(1)</script>Summary")
+    );
+    assert_eq!(
+        entry.title_detail.as_ref().map(|d| d.content_type),
+        Some(feedparser_rs::TextType::Text)
+    );
     assert_no_dangerous_markup(feed.entries[0].content[0].value.as_str());
 }
 
@@ -171,20 +195,18 @@ fn test_atom_type_uppercase_html_is_sanitized() {
 }
 
 #[test]
-fn test_atom_type_absent_is_sanitized() {
-    // RFC 4287 §3.1.1 defaults an absent `type` to "text" for *display* purposes,
-    // but an absent attribute makes no assertion at all — unlike explicit
-    // type="text" below, it is not trusted and is sanitized like html/xhtml
-    // (fail-closed, #438).
+fn test_atom_type_absent_is_plain_text() {
+    // RFC 4287 §3.1.1: an absent `type` means "text"; consumers must escape it.
     let xml = atom_summary_feed(r"<summary>&lt;script&gt;alert(1)&lt;/script&gt;Hi</summary>");
     let feed = parse(&xml).unwrap();
-    assert_no_dangerous_markup(feed.entries[0].summary.as_deref().unwrap_or(""));
+    assert_eq!(
+        feed.entries[0].summary.as_deref(),
+        Some("<script>alert(1)</script>Hi")
+    );
 }
 
 #[test]
 fn test_atom_type_absent_preserves_harmless_plain_text() {
-    // Sanitizing text with no dangerous markup is a safe no-op: legitimate
-    // unlabeled Atom summaries are not visibly mangled.
     let xml = atom_summary_feed(r"<summary>Plain text, not markup</summary>");
     let feed = parse(&xml).unwrap();
     assert_eq!(

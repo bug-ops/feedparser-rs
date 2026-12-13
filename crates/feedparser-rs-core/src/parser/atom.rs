@@ -7,12 +7,16 @@ use jiff::Timestamp;
 use crate::{
     ParseOptions, ParserLimits,
     error::{FeedError, Result},
-    namespace::{content, dublin_core, georss, slash, threading},
+    namespace::{dublin_core, georss, namespaces},
     types::{
         Content, Enclosure, Entry, FeedVersion, Generator, Link, MimeType, ParsedFeed, Person,
         Source, Tag, TextConstruct, TextType,
     },
-    util::{base_url::BaseUrlContext, parse_date},
+    util::{
+        base_url::BaseUrlContext,
+        parse_date,
+        url_scheme::{SchemeClass, classify as classify_url},
+    },
 };
 use quick_xml::events::{BytesStart, Event, attributes::Attribute};
 
@@ -21,20 +25,22 @@ use super::common::{
     MAX_INHERITED_AUTHOR_BYTES, MAX_LANGUAGE_TAG_LEN, Prose, admit_or_skip_entry, attribute_value,
     check_depth, collect_attributes, entry_capacity_hint, extract_namespaces, extract_xml_base,
     extract_xml_lang, inheritable_author_bytes, init_feed, is_content_tag, is_dc_tag,
-    is_geo_coordinate, is_geo_tag, is_georss_tag, is_itunes_tag, is_media_tag, is_slash_tag,
-    is_thr_tag, is_wfw_tag, keeps_earlier_value, open_tag, parse_georss_where, read_child_event,
-    read_dc_text, read_prose, read_prose_with, read_text, read_xhtml_content, skip_element,
-    skip_to_end, skip_to_end_qualified, text_construct_from_content,
+    is_geo_coordinate, is_geo_tag, is_georss_tag, is_itunes_tag, is_media_tag, is_thr_tag,
+    keeps_earlier_value, open_tag, parse_georss_where, push_tag, read_child_event, read_dc_text,
+    read_prose_with, read_text, read_xhtml_content, skip_element, skip_to_end,
+    skip_to_end_qualified, text_construct_from_content,
 };
 use super::context::{
     EntryCtx, ImpliedEnds, ItemName, ItemScope, Resync, XmlCtx, XmlReader, parse_with_implied_ends,
 };
+use super::item_ns::{
+    ItemFormat, RssItem, add_last_author, classify, core_name, dispatch_item_namespace,
+};
 use super::itunes::{
     apply_itunes_entry_promotions, apply_itunes_feed_promotions, parse_feed_itunes,
-    parse_item_itunes,
 };
-use super::media::{parse_feed_media, parse_item_media};
-use super::rss::{handle_channel_podcast, handle_item_podcast};
+use super::media::parse_feed_media;
+use super::rss::handle_channel_podcast;
 
 /// Feed-tier parse context: XML plumbing plus the read-only xml:base/xml:lang
 /// inherited from the `<feed>` root element.
@@ -50,6 +56,9 @@ struct FeedCtx<'r, 'd, 'p> {
     /// xml:lang inherited by elements that don't declare their own.
     lang: Option<&'p str>,
 }
+
+/// Namespace URIs whose names are core elements of an Atom entry.
+const ATOM_NAMESPACES: &[&str] = &[namespaces::ATOM, "http://purl.org/atom/ns#"];
 
 /// Parse Atom 1.0 feed from raw bytes
 ///
@@ -495,6 +504,13 @@ fn parse_feed_link_or_category(
                 ctx.xml.limits.max_attribute_length,
             ) {
                 link.href = ctx.base.resolve_safe(&link.href).into();
+                // Empty covers a URL blanked for its scheme: it must not mask a later link.
+                if link.href.is_empty() {
+                    if !form.is_empty() {
+                        skip_to_end(ctx.xml.reader, ctx.xml.buf, b"link");
+                    }
+                    return;
+                }
 
                 if feed.feed.link.is_none() && link.rel.as_deref() == Some("alternate") {
                     feed.feed.link = Some(link.href.to_string());
@@ -518,9 +534,7 @@ fn parse_feed_link_or_category(
                 element.attributes().flatten(),
                 ctx.xml.limits.max_attribute_length,
             ) {
-                feed.feed
-                    .tags
-                    .try_push_limited(tag, ctx.xml.limits.max_tags);
+                push_tag(&mut feed.feed.tags, tag, ctx.xml.limits.max_tags);
             }
             if !form.is_empty() {
                 skip_to_end(ctx.xml.reader, ctx.xml.buf, b"category");
@@ -854,41 +868,7 @@ fn parse_entry(
                 check_depth(*depth, ctx.xml.limits.max_nesting_depth)?;
 
                 let element = e.to_owned();
-                // Use name() instead of local_name() to preserve namespace prefixes
-                //
-                // NOTE: the tag lists below must stay in sync with the inner `match` in
-                // each handler (parse_entry_core_text, parse_entry_link_or_category,
-                // parse_entry_person) — a tag routed here that the handler doesn't also
-                // match falls through the handler's silent `_ => {}` and consumes no
-                // events, desyncing the event stream.
-                match element.name().as_ref().as_bytes() {
-                    b"title" | b"id" | b"updated" | b"modified" | b"published" | b"issued"
-                    | b"created" | b"subtitle" | b"tagline" | b"rights" | b"copyright"
-                    | b"summary"
-                        if !form.is_empty() =>
-                    {
-                        parse_entry_core_text(&mut ctx, &element, &mut entry);
-                    }
-                    b"content" => {
-                        parse_entry_content(&mut ctx, &element, &mut entry, form);
-                    }
-                    b"link" | b"category" => {
-                        parse_entry_link_or_category(&mut ctx, &element, &mut entry, form);
-                    }
-                    b"author" | b"contributor" if !form.is_empty() => {
-                        parse_entry_person(&mut ctx, &element, &mut entry, depth)?;
-                    }
-                    b"source" if !form.is_empty() => {
-                        if let Ok(source) =
-                            parse_atom_source(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, depth)
-                        {
-                            entry.source = Some(source);
-                        }
-                    }
-                    tag => {
-                        parse_entry_namespace(&mut ctx, tag, &element, &mut entry, *depth, form)?;
-                    }
-                }
+                parse_entry_child(&mut ctx, &element, &mut entry, *depth, form)?;
                 *depth = depth.saturating_sub(1);
             }
             Event::End(e) if e.local_name().as_ref() == "entry" => break,
@@ -901,44 +881,133 @@ fn parse_entry(
     Ok((entry, ctx.bozo_reason))
 }
 
-/// Parse extension namespace tags at entry level (Dublin Core, Content, Media RSS,
-/// Threading, iTunes, `GeoRSS`/Geo), in order.
-fn parse_entry_namespace(
+/// Reads one child of `<entry>`: a core Atom element, else by its namespace.
+fn parse_entry_child(
     ctx: &mut EntryCtx,
-    tag: &[u8],
     element: &BytesStart<'_>,
     entry: &mut Entry,
     depth: usize,
     form: ElementForm,
 ) -> Result<()> {
-    let mut handled = parse_entry_ns_text(ctx, tag, entry, form);
-    if !handled {
-        handled = parse_entry_media_element(ctx, tag, element, entry, depth, form)?;
-    }
-    if !handled {
-        handled = parse_entry_ns_threading(ctx, tag, element, entry, depth, form)?;
-    }
-    if !handled {
-        handled = parse_entry_itunes(ctx, tag, element, entry, depth, form)?;
-    }
-    if !handled {
-        handled = parse_entry_geo(ctx, tag, entry, depth, form)?;
-    }
-    if !handled {
-        handled = handle_item_podcast(ctx, element, entry, depth, form)?;
-    }
-
-    if !handled && !form.is_empty() {
-        skip_element(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, depth)?;
+    let name = element.name();
+    let qname = name.as_ref();
+    let namespace = classify(qname, ATOM_NAMESPACES, |prefix| {
+        ctx.xml.reader.namespace_of(prefix)
+    });
+    match core_name(qname, &namespace) {
+        local @ ("title" | "id" | "updated" | "modified" | "published" | "issued" | "created"
+        | "subtitle" | "tagline" | "rights" | "copyright" | "summary")
+            if !form.is_empty() =>
+        {
+            parse_entry_core_text(ctx, local, element, entry);
+        }
+        "content" => parse_entry_content(ctx, element, entry, form),
+        "link" => parse_entry_link(ctx, element, entry, form),
+        "category" => parse_entry_category(ctx, element, entry, form),
+        local @ ("author" | "contributor") if !form.is_empty() => {
+            parse_entry_person(ctx, &ItemFormat::Atom, local, entry, depth);
+        }
+        "source" if !form.is_empty() => {
+            let mut depth = depth;
+            if let Ok(source) =
+                parse_atom_source(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, &mut depth)
+            {
+                entry.source = Some(source);
+            }
+        }
+        _ => dispatch_item_namespace(
+            ctx,
+            &mut ItemFormat::Atom,
+            namespace,
+            element,
+            entry,
+            depth,
+            form,
+        )?,
     }
     Ok(())
 }
 
+/// Reads an `atom:*` element found inside an RSS item, where the last value wins.
+///
+/// Returns `false`, leaving the reader untouched, for an element that is not read.
+pub(super) fn parse_rss_atom_element(
+    ctx: &mut EntryCtx,
+    format: &mut ItemFormat<'_>,
+    local: &str,
+    element: &BytesStart<'_>,
+    entry: &mut Entry,
+    depth: usize,
+    form: ElementForm,
+) -> bool {
+    let ItemFormat::Rss(item) = format else {
+        return false;
+    };
+    match local {
+        "id" if !form.is_empty() => {
+            let id = read_text(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits);
+            if !id.is_empty() {
+                entry.id = Some(id.into());
+                if item.guid_is_permalink.is_some() {
+                    item.guid_is_permalink = Some(false);
+                }
+            }
+        }
+        "title" | "updated" | "modified" | "published" | "issued" | "created" | "subtitle"
+        | "rights" | "summary"
+            if !form.is_empty() =>
+        {
+            parse_entry_core_text(ctx, local, element, entry);
+        }
+        "content" => parse_entry_content(ctx, element, entry, form),
+        "link" => parse_rss_atom_link(ctx, item, element, entry, form),
+        "category" => parse_entry_category(ctx, element, entry, form),
+        "author" | "contributor" if !form.is_empty() => {
+            parse_entry_person(ctx, format, local, entry, depth);
+        }
+        _ => return false,
+    }
+    true
+}
+
+/// Reads an `atom:link` of an RSS item: an alternate sets `entry.link`.
+fn parse_rss_atom_link(
+    ctx: &mut EntryCtx,
+    item: &mut RssItem,
+    element: &BytesStart<'_>,
+    entry: &mut Entry,
+    form: ElementForm,
+) {
+    let Some(link) = read_link(ctx, element, form) else {
+        return;
+    };
+    let limits = ctx.xml.limits;
+    match link.rel.as_deref() {
+        Some("alternate") => item.set_alternate(entry, link, limits.max_links_per_entry),
+        Some("enclosure") => {
+            let enclosure = enclosure_of(&link);
+            item.add_atom_enclosure(entry, link, enclosure, limits);
+        }
+        rel => {
+            if rel == Some("license") && entry.license.is_none() {
+                entry.license = Some(link.href.to_string());
+            }
+            entry
+                .links
+                .try_push_limited(link, limits.max_links_per_entry);
+        }
+    }
+}
+
 /// Parse core text-valued entry elements: title, id, updated/modified,
 /// published/issued, created, subtitle/tagline, rights/copyright, summary.
-fn parse_entry_core_text(ctx: &mut EntryCtx, element: &BytesStart<'_>, entry: &mut Entry) {
-    // keep tag list in sync with the dispatcher arm in parse_entry
-    match element.name().as_ref().as_bytes() {
+fn parse_entry_core_text(
+    ctx: &mut EntryCtx,
+    local: &str,
+    element: &BytesStart<'_>,
+    entry: &mut Entry,
+) {
+    match local.as_bytes() {
         b"title" => {
             let text = parse_text_construct(&mut ctx.xml, element, ctx.lang, ctx.base);
             if !keeps_earlier_value(&text.value, entry.title.as_deref()) {
@@ -1011,277 +1080,112 @@ fn parse_entry_content(
     }
 }
 
-/// Resolves a link target, or `None` for an empty `href` with no base to stand for.
+/// Resolves a link target, or `None` when nothing is left: an empty `href` with no base
+/// to stand for, or a URL blanked for its scheme.
 fn resolve_link_href(base: &BaseUrlContext, href: &str) -> Option<String> {
     let resolved = base.resolve_safe(href);
-    (!href.is_empty() || !resolved.is_empty()).then_some(resolved)
+    (!resolved.is_empty()).then_some(resolved)
 }
 
-/// Parse entry-level `<link>` and `<category>` elements.
-fn parse_entry_link_or_category(
+/// Reads a `<link>` with a resolved target, consuming the element.
+fn read_link(ctx: &mut EntryCtx, element: &BytesStart<'_>, form: ElementForm) -> Option<Link> {
+    let link = Link::from_attributes(
+        element.attributes().flatten(),
+        ctx.xml.limits.max_attribute_length,
+    )
+    .and_then(|mut link| {
+        link.href = resolve_link_href(ctx.base, &link.href)?.into();
+        Some(link)
+    });
+    if !form.is_empty() {
+        skip_to_end(ctx.xml.reader, ctx.xml.buf, b"link");
+    }
+    link
+}
+
+fn enclosure_of(link: &Link) -> Enclosure {
+    Enclosure {
+        url: link.href.clone(),
+        length: link.length.clone(),
+        enclosure_type: link.link_type.clone(),
+        title: None,
+        duration: None,
+        ..Enclosure::default()
+    }
+}
+
+/// Parse an entry-level `<link>` element.
+fn parse_entry_link(
     ctx: &mut EntryCtx,
     element: &BytesStart<'_>,
     entry: &mut Entry,
     form: ElementForm,
 ) {
-    // keep tag list in sync with the dispatcher arm in parse_entry
-    match element.name().as_ref().as_bytes() {
-        b"link" => {
-            if let Some(mut link) = Link::from_attributes(
-                element.attributes().flatten(),
-                ctx.xml.limits.max_attribute_length,
-            ) && let Some(href) = resolve_link_href(ctx.base, &link.href)
-            {
-                link.href = href.into();
+    let Some(link) = read_link(ctx, element, form) else {
+        return;
+    };
+    if entry.link.is_none() && link.rel.as_deref() == Some("alternate") {
+        entry.link = Some(link.href.to_string());
+    }
+    if entry.license.is_none() && link.rel.as_deref() == Some("license") {
+        entry.license = Some(link.href.to_string());
+    }
+    if link.rel.as_deref() == Some("enclosure") {
+        entry
+            .enclosures
+            .try_push_limited(enclosure_of(&link), ctx.xml.limits.max_enclosures);
+    }
+    entry
+        .links
+        .try_push_limited(link, ctx.xml.limits.max_links_per_entry);
+}
 
-                if entry.link.is_none() && link.rel.as_deref() == Some("alternate") {
-                    entry.link = Some(link.href.to_string());
-                }
-                if entry.license.is_none() && link.rel.as_deref() == Some("license") {
-                    entry.license = Some(link.href.to_string());
-                }
-                if link.rel.as_deref() == Some("enclosure") {
-                    entry.enclosures.try_push_limited(
-                        Enclosure {
-                            url: link.href.clone(),
-                            length: link.length.clone(),
-                            enclosure_type: link.link_type.clone(),
-                            title: None,
-                            duration: None,
-                            ..Enclosure::default()
-                        },
-                        ctx.xml.limits.max_enclosures,
-                    );
-                }
-                entry
-                    .links
-                    .try_push_limited(link, ctx.xml.limits.max_links_per_entry);
-            }
-            if !form.is_empty() {
-                skip_to_end(ctx.xml.reader, ctx.xml.buf, b"link");
-            }
-        }
-        b"category" => {
-            if let Some(tag) = Tag::from_attributes(
-                element.attributes().flatten(),
-                ctx.xml.limits.max_attribute_length,
-            ) {
-                entry.tags.try_push_limited(tag, ctx.xml.limits.max_tags);
-            }
-            if !form.is_empty() {
-                skip_to_end(ctx.xml.reader, ctx.xml.buf, b"category");
-            }
-        }
-        _ => {}
+/// Parse an entry-level `<category>` element.
+fn parse_entry_category(
+    ctx: &mut EntryCtx,
+    element: &BytesStart<'_>,
+    entry: &mut Entry,
+    form: ElementForm,
+) {
+    if let Some(tag) = Tag::from_attributes(
+        element.attributes().flatten(),
+        ctx.xml.limits.max_attribute_length,
+    ) {
+        push_tag(&mut entry.tags, tag, ctx.xml.limits.max_tags);
+    }
+    if !form.is_empty() {
+        skip_to_end(ctx.xml.reader, ctx.xml.buf, b"category");
     }
 }
 
 /// Parse entry-level `<author>` and `<contributor>` elements.
-#[expect(
-    clippy::unnecessary_wraps,
-    reason = "same signature as the sibling element handlers"
-)]
 fn parse_entry_person(
     ctx: &mut EntryCtx,
-    element: &BytesStart<'_>,
-    entry: &mut Entry,
-    depth: &mut usize,
-) -> Result<()> {
-    // keep tag list in sync with the dispatcher arm in parse_entry
-    match element.name().as_ref().as_bytes() {
-        b"author" => {
-            if let Ok(person) = parse_person(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, depth)
-                && !is_blank_person(&person)
-            {
-                if entry.author.is_none() {
-                    entry.set_author(person.clone());
-                }
-                entry
-                    .authors
-                    .try_push_limited(person, ctx.xml.limits.max_authors);
-            }
-        }
-        b"contributor" => {
-            if let Ok(person) = parse_person(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, depth)
-                && !is_blank_person(&person)
-            {
-                entry
-                    .contributors
-                    .try_push_limited(person, ctx.xml.limits.max_contributors);
-            }
-        }
-        _ => {}
-    }
-    Ok(())
-}
-
-/// Parse Dublin Core and Content namespace tags at entry level.
-///
-/// Returns `Ok(true)` if the tag was recognized and handled, `Ok(false)` if not recognized.
-fn parse_entry_ns_text(
-    ctx: &mut EntryCtx,
-    tag: &[u8],
-    entry: &mut Entry,
-    form: ElementForm,
-) -> bool {
-    if let Some(dc_element) = is_dc_tag(tag, ctx.namespaces) {
-        let dc_elem = dc_element.to_string();
-        if !form.is_empty() {
-            let text = read_dc_text(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, &dc_elem);
-            dublin_core::handle_entry_element(&dc_elem, &text, entry, ctx.xml.limits);
-        }
-        true
-    } else if let Some(content_element) = is_content_tag(tag) {
-        let content_elem = content_element.to_string();
-        if !form.is_empty() {
-            let text = read_prose(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits);
-            if !text.as_str().is_empty() {
-                content::handle_entry_prose(
-                    &content_elem,
-                    text,
-                    entry,
-                    ctx.lang,
-                    ctx.base.base(),
-                    ctx.xml.limits,
-                );
-            }
-        }
-        true
-    } else {
-        false
-    }
-}
-
-/// Parse Media RSS namespace tags at entry level.
-///
-/// Returns `Ok(true)` if the tag was recognized and handled, `Ok(false)` if not recognized.
-fn parse_entry_media_element(
-    ctx: &mut EntryCtx,
-    tag: &[u8],
-    element: &BytesStart<'_>,
+    format: &ItemFormat<'_>,
+    local: &str,
     entry: &mut Entry,
     depth: usize,
-    form: ElementForm,
-) -> Result<bool> {
-    let Some(media_element) = is_media_tag(tag, ctx.namespaces) else {
-        return Ok(false);
+) {
+    let mut depth = depth;
+    let Ok(person) = parse_person(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, &mut depth) else {
+        return;
     };
-    let (attrs, _) = collect_attributes(element);
-    parse_item_media(ctx, media_element, &attrs, entry, depth, form)?;
-    Ok(true)
-}
-
-/// Parse Atom Threading Extensions (RFC 4685) at entry level: thr, plus Slash/WFW.
-///
-/// Returns `Ok(true)` if the tag was recognized and handled, `Ok(false)` if not recognized.
-fn parse_entry_ns_threading(
-    ctx: &mut EntryCtx,
-    tag: &[u8],
-    element: &BytesStart<'_>,
-    entry: &mut Entry,
-    depth: usize,
-    form: ElementForm,
-) -> Result<bool> {
-    if let Some(thr_element) = is_thr_tag(tag) {
-        match thr_element {
-            "in-reply-to" => {
-                if let Some(reply) = threading::parse_in_reply_to_from_attrs(
-                    element.attributes().flatten(),
-                    ctx.xml.limits.max_attribute_length,
-                ) {
-                    // Shares max_links_per_entry limit; split if needed later
-                    entry
-                        .in_reply_to
-                        .try_push_limited(reply, ctx.xml.limits.max_links_per_entry);
-                }
-                if !form.is_empty() {
-                    skip_element(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, depth)?;
-                }
-            }
-            "total" if !form.is_empty() => {
-                let text = read_text(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits);
-                threading::handle_total(&text, entry);
-            }
-            _ => {
-                if !form.is_empty() {
-                    skip_element(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, depth)?;
-                }
-            }
-        }
-        Ok(true)
-    } else if let Some(slash_element) = is_slash_tag(tag) {
-        let slash_elem = slash_element.to_string();
-        if !form.is_empty() {
-            let text = read_text(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits);
-            slash::handle_slash_entry_element(&slash_elem, &text, entry);
-        }
-        Ok(true)
-    } else if let Some(wfw_element) = is_wfw_tag(tag) {
-        let wfw_elem = wfw_element.to_string();
-        if !form.is_empty() {
-            let text = read_text(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits);
-            slash::handle_wfw_entry_element(&wfw_elem, &text, entry);
-        }
-        Ok(true)
-    } else {
-        Ok(false)
+    if is_blank_person(&person) {
+        return;
     }
-}
-
-/// Parse an iTunes element at entry level, collecting attributes only where they are read.
-fn parse_entry_itunes(
-    ctx: &mut EntryCtx,
-    tag: &[u8],
-    element: &BytesStart<'_>,
-    entry: &mut Entry,
-    depth: usize,
-    form: ElementForm,
-) -> Result<bool> {
-    let attrs = if is_itunes_tag(tag, b"image", ctx.namespaces) {
-        collect_attributes(element).0
+    if local == "contributor" {
+        entry
+            .contributors
+            .try_push_limited(person, ctx.xml.limits.max_contributors);
+    } else if matches!(format, ItemFormat::Rss(_)) {
+        add_last_author(entry, person, ctx.xml.limits.max_authors);
     } else {
-        Vec::new()
-    };
-    parse_item_itunes(ctx, tag, &attrs, entry, depth, form)
-}
-
-/// Parse `GeoRSS` and W3C Geo namespace tags at entry level.
-///
-/// Returns `Ok(true)` if the tag was recognized and handled, `Ok(false)` if not recognized.
-fn parse_entry_geo(
-    ctx: &mut EntryCtx,
-    tag: &[u8],
-    entry: &mut Entry,
-    depth: usize,
-    form: ElementForm,
-) -> Result<bool> {
-    if let Some(georss_element) = is_georss_tag(tag) {
-        if !form.is_empty() {
-            if georss_element == "where" {
-                let (loc, bozo_reason) =
-                    parse_georss_where(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, depth)?;
-                if let Some(reason) = bozo_reason {
-                    ctx.bozo_reason.get_or_insert(reason);
-                }
-                if let Some(loc) = loc {
-                    georss::merge_geometry(&mut entry.r#where, loc);
-                }
-            } else {
-                let georss_elem = georss_element.as_bytes().to_vec();
-                let text = read_text(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits);
-                georss::handle_entry_element(&georss_elem, &text, entry, ctx.xml.limits);
-            }
+        if entry.author.is_none() {
+            entry.set_author(person.clone());
         }
-        Ok(true)
-    } else if let Some(geo_element) = is_geo_tag(tag) {
-        let geo_elem = geo_element.as_bytes().to_vec();
-        if !form.is_empty() && is_geo_coordinate(geo_element) {
-            let text = read_text(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits);
-            georss::handle_entry_geo_element(&geo_elem, &text, entry);
-        }
-        Ok(true)
-    } else {
-        Ok(false)
+        entry
+            .authors
+            .try_push_limited(person, ctx.xml.limits.max_authors);
     }
 }
 
@@ -1327,7 +1231,7 @@ fn cdata_meaning(declared: TextType) -> CData {
 }
 
 /// Reads the `title` or `rights` of a `<source>` by its declared type, absent meaning
-/// HTML as in [`parse_text_construct`].
+/// HTML: these values have no detail, so they are sanitized when they hold markup.
 fn read_source_prose(
     reader: &mut XmlReader<'_>,
     buf: &mut Vec<u8>,
@@ -1355,13 +1259,8 @@ fn parse_text_construct(
     lang: Option<&str>,
     base_ctx: &BaseUrlContext,
 ) -> TextConstruct {
-    // RFC 4287 §3.1.1 says an absent `type` attribute defaults to "text", but that
-    // default is only meaningful as a *display* hint. For sanitization we do not
-    // extend the same trust to an unlabeled field that we extend to one the feed
-    // author explicitly marked `type="text"`: an absent attribute carries no
-    // assertion at all, so it is treated the same as `html`/`xhtml` (fail-closed,
-    // #438). Explicit `type="text"` below overrides this and is trusted verbatim.
-    let mut content_type = TextType::Html;
+    // RFC 4287 §3.1.1: an absent `type` attribute means "text".
+    let mut content_type = TextType::Text;
     let mut elem_base: Option<String> = None;
     let mut elem_lang: Option<String> = None;
 
@@ -1407,7 +1306,7 @@ fn parse_text_construct(
 }
 
 /// Parse <person> element (author, contributor)
-fn parse_person(
+pub(super) fn parse_person(
     reader: &mut XmlReader<'_>,
     buf: &mut Vec<u8>,
     limits: &ParserLimits,
@@ -1453,7 +1352,7 @@ fn parse_person(
 }
 
 /// Whether a person element carried no name, email or URI at all.
-fn is_blank_person(person: &Person) -> bool {
+pub(super) fn is_blank_person(person: &Person) -> bool {
     person.name.as_deref().is_none_or(str::is_empty)
         && person.email.as_deref().is_none_or(str::is_empty)
         && person.uri.as_deref().is_none_or(str::is_empty)
@@ -1660,6 +1559,7 @@ impl SourceFields {
     fn push_link(&mut self, element: &BytesStart<'_>, limits: &ParserLimits) {
         if let Some(lnk) =
             Link::from_attributes(element.attributes().flatten(), limits.max_attribute_length)
+            && classify_url(&lnk.href) != SchemeClass::Unacceptable
         {
             // Track first alternate rel for link; fall back to first link seen.
             if lnk.rel.as_deref() == Some("alternate") && self.link.is_none() {

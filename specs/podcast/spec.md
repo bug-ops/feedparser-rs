@@ -49,8 +49,9 @@ THEN time_splits has two entries with recipients and remote_item respectively
 WHEN iTunes elements appear in RSS 2.0 or Atom THE SYSTEM SHALL populate `ItunesFeedMeta`
 (author, owner, categories with subcategory, explicit, image, keywords, type, complete,
 new-feed-url, subtitle, summary, block) and `ItunesEntryMeta` (title, author, duration,
-explicit, image, episode, season, episodeType, subtitle, summary). RSS 1.0 parses no iTunes
-elements. `categories` and `keywords` hold at most `max_tags` items; extra ones are dropped without
+explicit, image, episode, season, episodeType, subtitle, summary). RSS 1.0 items read the iTunes
+entry elements too, also written without a prefix ([[namespaces/spec]] FR-009); RSS 1.0 channels
+parse no iTunes elements. `categories` and `keywords` hold at most `max_tags` items; extra ones are dropped without
 `bozo`.
 Every nested `itunes:category` becomes a tag, in document order and within `max_tags`;
 `ItunesCategory.subcategory` holds the first nested one (#655). An `itunes:category` without
@@ -163,6 +164,21 @@ from it (trimmed); a blank `href` never replaces an earlier image. The enclosure
 
 **Priority**: must
 
+### FR-014
+
+WHEN a feed or item holds `itunes:keywords` THE SYSTEM SHALL also add each non-empty comma-separated
+term as a tag with scheme `http://www.itunes.com/` and no label, within `max_tags`, skipping a tag
+already present; the iTunes `keywords` list is unchanged (#706).
+
+**Priority**: must
+
+### FR-015
+
+WHEN a podcast number is not finite (`NaN`, infinity) THE SYSTEM SHALL ignore it, so results
+round-trip through `serde` (#707).
+
+**Priority**: should
+
 ## 4. Non-Functional Requirements
 
 ### NFR-REL-001
@@ -190,7 +206,7 @@ time_splits }`, `PodcastValueTimeSplit`, `PodcastChat { server, protocol, accoun
 ## 7. Success Criteria
 
 `test_podcast_namespace.rs`, `test_acceptance_podcast_ns.rs`, `test_podcast_stream_position.rs`,
-`test_itunes_category_limit.rs`, `test_655_itunes_category_nested.rs`, `test_660_itunes_category_depth.rs`, `test_631_atom_itunes_author.rs`, `test_635_entry_image.rs`, `test_nested_text_and_empty_values.rs`, parser unit tests and the binding tests pass.
+`test_itunes_category_limit.rs`, `test_655_itunes_category_nested.rs`, `test_660_itunes_category_depth.rs`, `test_631_atom_itunes_author.rs`, `test_635_entry_image.rs`, `test_nested_text_and_empty_values.rs`, `test_706_itunes_keywords_tags.rs`, parser unit tests and the binding tests pass.
 
 ## 8. Agent Boundaries
 

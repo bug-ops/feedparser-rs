@@ -36,6 +36,11 @@ related:
 - [x] T009: `parse_itunes_category` under the function limit (#592)
 - [x] T018: One depth rule for nested `itunes:category` (FR-001) (#660)
 
+## Plain-text parity
+
+- [x] T019: `itunes:keywords` as tags (FR-014) (#706)
+- [x] T020: Ignore non-finite podcast numbers (FR-015) (#707)
+
 ## See Also
 
 - [[MOC-specs]]

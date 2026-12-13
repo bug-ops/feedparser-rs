@@ -12,7 +12,7 @@ Drop-in replacement for Python's `feedparser` library, offering 10-100x performa
 
 - **Fast**: Written in Rust, 10-100x faster than Python feedparser
 - **Tolerant**: Handles malformed feeds with bozo flag (like feedparser)
-- **Sanitized by default**: HTML-bearing fields are sanitized against XSS unless explicitly disabled via `parseWithOptions`
+- **Sanitized by default**: values typed as HTML or XHTML are sanitized against XSS unless disabled via `parseWithOptions`; [`text/plain` values are returned raw](#html-sanitization-and-escaping)
 - **Multi-format**: RSS 0.9x/1.0/2.0, Atom 0.3/1.0, JSON Feed 1.0/1.1
 - **Entry images**: `entry.image` from `itunes:image` or the JSON Feed item `image`
 - **JSON Feed extensions**: `_`-prefixed custom objects (e.g. `_cast`) captured as `feed.jsonExtensions`/`entry.jsonExtensions`; authors (`Person`), attachments (`Enclosure`) and hubs (`Link`) carry their own `jsonExtensions`, sanitized the same way
@@ -60,6 +60,32 @@ console.log(feed.version);  // "rss20"
 ```
 
 `version` is one of these for RSS: `rss090` (Netscape RDF feeds only), `rss091n`, `rss091u`, `rss092`, `rss093`, `rss094`, `rss20` (also for any `2.x`) and `rss` (a missing `version` attribute, `0.90` on `<rss>`, or any other `version` value); RSS 1.0 reports `rss10`.
+
+## HTML Sanitization and Escaping
+
+Values typed `text/html` or `application/xhtml+xml` are sanitized by default.
+
+**Important:** Values typed `text/plain` are **not** sanitized or escaped. This covers values without markup, Atom text constructs without `type`, and JSON Feed `title`, `description` (the feed subtitle) and `summary`. Escape them before you render them as HTML:
+
+```javascript
+import { parse } from 'feedparser-rs';
+
+const escapeHtml = (s) =>
+  s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+const { feed } = parse(
+  '<feed xmlns="http://www.w3.org/2005/Atom"><title>&lt;script&gt;x&lt;/script&gt;</title></feed>'
+);
+const { type, value } = feed.titleDetail;
+const isHtml = type === 'text/html' || type === 'application/xhtml+xml';
+const safe = isHtml ? value : escapeHtml(value);
+```
+
+Also escape strings that have no `*Detail` companion, such as author names and tags. With `sanitizeHtml: false`, treat every value as untrusted.
+
+HTML that is too expensive to sanitize is returned as escaped text.
+
+**URL schemes:** `javascript:`, `data:` and other unacceptable schemes are blanked in every URL field, even with `sanitizeHtml: false`. `tel:` is allowed.
 
 ## HTTP Fetching
 

@@ -3,18 +3,21 @@
 //! Every member is deserialized through `deserialize_any`, so the whole document is
 //! validated exactly as a full [`Value`] deserialization would validate it (recursion
 //! limit, surrogates, number range), but only the parts that are read are stored.
-//! `serde::de::IgnoredAny` is not used because it skips those checks.
+//! `serde::de::IgnoredAny` skips those checks, so it is used only for a numeric item `id`,
+//! which is kept as written whatever its range.
 //!
 //! This is also where `max_text_length` applies to every copied string: free text is
 //! truncated, while identifiers, URLs, dates and types are dropped.
 
 use super::extensions::{Extensions, Memory, MemoryBudget};
-use super::{hub_url, is_json_extension_key, parse_item};
+use super::{hub_url, is_json_extension_key, link_member, parse_item};
 use crate::{
     ParserLimits, parser::common::entry_capacity_hint, types::Entry, util::text::truncate_to_length,
 };
 use serde::Deserialize;
-use serde::de::{DeserializeSeed, Deserializer, Error as _, MapAccess, SeqAccess, Visitor};
+use serde::de::{
+    DeserializeSeed, Deserializer, Error as _, IgnoredAny, MapAccess, SeqAccess, Visitor,
+};
 use serde_json::{Map, Value, value::RawValue};
 use std::fmt;
 
@@ -312,7 +315,7 @@ impl ArrayKind {
     fn accepts(self, element: &Value) -> bool {
         match self {
             Self::Tags => element.is_string(),
-            Self::Attachments => element.get("url").is_some_and(Value::is_string),
+            Self::Attachments => link_member(element, "url").is_some(),
             Self::Hubs => hub_url(element).is_some(),
             Self::Authors => element.is_object(),
         }
@@ -493,7 +496,8 @@ impl Field<'_> {
         let value = match literal.as_bytes().first() {
             // Capturing the raw text does not validate it, so each branch reads it again.
             Some(b'-' | b'0'..=b'9') => {
-                Walk(Skip).deserialize(&mut de)?;
+                // Not `Skip`, which converts the number and rejects one outside `f64`.
+                IgnoredAny::deserialize(&mut de)?;
                 if literal.len() > self.context.limits.max_text_length {
                     Value::Null
                 } else {
@@ -717,7 +721,6 @@ mod tests {
     #[test]
     fn an_item_id_is_validated_like_any_other_member() {
         for data in [
-            r#"{"items":[{"id":1e400}]}"#,
             r#"{"items":[{"id":"\ud800"}]}"#,
             r#"{"items":[{"id":[1e400]}]}"#,
         ] {

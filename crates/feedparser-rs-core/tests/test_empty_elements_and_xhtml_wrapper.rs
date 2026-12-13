@@ -1,7 +1,7 @@
 //! Regression tests for empty elements that discarded, added or blocked values (#619) and
 //! content around the `<div>` wrapper of an xhtml construct (#620).
 
-use feedparser_rs::{Entry, ParsedFeed, Result, parse};
+use feedparser_rs::{Entry, ParsedFeed, Result, TextType, parse};
 
 const NS: &str = r#"xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:creativeCommons="http://backend.userland.com/creativeCommonsRssModule""#;
 
@@ -140,7 +140,10 @@ fn empty_rss_channel_elements_keep_or_yield_to_values() -> Result<()> {
     assert_eq!(feed.title.as_deref(), Some("real"));
     let feed = rss("<title/><title></title><dc:title>real</dc:title>")?.feed;
     assert_eq!(feed.title.as_deref(), Some("real"));
-    assert!(feed.title_detail.is_none());
+    assert_eq!(
+        feed.title_detail.as_ref().map(|d| d.content_type),
+        Some(TextType::Text)
+    );
 
     let feed = rss(
         "<ttl>60</ttl><ttl></ttl><docs>d</docs><docs></docs><creativeCommons:license>l</creativeCommons:license><creativeCommons:license></creativeCommons:license>",
@@ -165,9 +168,15 @@ fn empty_rss_item_elements_keep_or_yield_to_values() -> Result<()> {
     let entry =
         rss_item("<title/><dc:title>t</dc:title><description/><dc:description>d</dc:description>")?;
     assert_eq!(entry.title.as_deref(), Some("t"));
-    assert!(entry.title_detail.is_none());
+    assert_eq!(
+        entry.title_detail.as_ref().map(|d| d.content_type),
+        Some(TextType::Text)
+    );
     assert_eq!(entry.summary.as_deref(), Some("d"));
-    assert!(entry.summary_detail.is_none());
+    assert_eq!(
+        entry.summary_detail.as_ref().map(|d| d.content_type),
+        Some(TextType::Text)
+    );
     Ok(())
 }
 

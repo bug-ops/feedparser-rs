@@ -2,7 +2,9 @@ use feedparser_rs::FeedMeta as CoreFeedMeta;
 use pyo3::IntoPyObjectExt;
 use pyo3::exceptions::{PyAttributeError, PyKeyError};
 use pyo3::prelude::*;
-use pyo3::types::PyDict;
+use pyo3::types::{PyDict, PyIterator};
+
+use crate::pickle::{ReducedState, decode, encode, restorer};
 
 use super::common::dict_get;
 use super::common::{
@@ -11,6 +13,7 @@ use super::common::{
 };
 use super::compat::feed_alias;
 use super::datetime::optional_datetime_to_struct_time;
+use super::dict::DictLike;
 use super::geo::geo_location_to_py_dict;
 use super::keys::FeedKey;
 use super::media::{PyMediaContent, PyMediaThumbnail, media_rating_to_py_dict};
@@ -36,8 +39,10 @@ impl PyFeedMeta {
     /// Builds a `PyFeedMeta`, eagerly converting `json_extensions` to a
     /// `Py<PyDict>` once (matching `PyParsedFeed::namespaces`) so the getter
     /// only needs to `clone_ref` rather than re-converting on every access.
-    pub fn from_core(py: Python<'_>, core: CoreFeedMeta) -> PyResult<Self> {
-        let json_extensions = json_extensions_to_py_dict(py, &core.json_extensions)?;
+    pub fn from_core(py: Python<'_>, mut core: CoreFeedMeta) -> PyResult<Self> {
+        // The dict replaces the core map, so pickling stores the extensions once.
+        let extensions = std::mem::take(&mut core.json_extensions);
+        let json_extensions = json_extensions_to_py_dict(py, &extensions)?;
         Ok(Self {
             inner: core,
             json_extensions,
@@ -478,29 +483,36 @@ impl PyFeedMeta {
 
     /// Returns a list of field names whose values are not None.
     fn keys(&self, py: Python<'_>) -> PyResult<Vec<&'static str>> {
-        let mut result = Vec::new();
-        for &key in FeedKey::LISTED {
-            if !self.value(py, key)?.is_none(py) {
-                result.push(key.as_str());
-            }
-        }
-        Ok(result)
+        self.field_names(py)
     }
 
     /// Returns a list of field values for all non-None fields.
     fn values(&self, py: Python<'_>) -> PyResult<Vec<Py<PyAny>>> {
-        let keys = self.keys(py)?;
-        keys.into_iter()
-            .map(|key| self.__getitem__(py, key))
-            .collect()
+        self.field_values(py)
     }
 
     /// Returns a list of `(key, value)` pairs for all non-None fields.
-    fn items(&self, py: Python<'_>) -> PyResult<Vec<(String, Py<PyAny>)>> {
-        let keys = self.keys(py)?;
-        keys.into_iter()
-            .map(|key| Ok((key.to_string(), self.__getitem__(py, key)?)))
-            .collect()
+    fn items(&self, py: Python<'_>) -> PyResult<Vec<(&'static str, Py<PyAny>)>> {
+        self.field_items(py)
+    }
+
+    fn __contains__(&self, key: &Bound<'_, PyAny>) -> bool {
+        self.has_field(key)
+    }
+
+    fn __iter__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyIterator>> {
+        self.iter_names(py)
+    }
+
+    fn __len__(&self, py: Python<'_>) -> PyResult<usize> {
+        Ok(self.field_names(py)?.len())
+    }
+
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<(Py<PyAny>, ReducedState)> {
+        Ok((
+            restorer(py, "_restore_feed")?,
+            (encode(&self.inner)?, self.json_extensions.clone_ref(py)),
+        ))
     }
 
     fn __repr__(&self) -> String {
@@ -541,4 +553,30 @@ impl PyFeedMeta {
         };
         value.ok_or_else(|| PyKeyError::new_err(format!("'{key}'")))
     }
+}
+
+impl DictLike for PyFeedMeta {
+    fn field_names(&self, py: Python<'_>) -> PyResult<Vec<&'static str>> {
+        let mut names = Vec::new();
+        for &key in FeedKey::LISTED {
+            if !self.value(py, key)?.is_none(py) {
+                names.push(key.as_str());
+            }
+        }
+        Ok(names)
+    }
+
+    fn lookup(&self, py: Python<'_>, key: &str) -> PyResult<Py<PyAny>> {
+        self.__getitem__(py, key)
+    }
+}
+
+/// Rebuilds an object from the state written by its `__reduce__`.
+#[pyfunction]
+#[pyo3(name = "_restore_feed")]
+pub fn restore_feed(state: &[u8], json_extensions: Py<PyDict>) -> PyResult<PyFeedMeta> {
+    Ok(PyFeedMeta {
+        inner: decode(state)?,
+        json_extensions,
+    })
 }

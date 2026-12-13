@@ -12,6 +12,7 @@ use std::collections::HashMap;
 
 /// Feed entry/item
 #[derive(Debug, Clone, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct Entry {
     /// Unique entry identifier (stored inline for IDs ≤24 bytes)
