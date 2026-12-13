@@ -8,7 +8,8 @@ use feedparser_rs::{ParseOptions, ParserLimits, parse, parse_with_limits, parse_
 
 const SCALE: usize = 8;
 const MAX_RATIO: u32 = 20;
-const NOISE_FLOOR: Duration = Duration::from_millis(100);
+// Above the jitter of a loaded runner, far below the quadratic times at these sizes.
+const NOISE_FLOOR: Duration = Duration::from_millis(400);
 
 fn fastest(input: &str, run: fn(&str)) -> Duration {
     (0..3)
@@ -70,10 +71,10 @@ macro_rules! linear {
 }
 
 linear! {
-    parse_bare_ampersands_in_paragraph_is_linear: repeated("<p>", "& "), 2_000;
-    parse_no_break_spaces_is_linear: repeated("<p>", "\u{a0} "), 2_000;
-    parse_left_guillemets_is_linear: repeated("<p>", "\u{ab} "), 2_000;
-    parse_copyright_signs_is_linear: repeated("<p>", "\u{a9}"), 2_000;
+    parse_bare_ampersands_in_paragraph_is_linear: repeated("<p>", "& "), 4_000;
+    parse_no_break_spaces_is_linear: repeated("<p>", "\u{a0} "), 4_000;
+    parse_left_guillemets_is_linear: repeated("<p>", "\u{ab} "), 4_000;
+    parse_copyright_signs_is_linear: repeated("<p>", "\u{a9}"), 4_000;
     parse_stray_end_tags_is_linear: blocks("", "</x>"), 40;
     parse_unknown_start_tags_is_linear: blocks("", "<x>"), 40;
     parse_ignored_tr_in_body_is_linear: blocks("<p>", "<tr>"), 40;
@@ -94,17 +95,17 @@ linear! {
     parse_comments_after_implicitly_closed_body_is_linear:
         blocks("<table><tbody><tr><td></tbody>", "<!---->"), 40;
     parse_ampersands_in_attribute_value_is_linear:
-        |n| format!("<a title=\"{}\">x</a>", "& ".repeat(n)), 2_000;
+        |n| format!("<a title=\"{}\">x</a>", "& ".repeat(n)), 4_000;
 }
 
 #[test]
 fn sanitize_html_bare_ampersands_is_linear() {
-    assert_linear(repeated("<p>", "& "), 2_000, through_sanitize_html);
+    assert_linear(repeated("<p>", "& "), 4_000, through_sanitize_html);
 }
 
 #[test]
 fn strip_tags_bare_ampersands_is_linear() {
-    assert_linear(repeated("<p>", "& "), 2_000, through_strip_tags);
+    assert_linear(repeated("<p>", "& "), 4_000, through_strip_tags);
 }
 
 #[test]
