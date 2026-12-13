@@ -2,7 +2,7 @@
 
 use feedparser_rs::{Entry, ParsedFeed, Result, parse};
 
-const NS: &str = r#"xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:media="http://search.yahoo.com/mrss/" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" xmlns:podcast="https://podcastindex.org/namespace/1.0" xmlns:georss="http://www.georss.org/georss" xmlns:geo="http://www.w3.org/2003/01/geo/wgs84_pos#" xmlns:slash="http://purl.org/rss/1.0/modules/slash/" xmlns:wfw="http://wellformedweb.org/CommentAPI/" xmlns:thr="http://purl.org/syndication/thread/1.0" xmlns:cc="http://creativecommons.org/ns#" xmlns:atom="http://www.w3.org/2005/Atom""#;
+const NS: &str = r#"xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:media="http://search.yahoo.com/mrss/" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" xmlns:podcast="https://podcastindex.org/namespace/1.0" xmlns:georss="http://www.georss.org/georss" xmlns:geo="http://www.w3.org/2003/01/geo/wgs84_pos#" xmlns:slash="http://purl.org/rss/1.0/modules/slash/" xmlns:wfw="http://wellformedweb.org/CommentAPI/" xmlns:thr="http://purl.org/syndication/thread/1.0" xmlns:cc="http://creativecommons.org/ns#" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:n-atom="http://www.w3.org/2005/Atom" xmlns:n-atom03="http://purl.org/atom/ns#" xmlns:n-dc="http://purl.org/dc/elements/1.1/" xmlns:n-content="http://purl.org/rss/1.0/modules/content/" xmlns:n-media="http://search.yahoo.com/mrss/" xmlns:n-itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" xmlns:n-podcast="https://podcastindex.org/namespace/1.0" xmlns:n-georss="http://www.georss.org/georss" xmlns:n-geo="http://www.w3.org/2003/01/geo/wgs84_pos#" xmlns:n-slash="http://purl.org/rss/1.0/modules/slash/" xmlns:n-wfw="http://wellformedweb.org/CommentAPI/" xmlns:n-thr="http://purl.org/syndication/thread/1.0" xmlns:n-cc="http://creativecommons.org/ns#" xmlns:n-ccm="http://backend.userland.com/creativeCommonsRssModule""#;
 
 fn entries(element: &str) -> Result<[Entry; 3]> {
     let documents = [
@@ -71,6 +71,38 @@ same! {
         |e| format!("{:?}", e.license);
     dispatch_atom_updated_matches: "<atom:updated>2026-01-02T03:04:05Z</atom:updated>",
         |e| format!("{:?}", e.updated);
+}
+
+// Prefixes nobody conventionally uses, so only the namespace URI can identify them.
+same! {
+    dispatch_uri_atom_matches: "<n-atom:updated>2026-01-02T03:04:05Z</n-atom:updated>",
+        |e| format!("{:?}", e.updated);
+    dispatch_uri_atom03_matches: "<n-atom03:updated>2026-01-02T03:04:05Z</n-atom03:updated>",
+        |e| format!("{:?}", e.updated);
+    dispatch_uri_dc_matches: "<n-dc:creator>N</n-dc:creator>",
+        |e| format!("{:?}{:?}", e.author, e.dc_creator);
+    dispatch_uri_content_matches: "<n-content:encoded>x</n-content:encoded>",
+        |e| format!("{:?}", e.content.iter().map(|c| c.value.as_str()).collect::<Vec<_>>());
+    dispatch_uri_itunes_matches: "<n-itunes:duration>10</n-itunes:duration>",
+        |e| format!("{:?}", e.itunes.as_ref().and_then(|i| i.duration.as_deref()));
+    dispatch_uri_georss_matches: "<n-georss:point>1 2</n-georss:point>",
+        |e| format!("{:?}", e.r#where);
+    dispatch_uri_geo_matches: "<n-geo:lat>1</n-geo:lat>",
+        |e| format!("{:?}", e.geo_lat);
+    dispatch_uri_slash_matches: "<n-slash:comments>3</n-slash:comments>",
+        |e| format!("{:?}", e.slash_comments);
+    dispatch_uri_wfw_matches: "<n-wfw:commentRss>http://a/c</n-wfw:commentRss>",
+        |e| format!("{:?}", e.wfw_comment_rss);
+    dispatch_uri_thr_matches: "<n-thr:total>3</n-thr:total>",
+        |e| format!("{:?}", e.thr_total);
+    dispatch_uri_cc_matches: "<n-cc:license>http://a/l</n-cc:license>",
+        |e| format!("{:?}{:?}", e.license, e.links.iter().filter(|l| l.rel.as_deref() == Some("license")).collect::<Vec<_>>());
+    dispatch_uri_ccm_matches: "<n-ccm:license>http://a/l</n-ccm:license>",
+        |e| format!("{:?}{:?}", e.license, e.links.iter().filter(|l| l.rel.as_deref() == Some("license")).collect::<Vec<_>>());
+    dispatch_uri_media_matches: "<n-media:thumbnail url=\"http://a/t\"/>",
+        |e| format!("{:?}", e.media_thumbnail);
+    dispatch_uri_podcast_matches: "<n-podcast:transcript url=\"http://a/t\" type=\"text/vtt\"/>",
+        |e| format!("{:?}", e.podcast_transcripts);
 }
 
 const RSS10_CORE_URIS: [&str; 2] = [
