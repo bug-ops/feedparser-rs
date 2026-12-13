@@ -1,6 +1,6 @@
 //! #714: a namespaced item element means the same thing in RSS 2.0, RSS 1.0 and Atom.
 
-use feedparser_rs::{Entry, Result, parse};
+use feedparser_rs::{Entry, ParsedFeed, Result, parse};
 
 const NS: &str = r#"xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:media="http://search.yahoo.com/mrss/" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" xmlns:podcast="https://podcastindex.org/namespace/1.0" xmlns:georss="http://www.georss.org/georss" xmlns:geo="http://www.w3.org/2003/01/geo/wgs84_pos#" xmlns:slash="http://purl.org/rss/1.0/modules/slash/" xmlns:wfw="http://wellformedweb.org/CommentAPI/" xmlns:thr="http://purl.org/syndication/thread/1.0" xmlns:cc="http://creativecommons.org/ns#" xmlns:atom="http://www.w3.org/2005/Atom""#;
 
@@ -71,4 +71,41 @@ same! {
         |e| format!("{:?}", e.license);
     dispatch_atom_updated_matches: "<atom:updated>2026-01-02T03:04:05Z</atom:updated>",
         |e| format!("{:?}", e.updated);
+}
+
+const RSS10_CORE_URIS: [&str; 2] = [
+    "http://purl.org/rss/1.0/",
+    "http://my.netscape.com/rdf/simple/0.9/",
+];
+
+/// An RSS 1.0 (or 0.90) document whose core elements all carry the `rss` prefix.
+fn prefixed_rss10(uri: &str) -> Result<ParsedFeed> {
+    parse(
+        format!(
+            "<rdf:RDF xmlns=\"{uri}\" xmlns:rss=\"{uri}\" xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rss:channel><rss:title>C</rss:title><rss:link>http://a/c</rss:link><rss:description>CD</rss:description></rss:channel><rss:item><rss:title>T</rss:title><rss:link>http://a/i</rss:link><rss:description>D</rss:description></rss:item></rdf:RDF>"
+        )
+        .as_bytes(),
+    )
+}
+
+#[test]
+fn parse_rss10_prefixed_item_elements_stay_core_fields() -> Result<()> {
+    for uri in RSS10_CORE_URIS {
+        let feed = prefixed_rss10(uri)?;
+        assert_eq!(feed.entries.len(), 1, "{uri}");
+        let item = &feed.entries[0];
+        let fields = [&item.title, &item.link, &item.summary].map(Option::as_deref);
+        assert_eq!(fields, [Some("T"), Some("http://a/i"), Some("D")], "{uri}");
+    }
+    Ok(())
+}
+
+#[test]
+fn parse_rss10_prefixed_channel_elements_stay_core_fields() -> Result<()> {
+    for uri in RSS10_CORE_URIS {
+        let meta = prefixed_rss10(uri)?.feed;
+        let fields = [&meta.title, &meta.link, &meta.subtitle].map(Option::as_deref);
+        assert_eq!(fields, [Some("C"), Some("http://a/c"), Some("CD")], "{uri}");
+    }
+    Ok(())
 }
