@@ -3,8 +3,8 @@
 
 use std::time::{Duration, Instant};
 
-use feedparser_rs::parse;
 use feedparser_rs::util::sanitize::{sanitize_html, strip_tags};
+use feedparser_rs::{ParseOptions, ParserLimits, parse, parse_with_limits, parse_with_options};
 
 const SCALE: usize = 8;
 const MAX_RATIO: u32 = 20;
@@ -123,4 +123,160 @@ fn sanitize_html_ordinary_markup_with_entities_is_not_downgraded() {
     let row = "<tr><td>&nbsp;a&nbsp;&amp;&nbsp;b&nbsp;</td></tr>";
     let out = sanitize_html(&format!("<table>{}</table>", row.repeat(500)));
     assert!(out.starts_with("<table><tbody><tr><td>&nbsp;a&nbsp;&amp;&nbsp;b"));
+}
+
+const AMPERSANDS_PER_ATTRIBUTE: usize = 1_000;
+
+/// A formatting element left open is cloned, attributes included, into every later paragraph.
+#[test]
+fn sanitize_html_cloned_formatting_attributes_are_not_amplified() {
+    let input = format!(
+        "<p><b title=\"{}\"></p>{}",
+        "&".repeat(AMPERSANDS_PER_ATTRIBUTE),
+        "<p>x</p>".repeat(200)
+    );
+    let out = sanitize_html(&input);
+    assert!(!out.contains('<'), "a tag survived");
+    assert!(
+        out.len() <= input.len() * 6,
+        "output of {} bytes",
+        out.len()
+    );
+}
+
+/// Shapes whose text html5ever merges into one node must fall back to escaped text.
+#[test]
+fn sanitize_html_merged_text_shapes_fall_back_to_escaped_text() {
+    let tail = |prefix: &str, separator: &str| blocks(prefix, separator)(320);
+    let shapes = [
+        repeated("<p>", "& ")(16_000),
+        repeated("<p>", "\u{a0} ")(16_000),
+        repeated("<p>", "\u{ab} ")(16_000),
+        repeated("<p>", "\u{a9}")(16_000),
+        tail("", "</x>"),
+        tail("<p>", "<tr>"),
+        tail("<p>", "<td>"),
+        tail("<table>", "<tr>"),
+        tail("<table>", "<!---->"),
+        tail("", "</>"),
+        tail("<table>", "</3>"),
+        tail("<table><tr><td></tr>", "<!---->"),
+        format!("<a title=\"{}\">x</a>", "& ".repeat(16_000)),
+    ];
+    for shape in shapes {
+        let out = sanitize_html(&shape);
+        let head: String = shape.chars().take(40).collect();
+        assert!(!out.contains('<'), "no fallback for {head:?}");
+    }
+}
+
+#[test]
+fn sanitize_html_under_budget_output_is_unchanged() {
+    let cases = [
+        (
+            "<p>Fish &amp; Chips&nbsp;\u{ab}x\u{bb} \u{a9}</p>",
+            "<p>Fish &amp; Chips&nbsp;\u{ab}x\u{bb} \u{a9}</p>",
+        ),
+        (
+            "<a href=\"http://a/?x=1&amp;y=2\">l &lt; r</a>",
+            "<a href=\"http://a/?x=1&amp;y=2\" rel=\"nofollow noopener noreferrer\">l &lt; r</a>",
+        ),
+        ("<p><b>a</p><p>b</p>", "<p><b>a</b></p><p><b>b</b></p>"),
+    ];
+    for (input, expected) in cases {
+        assert_eq!(sanitize_html(input), expected, "{input}");
+    }
+}
+
+fn description_items(count: usize, html: &str) -> String {
+    let item = format!("<item><description><![CDATA[{html}]]></description></item>");
+    format!(
+        "<rss version=\"2.0\"><channel>{}</channel></rss>",
+        item.repeat(count)
+    )
+}
+
+fn special_element_shape(ends: usize) -> String {
+    let run = format!("{}</span>", "\u{ab}".repeat(256));
+    format!("{}<div>{}", "<span>".repeat(99), run.repeat(ends))
+}
+
+fn assert_document_falls_back(count: usize, html: &str) {
+    let parsed = parse(description_items(count, html).as_bytes());
+    assert!(parsed.is_ok_and(|feed| {
+        feed.entries.len() == count
+            && feed
+                .entries
+                .iter()
+                .all(|e| e.summary.as_deref().is_some_and(|s| !s.contains('<')))
+    }));
+}
+
+#[test]
+fn parse_every_field_of_a_document_is_bounded() {
+    assert_document_falls_back(50, &repeated("<p>", "& ")(4_000));
+}
+
+fn assert_document_parses_within(count: usize, html: &str, limit: Duration) {
+    let xml = description_items(count, html);
+    let mut limits = ParserLimits::default();
+    limits.max_entries = count;
+    limits.max_feed_size_bytes = xml.len();
+    let start = Instant::now();
+    assert!(
+        parse_with_limits(xml.as_bytes(), limits).is_ok_and(|feed| feed.entries.len() == count)
+    );
+    let elapsed = start.elapsed();
+    assert!(elapsed < limit, "{elapsed:?}");
+}
+
+#[test]
+#[ignore = "32 MB document with a release-build bound; run with --release --run-ignored all"]
+fn parse_document_of_bare_ampersands_within_one_second() {
+    assert_document_parses_within(1_400, &"& ".repeat(11_500), Duration::from_secs(1));
+}
+
+#[test]
+#[ignore = "96 MB document with a release-build bound; run with --release --run-ignored all"]
+fn parse_document_of_blocked_end_tags_within_three_seconds() {
+    assert_document_parses_within(1_800, &special_element_shape(99), Duration::from_secs(3));
+}
+
+fn fixture_paths(dir: &std::path::Path) -> std::io::Result<Vec<std::path::PathBuf>> {
+    let mut paths = Vec::new();
+    for entry in std::fs::read_dir(dir)? {
+        let path = entry?.path();
+        if path.is_dir() {
+            paths.extend(fixture_paths(&path)?);
+        } else {
+            paths.push(path);
+        }
+    }
+    Ok(paths)
+}
+
+#[test]
+fn sanitize_html_fixture_markup_is_never_downgraded_to_escaped_text() -> std::io::Result<()> {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures");
+    let mut options = ParseOptions::default();
+    options.sanitize_html = false;
+    let mut checked = 0;
+    for path in fixture_paths(&root)? {
+        let Ok(feed) = parse_with_options(&std::fs::read(&path)?, &options) else {
+            continue;
+        };
+        let raw = feed.entries.iter().flat_map(|e| {
+            e.content
+                .iter()
+                .map(|c| c.value.as_str())
+                .chain(e.summary.as_deref())
+        });
+        for value in raw.filter(|v| v.contains("</") && !v.contains("&lt;/")) {
+            let out = sanitize_html(value);
+            assert!(!out.contains("&lt;/"), "{}: {value}", path.display());
+            checked += 1;
+        }
+    }
+    assert!(checked > 0, "no markup found in the fixtures");
+    Ok(())
 }
