@@ -57,3 +57,54 @@ def test_url_longer_than_limit_is_not_rejected_by_size_check() -> None:
 def test_parse_str_with_lone_surrogate_raises_unicode_error() -> None:
     with pytest.raises(UnicodeEncodeError):
         feedparser_rs.parse("<rss>\udcff</rss>")
+
+
+def test_oversized_read_chunk_is_rejected_before_it_is_converted():
+    class Huge:
+        def read(self, size=-1):
+            return "\ud800" * 100  # converting it would raise UnicodeEncodeError instead
+
+    limits = feedparser_rs.ParserLimits(max_feed_size_bytes=16)
+    with pytest.raises(ValueError, match="exceeds maximum"):
+        feedparser_rs.parse_with_limits(Huge(), limits=limits)
+
+
+class SizelessReader:
+    def __init__(self, data):
+        self.data = data
+
+    def read(self):
+        return self.data  # the same document on every call, so it must be called once
+
+
+def test_read_without_size_argument_is_read_once():
+    xml = "<rss version='2.0'><channel><title>T</title></channel></rss>"
+    assert feedparser_rs.parse(SizelessReader(xml)).feed.title == "T"
+    assert feedparser_rs.parse(SizelessReader(xml.encode())).feed.title == "T"
+
+
+def test_read_without_size_argument_keeps_the_size_limit():
+    limits = feedparser_rs.ParserLimits(max_feed_size_bytes=16)
+    with pytest.raises(ValueError, match="exceeds maximum"):
+        feedparser_rs.parse_with_limits(SizelessReader(b"x" * 17), limits=limits)
+
+
+class RaisingSizeRequired:
+    def read(self, size):
+        raise TypeError("broken inside read")
+
+
+class RaisingSizeOptional:
+    def read(self, size=-1):
+        raise TypeError("broken inside read")
+
+
+class RaisingSizeless:
+    def read(self):
+        raise TypeError("broken inside read")
+
+
+@pytest.mark.parametrize("source", [RaisingSizeRequired, RaisingSizeOptional, RaisingSizeless])
+def test_type_error_raised_inside_read_is_kept(source):
+    with pytest.raises(TypeError, match="broken inside read"):
+        feedparser_rs.parse(source())

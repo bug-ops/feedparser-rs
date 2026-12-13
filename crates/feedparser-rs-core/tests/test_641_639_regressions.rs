@@ -1,6 +1,10 @@
 //! Regressions found after #639/#641: unclosed elements beyond the nesting cap and a blank
 //! `itunes:image` after a valid one.
 
+#[expect(
+    dead_code,
+    reason = "shared test helpers; this test binary uses a subset"
+)]
 mod common;
 
 use common::{atom, entry, item, rss};

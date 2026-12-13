@@ -240,11 +240,6 @@ pub fn parse(source: Either<Buffer, String>) -> Result<ParsedFeed> {
 /// # Errors
 ///
 /// Returns error if input exceeds size limit or parsing fails catastrophically
-// `allow`, not `expect`: `#[napi]` copies the attribute and the copy is never fulfilled.
-#[allow(
-    clippy::needless_pass_by_value,
-    reason = "napi FFI boundary: JS values cannot be bound by reference"
-)]
 #[napi]
 pub fn parse_with_options(
     source: Either<Buffer, String>,
@@ -269,9 +264,9 @@ pub fn parse_with_options(
     }
 
     // A string is already decoded, so its declared encoding must not be applied.
-    let parsed = match &source {
+    let parsed = match source {
         Either::A(buf) => core::parse_with_options(buf.as_ref(), &core_options),
-        Either::B(s) => core::parse_str_with_options(s, &core_options),
+        Either::B(s) => core::parse_str_with_options(&s, &core_options),
     }
     .map_err(convert_feed_error)?;
 
@@ -287,19 +282,12 @@ pub fn parse_with_options(
 /// # Returns
 ///
 /// Feed version string (e.g., "rss20", "atom10")
-// `allow`, not `expect`: `#[napi]` copies the attribute and the copy is never fulfilled.
-#[allow(
-    clippy::needless_pass_by_value,
-    reason = "napi FFI boundary: JS values cannot be bound by reference"
-)]
 #[napi]
 pub fn detect_format(source: Either<Buffer, String>) -> String {
-    let bytes: &[u8] = match &source {
-        Either::A(buf) => buf.as_ref(),
-        Either::B(s) => s.as_bytes(),
+    let version = match source {
+        Either::A(buf) => core::detect_format(buf.as_ref()),
+        Either::B(s) => core::detect_format(s.as_bytes()),
     };
-
-    let version = core::detect_format(bytes);
 
     version.to_string()
 }
@@ -359,11 +347,6 @@ pub fn detect_format(source: Either<Buffer, String>) -> String {
 ///   console.log("Feed not modified, use cached version");
 /// }
 /// ```
-// `allow`, not `expect`: `#[napi]` copies the attribute and the copy is never fulfilled.
-#[allow(
-    clippy::needless_pass_by_value,
-    reason = "napi FFI boundary: JS values cannot be bound by reference"
-)]
 #[cfg(feature = "http")]
 #[napi(ts_return_type = "Promise<ParsedFeed>")]
 pub fn parse_url(
@@ -399,11 +382,6 @@ pub fn parse_url(
 ///   { limits: { maxFeedSizeBytes: 10485760 } } // 10MB
 /// );
 /// ```
-// `allow`, not `expect`: `#[napi]` copies the attribute and the copy is never fulfilled.
-#[allow(
-    clippy::needless_pass_by_value,
-    reason = "napi FFI boundary: JS values cannot be bound by reference"
-)]
 #[cfg(feature = "http")]
 #[napi(ts_return_type = "Promise<ParsedFeed>")]
 pub fn parse_url_with_options(

@@ -10,8 +10,8 @@ use quick_xml::events::{BytesStart, Event};
 use super::{
     common::{
         ElementForm, LimitedCollectionExt, build_media_content, build_media_thumbnail, check_depth,
-        collect_attributes, find_attribute, is_media_tag, read_item_text, read_prose, read_text,
-        skip_element,
+        collect_attributes, find_attribute, guessed_construct, is_media_tag, read_item_text,
+        read_prose, read_text, skip_element,
     },
     context::{EntryCtx, XmlCtx},
 };
@@ -19,7 +19,7 @@ use crate::{
     ParserLimits,
     error::Result,
     namespace::media_rss,
-    types::{Entry, FeedMeta, MediaCopyright, MediaCredit, TextConstruct},
+    types::{Entry, FeedMeta, MediaCopyright, MediaCredit, TextConstruct, TextType},
 };
 
 /// Parse one `media:*` element at item (RSS) or entry (Atom) level.
@@ -201,9 +201,12 @@ fn store_media_text(
         return;
     }
     if fallback.as_deref().is_none_or(str::is_empty) {
-        *fallback = Some(text.clone());
-        // A detail left behind would describe a value that it no longer matches.
-        *fallback_detail = None;
+        let mut detail = guessed_construct(text.clone());
+        if !is_plain {
+            detail.content_type = TextType::Html;
+        }
+        *fallback = Some(detail.value.clone());
+        *fallback_detail = Some(detail);
     }
     if is_plain {
         *own = Some(text);

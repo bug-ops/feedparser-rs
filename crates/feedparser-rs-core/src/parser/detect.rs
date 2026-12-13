@@ -119,12 +119,32 @@ impl Detected {
     }
 }
 
+/// The result of detection, with where to start parsing a damaged document.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Detection {
+    pub detected: Detected,
+    /// Offset of the root element of a document whose prolog is damaged; parse from
+    /// there and set bozo. `None` for a document to parse as it is.
+    pub resync_at: Option<usize>,
+}
+
+impl Detection {
+    const fn intact(detected: Detected) -> Self {
+        Self {
+            detected,
+            resync_at: None,
+        }
+    }
+}
+
 /// Auto-detect feed format from raw data
 ///
 /// Examines the input data to determine the feed format by analyzing:
 /// 1. Whether it's JSON (starts with `{`) → JSON Feed, from the top-level `version`,
 ///    or from the members `feed_url`, or `items` with `title` or `home_page_url`
 /// 2. Root XML element name and attributes → RSS or Atom
+///
+/// A damaged XML declaration, or markup before the root element, does not hide it.
 ///
 /// Detection only routes; it does not validate. Truncated or malformed input that
 /// announces a known version is reported as that version, and parsing it sets `bozo`.
@@ -151,13 +171,14 @@ impl Detected {
 /// ```
 #[must_use]
 pub fn detect_format(data: &[u8]) -> FeedVersion {
-    detect(data).version()
+    detect_document(data).detected.version()
 }
 
-/// [`detect_format`] keeping the root kind, so the caller can pick a parser.
-pub(super) fn detect(data: &[u8]) -> Detected {
+/// [`detect_format`] keeping the root kind, so the caller can pick a parser, and
+/// locating the root element behind a damaged prolog.
+pub(super) fn detect_document(data: &[u8]) -> Detection {
     if data.trim_ascii_start().starts_with(b"{") {
-        detect_json_feed(data)
+        Detection::intact(detect_json_feed(data))
     } else {
         detect_xml(data)
     }
@@ -254,28 +275,124 @@ fn has_netscape_rss091_doctype(data: &[u8]) -> bool {
 }
 
 /// Routes an XML document by its root element.
-fn detect_xml(data: &[u8]) -> Detected {
+///
+/// When the document does not start with a feed root that can be read, the first feed
+/// root found anywhere in it is used.
+fn detect_xml(data: &[u8]) -> Detection {
+    match read_root(data) {
+        Some(detected @ (Detected::Rss(_) | Detected::Rdf(_) | Detected::Atom(_))) => {
+            Detection::intact(detected)
+        }
+        _ => find_feed_root(data)
+            .and_then(|at| {
+                let detected = read_root(&data[at..])?;
+                (!matches!(detected, Detected::Unrecognized)).then_some(Detection {
+                    detected: with_document_doctype(detected, data),
+                    resync_at: Some(at),
+                })
+            })
+            .unwrap_or(Detection::intact(Detected::Unrecognized)),
+    }
+}
+
+/// The verdict on the first element of `data`, `None` if none can be read.
+fn read_root(data: &[u8]) -> Option<Detected> {
     let mut reader = Reader::from_reader(data);
     reader.config_mut().trim_text(true);
 
     let mut buf = Vec::new();
 
-    // Read events until we find the root element
     loop {
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(e) | Event::Empty(e)) => {
-                return match e.local_name().as_ref() {
+                return Some(match e.local_name().as_ref() {
                     "rss" => Detected::Rss(rss_dialect(&e, data)),
                     "rdf:RDF" | "RDF" => Detected::Rdf(rdf_dialect(&e)),
                     "feed" => Detected::Atom(atom_dialect(&e)),
                     _ => Detected::Unrecognized,
-                };
+                });
             }
-            Ok(Event::Eof) | Err(_) => return Detected::Unrecognized,
+            Ok(Event::Eof) | Err(_) => return None,
             _ => {}
         }
         buf.clear();
     }
+}
+
+/// The Netscape doctype precedes the root, so it is looked for in the whole document.
+fn with_document_doctype(detected: Detected, data: &[u8]) -> Detected {
+    match detected {
+        Detected::Rss(RssDialect::V091Userland) if has_netscape_rss091_doctype(data) => {
+            Detected::Rss(RssDialect::V091Netscape)
+        }
+        other => other,
+    }
+}
+
+/// HTML elements that never have content, so their start tags open no level.
+const VOID_ELEMENTS: [&[u8]; 14] = [
+    b"area", b"base", b"br", b"col", b"embed", b"hr", b"img", b"input", b"link", b"meta", b"param",
+    b"source", b"track", b"wbr",
+];
+
+/// Offset of the first `<rss`, `<feed`, `<RDF` or `<prefix:RDF` start tag that is not
+/// inside another element, a comment or a CDATA section.
+///
+/// Markup before a feed (such as a server warning) closes what it opens, whereas a page
+/// that merely quotes a feed nests it, so only a candidate at depth 0 is a root.
+fn find_feed_root(data: &[u8]) -> Option<usize> {
+    let mut at = 0;
+    let mut depth: usize = 0;
+    loop {
+        at += data.get(at..)?.iter().position(|&b| b == b'<')?;
+        let tag = &data[at + 1..];
+        let section = [(&b"!--"[..], &b"-->"[..]), (&b"![CDATA["[..], &b"]]>"[..])]
+            .into_iter()
+            .find_map(|(open, close)| Some((open.len(), tag.strip_prefix(open)?, close)));
+        if let Some((open, body, close)) = section {
+            // An unterminated section holds the rest of the input; searching it again
+            // from each `<` inside would be quadratic.
+            let end = find(body, close)?;
+            at += 1 + open + end + close.len();
+            continue;
+        }
+        if tag.starts_with(b"/") {
+            depth = depth.saturating_sub(1);
+        } else if tag.first().is_some_and(u8::is_ascii_alphabetic) {
+            let name_end = tag
+                .iter()
+                .position(|&b| b.is_ascii_whitespace() || matches!(b, b'>' | b'/' | b'<'))?;
+            let name = &tag[..name_end];
+            let is_root = matches!(name, b"rss" | b"feed")
+                || name.rsplit(|&b| b == b':').next() == Some(b"RDF");
+            if depth == 0 && is_root && tag[name_end] != b'<' {
+                return Some(at);
+            }
+            let tag_end = tag.iter().position(|&b| matches!(b, b'>' | b'<'))?;
+            let closed = tag[tag_end] == b'>' && tag[..tag_end].ends_with(b"/");
+            if !closed && !VOID_ELEMENTS.iter().any(|v| name.eq_ignore_ascii_case(v)) {
+                depth += 1;
+                // Script and style content is not markup.
+                if name.eq_ignore_ascii_case(b"script") || name.eq_ignore_ascii_case(b"style") {
+                    at += 1 + find_end_tag(tag, name)?;
+                    continue;
+                }
+            }
+        }
+        at += 1;
+    }
+}
+
+fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack.windows(needle.len()).position(|w| w == needle)
+}
+
+/// Offset of `</name`, ignoring the case of `name`.
+fn find_end_tag(haystack: &[u8], name: &[u8]) -> Option<usize> {
+    haystack.windows(name.len() + 2).position(|w| {
+        w.strip_prefix(b"</")
+            .is_some_and(|found| found.eq_ignore_ascii_case(name))
+    })
 }
 
 fn attribute<'a>(element: &'a BytesStart<'_>, key: &str) -> Option<Cow<'a, str>> {
@@ -427,6 +544,41 @@ mod tests {
     fn test_detect_whitespace_before_xml() {
         let xml = b"  \n  <?xml version=\"1.0\"?><rss version=\"2.0\"></rss>";
         assert_eq!(detect_format(xml), FeedVersion::Rss20);
+    }
+
+    #[test]
+    fn test_damaged_prolog_locates_the_root() {
+        let xml = b"<br />\n<!-- <feed> -->\n<rss version=\"2.0\"></rss>";
+        let detection = detect_document(xml);
+        assert_eq!(detection.detected.version(), FeedVersion::Rss20);
+        assert_eq!(detection.resync_at, Some(23));
+    }
+
+    #[test]
+    fn test_feed_quoted_in_a_page_is_not_a_root() {
+        for page in [
+            r#"<html><body><pre><rss version="2.0"></pre></body></html>"#,
+            r#"<html><head><script>var s = "</p><feed>";</script></head></html>"#,
+            r"<!DOCTYPE html><html><br><div><rdf:RDF></div></html>",
+        ] {
+            assert_eq!(
+                detect_format(page.as_bytes()),
+                FeedVersion::Unknown,
+                "{page}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_warnings_before_a_feed_are_skipped() {
+        let xml = b"<br>\n<b>Warning</b>: x<br />\n<rss version=\"2.0\"></rss>";
+        assert_eq!(detect_format(xml), FeedVersion::Rss20);
+    }
+
+    #[test]
+    fn test_intact_document_needs_no_resync() {
+        let detection = detect_document(b"<?xml version=\"1.0\"?><rss></rss>");
+        assert!(detection.resync_at.is_none());
     }
 
     #[test]

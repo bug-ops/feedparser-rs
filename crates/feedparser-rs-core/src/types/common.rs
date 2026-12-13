@@ -429,6 +429,7 @@ impl PartialEq<String> for Email {
 
 /// Link in feed or entry
 #[derive(Debug, Clone, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct Link {
     /// Link URL
@@ -543,6 +544,7 @@ impl Link {
 
 /// Person (author, contributor, etc.)
 #[derive(Debug, Clone, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct Person {
     /// Person's name (stored inline for names ≤24 bytes)
@@ -600,6 +602,7 @@ impl Person {
 
 /// Tag/category
 #[derive(Debug, Clone)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct Tag {
     /// Tag term/label (stored inline for terms ≤24 bytes)
@@ -624,6 +627,7 @@ impl Tag {
 
 /// RSS 2.0 `<cloud>` element — subscription endpoint for updates
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct Cloud {
     /// Domain of the cloud server
@@ -640,6 +644,7 @@ pub struct Cloud {
 
 /// RSS 2.0 `<textInput>` element — text input form associated with the channel
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct TextInput {
     /// Title of the Submit button in the text input area
@@ -654,6 +659,7 @@ pub struct TextInput {
 
 /// Image metadata
 #[derive(Debug, Clone)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct Image {
     /// Image URL
@@ -696,6 +702,7 @@ impl Image {
 
 /// Enclosure (attached media file)
 #[derive(Debug, Clone, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct Enclosure {
     /// Enclosure URL
@@ -737,6 +744,7 @@ impl Enclosure {
 
 /// Content block
 #[derive(Debug, Clone)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct Content {
     /// Content body
@@ -779,6 +787,7 @@ impl Content {
 
 /// Text construct type (Atom-style)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[expect(
     clippy::exhaustive_enums,
     reason = "the text types are fixed by the Atom RFC 4287 and matched exhaustively by callers"
@@ -825,6 +834,7 @@ impl TextType {
 
 /// Text construct with metadata
 #[derive(Debug, Clone)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct TextConstruct {
     /// Text content
@@ -871,6 +881,7 @@ impl TextConstruct {
 
 /// Generator metadata
 #[derive(Debug, Clone)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct Generator {
     /// Generator name (text content of the `<generator>` element)
@@ -904,6 +915,7 @@ impl Generator {
 
 /// Source reference (for entries)
 #[derive(Debug, Clone, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct Source {
     /// Source title
@@ -934,6 +946,7 @@ pub struct Source {
 
 /// Media RSS thumbnail
 #[derive(Debug, Clone)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct MediaThumbnail {
     /// Thumbnail URL
@@ -977,6 +990,7 @@ impl MediaThumbnail {
 
 /// Media RSS content
 #[derive(Debug, Clone)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct MediaContent {
     /// Media URL
@@ -1054,6 +1068,7 @@ impl MediaContent {
 /// Describes the permissible audience for the media content.
 /// Commonly uses the MPAA or urn:simple rating schemes.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct MediaRating {
     /// Rating scheme URI (scheme attribute), e.g. "urn:simple", "urn:mpaa"
@@ -1338,6 +1353,7 @@ impl ParseFrom<&Value> for Enclosure {
 
 /// Media RSS credit element (media:credit)
 #[derive(Debug, Clone, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct MediaCredit {
     /// Credit role (e.g., "author", "producer")
@@ -1350,6 +1366,7 @@ pub struct MediaCredit {
 
 /// Media RSS copyright element (media:copyright)
 #[derive(Debug, Clone, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct MediaCopyright {
     /// Copyright URL

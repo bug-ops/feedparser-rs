@@ -19,6 +19,7 @@ use super::common::{MimeType, SmallString, Url};
 /// assert_eq!(reply.ref_.as_deref(), Some("tag:example.com,2024:post/1"));
 /// ```
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct InReplyTo {
     /// IRI of the entry being replied to (ref attribute)

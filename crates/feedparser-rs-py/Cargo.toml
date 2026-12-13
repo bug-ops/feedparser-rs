@@ -16,10 +16,11 @@ crate-type = ["cdylib"]
 doc = false
 
 [dependencies]
-feedparser-rs = { path = "../feedparser-rs-core" }
+feedparser-rs = { path = "../feedparser-rs-core", features = ["serde"] }
 jiff = { workspace = true, features = ["std"] }
 pyo3 = { workspace = true, features = ["abi3-py311"] }
-serde_json = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true, features = ["float_roundtrip"] }
 
 [features]
 default = ["http"]

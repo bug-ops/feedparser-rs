@@ -13,9 +13,9 @@ use crate::{
     },
     types::{
         Entry, FeedMeta, FeedVersion, ItunesEntryMeta, ItunesFeedMeta, MediaContent,
-        MediaThumbnail, ParsedFeed, Person, PodcastMeta, TextType,
+        MediaThumbnail, ParsedFeed, Person, PodcastMeta, Tag, TextConstruct, TextType,
     },
-    util::text::truncate_to_length,
+    util::{sanitize::has_markup_signal, text::truncate_to_length},
 };
 use quick_xml::events::{BytesRef, BytesStart, BytesText, Event, attributes::Attribute};
 use std::{borrow::Cow, collections::HashMap, ops::Range};
@@ -249,32 +249,6 @@ pub fn is_syn_tag(name: &[u8]) -> Option<&str> {
 #[inline]
 pub fn is_media_tag<'a>(name: &'a [u8], namespaces: &HashMap<String, String>) -> Option<&'a str> {
     match_ns_tag_by_uri(name, b"media:", ns_uris::MEDIA, namespaces)
-}
-
-/// Check if element is a Slash namespaced tag
-///
-/// # Examples
-///
-/// ```ignore
-/// assert_eq!(is_slash_tag(b"slash:comments"), Some("comments"));
-/// assert_eq!(is_slash_tag(b"dc:creator"), None);
-/// ```
-#[inline]
-pub fn is_slash_tag(name: &[u8]) -> Option<&str> {
-    extract_ns_local_name(name, b"slash:")
-}
-
-/// Check if element is a WFW namespaced tag
-///
-/// # Examples
-///
-/// ```ignore
-/// assert_eq!(is_wfw_tag(b"wfw:commentRss"), Some("commentRss"));
-/// assert_eq!(is_wfw_tag(b"dc:creator"), None);
-/// ```
-#[inline]
-pub fn is_wfw_tag(name: &[u8]) -> Option<&str> {
-    extract_ns_local_name(name, b"wfw:")
 }
 
 /// Check if element is a `GeoRSS` namespaced tag
@@ -607,6 +581,17 @@ impl Prose {
         match self {
             Self::Text(value) | Self::Markup(value) => value,
         }
+    }
+
+    /// The value with a type guessed for a field that declares none: text without
+    /// markup is plain text, markup in a string is HTML, child elements are XHTML.
+    pub fn typed_guessed(self) -> (String, TextType) {
+        let declared = if has_markup_signal(self.as_str()) {
+            TextType::Html
+        } else {
+            TextType::Text
+        };
+        self.typed(declared)
     }
 
     /// The value with its type: markup is xhtml, whatever type the feed declared.
@@ -1646,6 +1631,27 @@ pub fn read_item_prose(xml: &mut XmlCtx, form: ElementForm) -> Prose {
         return Prose::Text(String::new());
     }
     read_prose(xml.reader, xml.buf, xml.limits)
+}
+
+/// The construct of a value whose element declares no type.
+pub fn guessed_construct(value: String) -> TextConstruct {
+    let (value, content_type) = Prose::Text(value).typed_guessed();
+    TextConstruct {
+        value,
+        content_type,
+        language: None,
+        base: None,
+    }
+}
+
+/// Appends `tag` unless one with the same term, scheme and label exists.
+pub fn push_tag(tags: &mut Vec<Tag>, tag: Tag, max_tags: usize) {
+    let known = tags
+        .iter()
+        .any(|t| t.term == tag.term && t.scheme == tag.scheme && t.label == tag.label);
+    if !known {
+        tags.try_push_limited(tag, max_tags);
+    }
 }
 
 /// Get or create the feed-level iTunes metadata block.

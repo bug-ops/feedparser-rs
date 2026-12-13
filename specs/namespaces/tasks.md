@@ -31,6 +31,11 @@ related:
 
 - [x] T007: Count limit for GeoRSS and GML points (FR-004) (#596)
 
+## Plain-text parity
+
+- [x] T014: Shared item namespace dispatch for the three XML formats (FR-009) (#714, #697)
+- [x] T015: RSS 1.0 `xml:base` links and prefixed RSS 0.90 channel elements (FR-010, FR-011) (#714)
+
 ## See Also
 
 - [[MOC-specs]]

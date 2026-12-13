@@ -1,5 +1,9 @@
 //! #631: Atom feed-level `itunes:owner` / `itunes:author` promotion matches RSS 2.0.
 
+#[expect(
+    dead_code,
+    reason = "shared test helpers; this test binary uses a subset"
+)]
 mod common;
 
 use common::{atom, rss};

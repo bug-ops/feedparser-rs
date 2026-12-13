@@ -2,6 +2,7 @@ use std::fmt;
 
 /// Feed format version
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub enum FeedVersion {
     /// RSS 0.90 (Netscape RDF root only; `<rss version="0.90">` is `RssUnknown`)

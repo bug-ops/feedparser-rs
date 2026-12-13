@@ -17,7 +17,7 @@
 
 use std::borrow::Cow;
 
-use encoding_rs::{Encoding, REPLACEMENT, UTF_8, UTF_16BE, UTF_16LE};
+use encoding_rs::{Encoding, MACINTOSH, REPLACEMENT, UTF_8, UTF_16BE, UTF_16LE};
 
 /// How faithfully a document was decoded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -94,6 +94,15 @@ const fn utf32_markup(data: &[u8]) -> Option<(Utf32Order, &[u8])> {
     match data {
         [b'<', 0, 0, 0, ..] => Some((Utf32Order::Le, data)),
         [0, 0, 0, b'<', ..] => Some((Utf32Order::Be, data)),
+        _ => None,
+    }
+}
+
+/// Recognizes BOM-less UTF-16 by a leading `<?` (XML 1.0, appendix F).
+const fn utf16_markup(data: &[u8]) -> Option<&'static Encoding> {
+    match data {
+        [b'<', 0, b'?', 0, ..] => Some(UTF_16LE),
+        [0, b'<', 0, b'?', ..] => Some(UTF_16BE),
         _ => None,
     }
 }
@@ -225,6 +234,7 @@ fn candidate_encoding(data: &[u8], content_type: Option<&str>) -> &'static Encod
 
     Encoding::for_bom(data)
         .map(|(encoding, _)| encoding)
+        .or_else(|| utf16_markup(data))
         .or_else(|| {
             content_type
                 // JSON is UTF-8 by definition (RFC 8259), so a header charset is noise.
@@ -336,6 +346,10 @@ fn xml_declaration_encoding(data: &[u8]) -> Option<&'static Encoding> {
 /// Resolve an encoding label, ignoring case and surrounding whitespace
 fn label_encoding(label: &str) -> Option<&'static Encoding> {
     let normalized = label.trim().to_lowercase();
+    // Python codec names that the WHATWG registry does not list.
+    if matches!(normalized.as_str(), "macroman" | "mac_roman" | "mac-roman") {
+        return Some(MACINTOSH);
+    }
     Encoding::for_label(normalized.as_bytes())
 }
 

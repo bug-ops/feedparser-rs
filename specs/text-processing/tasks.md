@@ -33,6 +33,12 @@ related:
 
 - [x] T011: Sniff UTF-32 without a byte order mark (FR-001) (#590)
 
+## Plain-text parity
+
+- [x] T015: Type untyped values by their content (FR-011) (#694)
+- [x] T016: Accept a colon offset after a space (FR-003) (#699)
+- [x] T017: BOM-less UTF-16 and the Mac Roman aliases (FR-001) (#704)
+
 ## Open
 
 (none)

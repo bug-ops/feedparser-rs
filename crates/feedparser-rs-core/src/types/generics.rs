@@ -31,6 +31,7 @@ use std::fmt::Debug;
 /// assert_eq!(title.detail(), Some(&"extra info"));
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct DetailedField<V, D> {
     value: V,
     detail: Option<D>,

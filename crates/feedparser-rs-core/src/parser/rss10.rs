@@ -12,26 +12,28 @@ use std::collections::HashMap;
 use crate::{
     ParseOptions, ParserLimits,
     error::{FeedError, Result},
-    namespace::{dublin_core, georss, namespaces as ns_uris, syndication, threading},
-    types::{Entry, FeedVersion, Image, ParsedFeed, TextConstruct, TextType},
-    util::base_url::BaseUrlContext,
+    namespace::{dublin_core, georss, syndication},
+    types::{Entry, FeedVersion, Image, Link, ParsedFeed, TextConstruct},
+    util::{
+        base_url::BaseUrlContext,
+        url_scheme::{SchemeClass, classify as classify_url},
+    },
 };
 use quick_xml::events::{BytesStart, Event};
 
 use super::common::{
-    EVENT_BUFFER_CAPACITY, ElementForm, LimitedCollectionExt, Prose, admit_or_skip_entry,
+    EVENT_BUFFER_CAPACITY, ElementForm, MALFORMED_ATTRIBUTES_ERROR, Prose, admit_or_skip_entry,
     attribute_value, check_depth, collect_attributes, entry_capacity_hint, extract_namespaces,
     extract_xml_base, extract_xml_lang, init_feed, is_dc_tag, is_geo_coordinate, is_geo_tag,
-    is_georss_tag, is_media_tag, is_syn_tag, is_thr_tag, keeps_earlier_value, open_tag,
-    parse_georss_where, read_child_event, read_dc_text, read_prose, read_text, skip_element,
-    skip_to_end_qualified,
+    is_georss_tag, is_media_tag, is_syn_tag, keeps_earlier_value, open_tag, parse_georss_where,
+    read_child_event, read_dc_text, read_prose, read_text, skip_element, skip_to_end_qualified,
 };
 use super::context::{
-    EntryCtx, ImpliedEnds, ItemName, ItemScope, Resync, XmlCtx, XmlReader, names_item,
-    parse_with_implied_ends,
+    EntryCtx, ImpliedEnds, ItemName, ItemScope, Resync, XmlCtx, XmlReader, parse_with_implied_ends,
 };
+use super::item_ns::{ItemFormat, RssItem, classify, core_name, dispatch_item_namespace};
 use super::media::parse_feed_media;
-use super::rss::{handle_channel_podcast, handle_item_podcast, parse_item_ns_text};
+use super::rss::{finish_rss_entry, handle_channel_podcast, parse_item_enclosure};
 
 /// Per-RDF-root parse context: XML plumbing plus the mutable xml:base/xml:lang
 /// state that `handle_rdf_root` populates from the `<rdf:RDF>` root element.
@@ -128,11 +130,6 @@ const ITEM_NAMESPACES: &[&str] = &[
     "http://my.netscape.com/rdf/simple/0.9/",
 ];
 
-/// The one test of the reader, the dispatcher and the item end tag.
-fn is_item(name: &str, namespaces: &HashMap<String, String>) -> bool {
-    names_item(name, "item", ITEM_NAMESPACES, namespaces)
-}
-
 /// One parsing pass; also reports whether the reader had to resynchronise.
 fn parse_rss10_pass<'a>(
     data: &'a [u8],
@@ -216,7 +213,11 @@ fn dispatch_rdf_element(
     } else if name.as_ref() == "channel" {
         handle_rdf_channel(ctx, element, form, feed, depth);
         *depth = depth.saturating_sub(1);
-    } else if is_item(full_name.as_ref(), &feed.namespaces) {
+    } else if ctx
+        .xml
+        .reader
+        .names_item_in_scope(full_name.as_ref(), "item", ITEM_NAMESPACES)
+    {
         parse_rdf_item(ctx, element, form, feed, depth);
         *depth = depth.saturating_sub(1);
     } else if name.as_ref() == "image" {
@@ -375,7 +376,8 @@ fn parse_rdf_item(
         &feed.namespaces,
         form,
     ) {
-        Ok((entry, bozo_reason)) => {
+        Ok((mut entry, bozo_reason)) => {
+            finish_rss_entry(&mut entry);
             if let Some(reason) = bozo_reason
                 && !feed.bozo
             {
@@ -461,7 +463,7 @@ fn parse_channel(
 /// The local name of an element that belongs to the RSS 1.0 namespace.
 ///
 /// Matches the qualified name: an unprefixed element, or one whose prefix is bound to the
-/// RSS 1.0 namespace. `dc:title` and `media:title` are other namespaces' elements.
+/// RSS 1.0 (or 0.90) namespace. `dc:title` and `media:title` are other namespaces' elements.
 fn standard_local_name<'a>(
     qname: &'a str,
     namespaces: &HashMap<String, String>,
@@ -471,7 +473,7 @@ fn standard_local_name<'a>(
         Some((prefix, local))
             if namespaces
                 .get(prefix)
-                .is_some_and(|uri| uri == ns_uris::RSS_10) =>
+                .is_some_and(|uri| ITEM_NAMESPACES.contains(&uri.as_str())) =>
         {
             Some(local)
         }
@@ -502,10 +504,8 @@ impl ChannelText {
 ///
 /// An empty element leaves an earlier value in place.
 fn parse_channel_standard(ctx: &mut XmlCtx, element: ChannelText, feed: &mut ParsedFeed) {
-    // RSS 1.0 has no per-element type attribute; text is treated as potentially
-    // unsafe HTML by default (fail-closed, #438).
-    let html = |prose: Prose| {
-        let (value, content_type) = prose.typed(TextType::Html);
+    let guessed = |prose: Prose| {
+        let (value, content_type) = prose.typed_guessed();
         TextConstruct {
             value,
             content_type,
@@ -517,12 +517,12 @@ fn parse_channel_standard(ctx: &mut XmlCtx, element: ChannelText, feed: &mut Par
         ChannelText::Title => {
             let text = read_prose(ctx.reader, ctx.buf, ctx.limits);
             if !keeps_earlier_value(text.as_str(), feed.feed.title.as_deref()) {
-                feed.feed.set_title(html(text));
+                feed.feed.set_title(guessed(text));
             }
         }
         ChannelText::Link => {
             let text = read_text(ctx.reader, ctx.buf, ctx.limits);
-            if !text.is_empty() {
+            if !text.is_empty() && classify_url(&text) != SchemeClass::Unacceptable {
                 feed.feed
                     .set_alternate_link(text, ctx.limits.max_links_per_feed);
             }
@@ -530,7 +530,7 @@ fn parse_channel_standard(ctx: &mut XmlCtx, element: ChannelText, feed: &mut Par
         ChannelText::Description => {
             let text = read_prose(ctx.reader, ctx.buf, ctx.limits);
             if !keeps_earlier_value(text.as_str(), feed.feed.subtitle.as_deref()) {
-                feed.feed.set_subtitle(html(text));
+                feed.feed.set_subtitle(guessed(text));
             }
         }
     }
@@ -622,6 +622,7 @@ fn parse_item(
     let mut entry = Entry::with_capacity();
     entry.id = item_id.map(std::convert::Into::into);
 
+    let mut item = RssItem::default();
     let mut ctx = EntryCtx {
         xml: xml.reborrow(),
         base: base_ctx,
@@ -640,31 +641,16 @@ fn parse_item(
                 *depth += 1;
                 check_depth(*depth, ctx.xml.limits.max_nesting_depth)?;
 
-                let name = element.local_name();
-                let full_name = element.name();
-
-                // NOTE: the tag list below must stay in sync with the inner `match` in
-                // parse_rss10_item_standard — a tag routed there that the handler
-                // doesn't also match falls through its silent `_ => {}` and consumes
-                // no events, desyncing the event stream.
-                match name.as_ref().as_bytes() {
-                    b"title" | b"link" | b"description" if !form.is_empty() => {
-                        parse_rss10_item_standard(&mut ctx, name.as_ref().as_bytes(), &mut entry);
-                    }
-                    _ => {
-                        parse_rss10_item_namespace(
-                            &mut ctx,
-                            &element,
-                            full_name.as_ref().as_bytes(),
-                            &mut entry,
-                            *depth,
-                            form,
-                        )?;
-                    }
-                }
+                parse_item_child(&mut ctx, &mut item, &element, &mut entry, *depth, form)?;
                 *depth = depth.saturating_sub(1);
             }
-            Event::End(e) if is_item(e.name().as_ref(), ctx.namespaces) => {
+            Event::End(e)
+                if ctx.xml.reader.names_item_in_scope(
+                    e.name().as_ref(),
+                    "item",
+                    ITEM_NAMESPACES,
+                ) =>
+            {
                 break;
             }
             Event::Eof => break,
@@ -673,158 +659,99 @@ fn parse_item(
         ctx.xml.buf.clear();
     }
 
-    // dc:creator takes precedence over <author>
-    if let Some(dc) = &entry.dc_creator {
-        entry.author = Some(dc.clone());
+    // Only an empty dc:creator leaves the author unset here.
+    if entry.author.is_none() {
+        entry.author.clone_from(&entry.dc_creator);
     }
 
     Ok((entry, ctx.bozo_reason))
 }
 
-/// Parse standard RSS 1.0 item elements: title, link, description.
-fn parse_rss10_item_standard(ctx: &mut EntryCtx, name: &[u8], entry: &mut Entry) {
-    // keep tag list in sync with the dispatcher arm in parse_item
-    match name {
-        b"title" => {
-            let text = read_prose(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits);
-            if keeps_earlier_value(text.as_str(), entry.title.as_deref()) {
-                return;
-            }
-            let (value, content_type) = text.typed(TextType::Html);
-            entry.title = Some(value.clone());
-            // See feed-level <title> above: no type attribute, so treated
-            // as potentially unsafe HTML by default (fail-closed, #438).
-            entry.title_detail = Some(TextConstruct {
-                value,
-                content_type,
-                language: ctx.lang.filter(|s| !s.is_empty()).map(Into::into),
-                base: ctx.base.base().map(ToString::to_string),
-            });
-        }
-        b"link" => {
-            let link_text = read_text(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits);
-            if !link_text.is_empty() {
-                entry.set_alternate_link(link_text, ctx.xml.limits.max_links_per_entry);
-            }
-        }
-        b"description" => {
-            let desc = read_prose(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits);
-            if keeps_earlier_value(desc.as_str(), entry.summary.as_deref()) {
-                return;
-            }
-            let (value, content_type) = desc.typed(TextType::Html);
-            entry.summary = Some(value.clone());
-            entry.summary_detail = Some(TextConstruct {
-                value,
-                content_type,
-                language: ctx.lang.filter(|s| !s.is_empty()).map(Into::into),
-                base: ctx.base.base().map(ToString::to_string),
-            });
-        }
-        _ => {}
-    }
-}
-
-/// Parse namespaced RSS 1.0 item elements (Dublin Core, Content, `GeoRSS`, Geo,
-/// Threading), plus the self-closing `thr:in-reply-to` special case.
-fn parse_rss10_item_namespace(
+/// Reads one child of `<item>`: a core RSS 1.0 element, else by its namespace.
+fn parse_item_child(
     ctx: &mut EntryCtx,
+    item: &mut RssItem,
     element: &BytesStart<'_>,
-    full_name: &[u8],
     entry: &mut Entry,
     depth: usize,
     form: ElementForm,
 ) -> Result<()> {
-    if handle_item_podcast(ctx, element, entry, depth, form)? {
-        return Ok(());
-    }
-    if form.is_empty()
-        && let Some(thr_element) = is_thr_tag(full_name)
-        && thr_element == "in-reply-to"
-    {
-        // thr:in-reply-to may be self-closing and carry attributes
-        if let Some(reply) = threading::parse_in_reply_to_from_attrs(
-            element.attributes().flatten(),
-            ctx.xml.limits.max_attribute_length,
-        ) {
-            entry
-                .in_reply_to
-                .try_push_limited(reply, ctx.xml.limits.max_links_per_entry);
+    let name = element.name();
+    let qname = name.as_ref();
+    let namespace = classify(qname, ITEM_NAMESPACES, |prefix| {
+        ctx.xml.reader.namespace_of(prefix)
+    });
+    match core_name(qname, &namespace) {
+        core @ ("title" | "link" | "description") if !form.is_empty() => {
+            parse_rss10_item_standard(ctx, item, core, entry);
         }
-        return Ok(());
-    } else if form.is_empty() {
-        // other self-closing elements: no content to process
-        return Ok(());
+        "enclosure" => {
+            let (attrs, has_attr_errors) = collect_attributes(element);
+            if has_attr_errors {
+                ctx.bozo_reason.get_or_insert(MALFORMED_ATTRIBUTES_ERROR);
+            }
+            parse_item_enclosure(ctx, item, &attrs, entry, depth, form)?;
+        }
+        _ => dispatch_item_namespace(
+            ctx,
+            &mut ItemFormat::Rss(item),
+            namespace,
+            element,
+            entry,
+            depth,
+            form,
+        )?,
     }
-
-    if parse_item_ns_text(ctx, full_name, entry, ElementForm::Start) {
-        return Ok(());
-    }
-    if parse_rss10_item_ns_geo_thr(ctx, element, full_name, entry, depth)? {
-        return Ok(());
-    }
-    skip_element(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, depth)
+    Ok(())
 }
 
-/// Parse `GeoRSS`, W3C Geo, and Threading namespace tags at RSS 1.0 item level.
-///
-/// Returns `Ok(true)` if the tag was recognized and handled, `Ok(false)` if not recognized.
-fn parse_rss10_item_ns_geo_thr(
+/// Parse standard RSS 1.0 item elements: title, link, description.
+fn parse_rss10_item_standard(
     ctx: &mut EntryCtx,
-    element: &BytesStart<'_>,
-    full_name: &[u8],
+    item: &mut RssItem,
+    name: &str,
     entry: &mut Entry,
-    depth: usize,
-) -> Result<bool> {
-    if let Some(georss_element) = is_georss_tag(full_name) {
-        if georss_element == "where" {
-            let (loc, bozo_reason) =
-                parse_georss_where(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, depth)?;
-            if let Some(reason) = bozo_reason {
-                ctx.bozo_reason.get_or_insert(reason);
-            }
-            if let Some(loc) = loc {
-                georss::merge_geometry(&mut entry.r#where, loc);
-            }
-        } else {
-            let georss_elem = georss_element.to_string();
-            let text = read_text(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits);
-            georss::handle_entry_element(georss_elem.as_bytes(), &text, entry, ctx.xml.limits);
+) {
+    let construct = |prose: Prose| {
+        let (value, content_type) = prose.typed_guessed();
+        TextConstruct {
+            value,
+            content_type,
+            language: ctx.lang.filter(|s| !s.is_empty()).map(Into::into),
+            base: ctx.base.base().map(ToString::to_string),
         }
-        Ok(true)
-    } else if let Some(geo_element) = is_geo_tag(full_name) {
-        if is_geo_coordinate(geo_element) {
-            let geo_elem = geo_element.to_string();
-            let text = read_text(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits);
-            georss::handle_entry_geo_element(geo_elem.as_bytes(), &text, entry);
-        }
-        Ok(true)
-    } else if let Some(thr_element) = is_thr_tag(full_name) {
-        // Atom Threading Extensions (RFC 4685)
-        match thr_element {
-            "in-reply-to" => {
-                if let Some(reply) = threading::parse_in_reply_to_from_attrs(
-                    element.attributes().flatten(),
-                    ctx.xml.limits.max_attribute_length,
-                ) {
-                    // Shares max_links_per_entry limit; split if needed later
-                    entry
-                        .in_reply_to
-                        .try_push_limited(reply, ctx.xml.limits.max_links_per_entry);
-                }
-                skip_element(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, depth)?;
-            }
-            "total" => {
-                let text = read_text(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits);
-                threading::handle_total(&text, entry);
-            }
-            _ => {
-                skip_element(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, depth)?;
+    };
+    match name {
+        "title" => {
+            let text = read_prose(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits);
+            if !keeps_earlier_value(text.as_str(), entry.title.as_deref()) {
+                entry.set_title(construct(text));
             }
         }
-        Ok(true)
-    } else {
-        Ok(false)
+        "link" => {
+            let link_text = read_text(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits);
+            // Empty covers both an empty element and a URL blanked for its scheme.
+            let href = if link_text.is_empty() {
+                link_text
+            } else {
+                ctx.base.resolve_safe(&link_text)
+            };
+            if !href.is_empty() {
+                let link = Link {
+                    href: href.into(),
+                    rel: Some("alternate".into()),
+                    ..Default::default()
+                };
+                item.set_alternate(entry, link, ctx.xml.limits.max_links_per_entry);
+            }
+        }
+        "description" => {
+            let text = read_prose(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits);
+            if !keeps_earlier_value(text.as_str(), entry.summary.as_deref()) {
+                entry.set_summary(construct(text));
+            }
+        }
+        _ => {}
     }
 }
 

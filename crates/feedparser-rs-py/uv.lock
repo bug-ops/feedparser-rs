@@ -39,7 +39,7 @@ dev = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "feedparser", specifier = ">=6.0.12" },
+    { name = "feedparser", specifier = "==6.0.14" },
     { name = "pytest", specifier = ">=9.0,<10" },
     { name = "ruff", specifier = ">=0.9,<1" },
 ]

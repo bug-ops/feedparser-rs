@@ -2,6 +2,7 @@ pub mod atom;
 mod common;
 mod context;
 mod detect;
+mod item_ns;
 mod itunes;
 pub mod json;
 mod media;
@@ -14,9 +15,9 @@ use crate::{
     util::encoding::decode_document,
 };
 
-pub use common::{Prose, attribute_value};
+pub use common::{Prose, attribute_value, guessed_construct, push_tag};
 pub use detect::detect_format;
-use detect::{Detected, detect};
+use detect::{Detected, Detection, detect_document};
 
 /// Parse feed from raw bytes
 ///
@@ -179,6 +180,9 @@ fn finish(
         feed.bozo_exception.get_or_insert(problem);
     }
 
+    // Unconditional: a script URL is unsafe whether or not markup is sanitized (#683).
+    crate::util::url_scheme::scrub_feed_urls(&mut feed);
+
     if options.sanitize_html {
         crate::util::sanitize::sanitize_feed(&mut feed, &options.limits);
     }
@@ -186,11 +190,31 @@ fn finish(
     feed
 }
 
-/// Detects the format of UTF-8 `data` and runs the matching parser.
+/// Detects the format of UTF-8 `data` and runs the matching parser. A document whose
+/// prolog is damaged is parsed from its root element and reported as bozo.
 fn parse_decoded(data: &[u8], options: &crate::ParseOptions) -> Result<ParsedFeed> {
-    let limits = options.limits;
     // Detection needs UTF-8 input (required for correct UTF-16 handling).
-    match detect(data) {
+    let Detection {
+        detected,
+        resync_at,
+    } = detect_document(data);
+    let Some(document) = resync_at.and_then(|at| data.get(at..)) else {
+        return parse_detected(detected, data, options);
+    };
+    let mut feed = parse_detected(detected, document, options)?;
+    feed.bozo = true;
+    feed.bozo_exception
+        .get_or_insert_with(|| "Damaged XML prolog before the root element".to_string());
+    Ok(feed)
+}
+
+/// Runs the parser of the `detected` format over `data`.
+fn parse_detected(
+    detected: Detected,
+    data: &[u8],
+    options: &crate::ParseOptions,
+) -> Result<ParsedFeed> {
+    match detected {
         // RSS variants (all use RSS 2.0 parser; overwrite version after parsing)
         Detected::Rss(dialect) => {
             let mut parsed = rss::parse_rss20_with_options(data, options)?;
@@ -211,7 +235,7 @@ fn parse_decoded(data: &[u8], options: &crate::ParseOptions) -> Result<ParsedFee
         // here — the JSON Feed parser does not resolve relative URIs against a
         // base URL at all (JSON Feed has no `xml:base`-equivalent concept), so
         // there is nothing for the option to gate.
-        Detected::JsonFeed(_) => json::parse_json_feed_with_limits(data, limits),
+        Detected::JsonFeed(_) => json::parse_json_feed_with_limits(data, options.limits),
 
         // Unknown format - return a bozo feed since the format is unrecognized.
         // The bozo pattern requires we never panic and always return partial data,

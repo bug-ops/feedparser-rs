@@ -1,0 +1,686 @@
+//! URI scheme allow-list for URL-valued output fields (#683).
+//!
+//! A feed is untrusted input, so a `javascript:` or `data:` value must not reach a consumer
+//! that renders it as a link. [`scrub_feed_urls`] is the single enforcement point and takes
+//! every result type apart without `..`, so a new field has to be classified to compile.
+
+use crate::types::{
+    Content, Enclosure, Entry, FeedMeta, Generator, Image, InReplyTo, ItunesEntryMeta,
+    ItunesFeedMeta, Link, MediaContent, MediaCopyright, MediaThumbnail, ParsedFeed, Person,
+    PodcastAlternateEnclosure, PodcastAlternateEnclosureSource, PodcastChapters, PodcastEntryMeta,
+    PodcastFollow, PodcastFunding, PodcastMeta, PodcastPerson, PodcastRemoteItem,
+    PodcastSocialInteract, PodcastTranscript, PodcastValue, PodcastValueTimeSplit, Source,
+    TextConstruct, TextInput, Url,
+};
+
+/// Python feedparser's `ACCEPTABLE_URI_SCHEMES`, plus `tel`.
+const ACCEPTABLE_SCHEMES: &[&str] = &[
+    "aim", "callto", "cvs", "facetime", "feed", "file", "ftp", "git", "gopher", "gtalk", "h323",
+    "hdl", "http", "https", "imap", "irc", "irc6", "ircs", "itms", "magnet", "mailto", "mms",
+    "msnim", "news", "nntp", "prospero", "rsync", "rtsp", "rtspu", "sftp", "shttp", "sip", "sips",
+    "skype", "smb", "snews", "ssh", "svn", "svn+ssh", "tel", "telnet", "wais", "ymsg",
+];
+
+/// Verdict on the scheme of a URL-valued string.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SchemeClass {
+    /// No scheme.
+    Relative,
+    /// A scheme on the allow-list.
+    Acceptable,
+    /// Any other scheme.
+    Unacceptable,
+}
+
+/// Reads the scheme the way a browser does: surrounding controls and spaces are ignored,
+/// as are tabs and line breaks anywhere.
+pub fn classify(url: &str) -> SchemeClass {
+    let mut chars = url
+        .trim_start_matches(|c: char| c <= ' ')
+        .chars()
+        .filter(|c| !matches!(c, '\t' | '\n' | '\r'));
+    // Longer than any accepted scheme: an overlong one is unacceptable either way.
+    let mut scheme = [0u8; 16];
+    let mut len = 0;
+    for c in chars.by_ref() {
+        match c {
+            ':' if len > 0 => {
+                let accepted = scheme
+                    .get(..len)
+                    .is_some_and(|s| ACCEPTABLE_SCHEMES.iter().any(|a| a.as_bytes() == s));
+                return if accepted {
+                    SchemeClass::Acceptable
+                } else {
+                    SchemeClass::Unacceptable
+                };
+            }
+            c if c.is_ascii_alphabetic()
+                || (len > 0 && (c.is_ascii_digit() || matches!(c, '+' | '-' | '.'))) =>
+            {
+                if let Some(slot) = scheme.get_mut(len) {
+                    *slot = c.to_ascii_lowercase() as u8;
+                }
+                len += 1;
+            }
+            _ => return SchemeClass::Relative,
+        }
+    }
+    SchemeClass::Relative
+}
+
+fn is_unacceptable(url: &str) -> bool {
+    classify(url) == SchemeClass::Unacceptable
+}
+
+fn text(value: &mut String) {
+    if is_unacceptable(value) {
+        value.clear();
+    }
+}
+
+fn optional(value: &mut Option<String>) {
+    if let Some(value) = value {
+        text(value);
+    }
+}
+
+fn url(value: &mut Url) {
+    if is_unacceptable(value) {
+        *value = Url::default();
+    }
+}
+
+fn optional_url(value: &mut Option<Url>) {
+    if let Some(value) = value {
+        url(value);
+    }
+}
+
+fn each<T>(values: &mut [T], scrub: fn(&mut T)) {
+    values.iter_mut().for_each(scrub);
+}
+
+fn optionally<T>(value: Option<&mut T>, scrub: fn(&mut T)) {
+    if let Some(value) = value {
+        scrub(value);
+    }
+}
+
+/// Blanks every URL-valued field of `feed` whose scheme is not acceptable.
+///
+/// `ParsedFeed::href`, identifiers, namespaces and JSON extensions are left as they are.
+pub fn scrub_feed_urls(parsed: &mut ParsedFeed) {
+    let ParsedFeed {
+        feed,
+        entries,
+        bozo: _,
+        bozo_exception: _,
+        encoding: _,
+        version: _,
+        namespaces: _,
+        status: _,
+        href: _,
+        etag: _,
+        modified: _,
+        #[cfg(feature = "http")]
+            headers: _,
+    } = parsed;
+    feed_meta(feed);
+    each(entries, entry);
+}
+
+fn feed_meta(meta: &mut FeedMeta) {
+    let FeedMeta {
+        title: _,
+        title_detail,
+        link,
+        links,
+        subtitle: _,
+        subtitle_detail,
+        summary: _,
+        summary_detail,
+        updated: _,
+        updated_str: _,
+        published: _,
+        published_str: _,
+        author: _,
+        author_detail,
+        authors,
+        contributors,
+        publisher: _,
+        publisher_detail,
+        language: _,
+        rights: _,
+        rights_detail,
+        generator: _,
+        generator_detail,
+        image: feed_image,
+        icon,
+        logo,
+        tags: _,
+        id: _,
+        ttl: _,
+        docs,
+        itunes,
+        podcast,
+        dc_creator: _,
+        dc_publisher: _,
+        dc_rights: _,
+        license,
+        syndication: _,
+        r#where: _,
+        geo_lat: _,
+        geo_long: _,
+        next_url,
+        media_thumbnail,
+        media_content,
+        media_rating: _,
+        media_keywords: _,
+        cloud: _,
+        textinput,
+        skiphours: _,
+        skipdays: _,
+        json_extensions: _,
+    } = meta;
+    for detail in [title_detail, subtitle_detail, summary_detail, rights_detail] {
+        optionally(detail.as_mut(), text_construct);
+    }
+    for value in [link, icon, logo, docs, license, next_url] {
+        optional(value);
+    }
+    each(links, scrub_link);
+    optionally(author_detail.as_mut(), person);
+    optionally(publisher_detail.as_mut(), person);
+    each(authors, person);
+    each(contributors, person);
+    optionally(generator_detail.as_mut(), generator);
+    optionally(feed_image.as_mut(), image);
+    optionally(itunes.as_deref_mut(), itunes_feed);
+    optionally(podcast.as_deref_mut(), podcast_meta);
+    each(media_thumbnail, thumbnail);
+    each(media_content, media);
+    optionally(textinput.as_mut(), text_input);
+}
+
+fn entry(entry: &mut Entry) {
+    let Entry {
+        id: _,
+        title: _,
+        title_detail,
+        link,
+        links,
+        subtitle: _,
+        subtitle_detail,
+        rights: _,
+        rights_detail,
+        summary: _,
+        summary_detail,
+        content,
+        published: _,
+        published_str: _,
+        updated: _,
+        updated_str: _,
+        created: _,
+        created_str: _,
+        expired: _,
+        author: _,
+        author_detail,
+        authors,
+        contributors,
+        publisher: _,
+        publisher_detail,
+        tags: _,
+        enclosures,
+        comments,
+        source,
+        image: entry_image,
+        itunes,
+        dc_creator: _,
+        dc_date: _,
+        dc_subject: _,
+        dc_rights: _,
+        media_thumbnail,
+        media_content,
+        media_credit: _,
+        media_copyright,
+        media_rating: _,
+        media_keywords: _,
+        media_description: _,
+        media_title: _,
+        podcast_transcripts,
+        podcast_persons,
+        podcast,
+        r#where: _,
+        geo_lat: _,
+        geo_long: _,
+        license,
+        in_reply_to,
+        thr_total: _,
+        slash_comments: _,
+        slash_hit_parade: _,
+        wfw_comment_rss,
+        guidislink: _,
+        language: _,
+        external_url,
+        json_extensions: _,
+    } = entry;
+    for detail in [title_detail, subtitle_detail, summary_detail, rights_detail] {
+        optionally(detail.as_mut(), text_construct);
+    }
+    for value in [link, comments, license, wfw_comment_rss, external_url] {
+        optional(value);
+    }
+    each(links, scrub_link);
+    each(content, scrub_content);
+    optionally(author_detail.as_mut(), person);
+    optionally(publisher_detail.as_mut(), person);
+    each(authors, person);
+    each(contributors, person);
+    each(enclosures, enclosure);
+    optionally(source.as_mut(), scrub_source);
+    optionally(entry_image.as_mut(), image);
+    optionally(itunes.as_deref_mut(), itunes_entry);
+    each(media_thumbnail, thumbnail);
+    each(media_content, media);
+    optionally(media_copyright.as_mut(), copyright);
+    each(podcast_transcripts, transcript);
+    each(podcast_persons, podcast_person);
+    optionally(podcast.as_deref_mut(), podcast_entry);
+    each(in_reply_to, reply);
+}
+
+fn text_construct(construct: &mut TextConstruct) {
+    let TextConstruct {
+        value: _,
+        content_type: _,
+        language: _,
+        base,
+    } = construct;
+    optional(base);
+}
+
+fn scrub_content(content: &mut Content) {
+    let Content {
+        value: _,
+        content_type: _,
+        language: _,
+        base,
+        src,
+    } = content;
+    optional(base);
+    optional(src);
+}
+
+fn scrub_link(link: &mut Link) {
+    let Link {
+        href,
+        rel: _,
+        link_type: _,
+        title: _,
+        length: _,
+        hreflang: _,
+        thr_count: _,
+        thr_updated: _,
+        json_extensions: _,
+    } = link;
+    url(href);
+}
+
+fn person(person: &mut Person) {
+    let Person {
+        name: _,
+        email: _,
+        uri,
+        avatar,
+        json_extensions: _,
+    } = person;
+    optional(uri);
+    optional(avatar);
+}
+
+fn generator(generator: &mut Generator) {
+    let Generator {
+        name: _,
+        href,
+        version: _,
+    } = generator;
+    optional(href);
+}
+
+fn image(image: &mut Image) {
+    let Image {
+        url: source,
+        title: _,
+        link,
+        width: _,
+        height: _,
+        description: _,
+    } = image;
+    url(source);
+    optional(link);
+}
+
+fn text_input(input: &mut TextInput) {
+    let TextInput {
+        title: _,
+        description: _,
+        name: _,
+        link,
+    } = input;
+    optional(link);
+}
+
+fn enclosure(enclosure: &mut Enclosure) {
+    let Enclosure {
+        url: source,
+        length: _,
+        enclosure_type: _,
+        title: _,
+        duration: _,
+        json_extensions: _,
+    } = enclosure;
+    url(source);
+}
+
+fn scrub_source(source: &mut Source) {
+    let Source {
+        title: _,
+        href,
+        link,
+        author: _,
+        id: _,
+        links,
+        updated: _,
+        updated_str: _,
+        rights: _,
+        guidislink: _,
+    } = source;
+    optional(href);
+    optional(link);
+    each(links, scrub_link);
+}
+
+fn thumbnail(thumbnail: &mut MediaThumbnail) {
+    let MediaThumbnail {
+        url: source,
+        width: _,
+        height: _,
+        time: _,
+    } = thumbnail;
+    url(source);
+}
+
+fn media(media: &mut MediaContent) {
+    let MediaContent {
+        url: source,
+        content_type: _,
+        medium: _,
+        filesize: _,
+        width: _,
+        height: _,
+        duration: _,
+        bitrate: _,
+        lang: _,
+        channels: _,
+        codec: _,
+        expression: _,
+        isdefault: _,
+        samplingrate: _,
+        framerate: _,
+    } = media;
+    url(source);
+}
+
+fn copyright(copyright: &mut MediaCopyright) {
+    let MediaCopyright { url } = copyright;
+    optional(url);
+}
+
+fn reply(reply: &mut InReplyTo) {
+    let InReplyTo {
+        ref_: _,
+        href,
+        type_: _,
+        source,
+    } = reply;
+    optional_url(href);
+    optional_url(source);
+}
+
+fn itunes_feed(itunes: &mut ItunesFeedMeta) {
+    let ItunesFeedMeta {
+        author: _,
+        owner: _,
+        categories: _,
+        explicit: _,
+        image,
+        keywords: _,
+        podcast_type: _,
+        complete: _,
+        new_feed_url,
+        subtitle: _,
+        summary: _,
+        block: _,
+    } = itunes;
+    optional_url(image);
+    optional_url(new_feed_url);
+}
+
+fn itunes_entry(itunes: &mut ItunesEntryMeta) {
+    let ItunesEntryMeta {
+        title: _,
+        author: _,
+        duration: _,
+        explicit: _,
+        image,
+        episode: _,
+        season: _,
+        episode_type: _,
+        subtitle: _,
+        summary: _,
+    } = itunes;
+    optional_url(image);
+}
+
+fn podcast_meta(podcast: &mut PodcastMeta) {
+    let PodcastMeta {
+        transcripts,
+        funding,
+        persons,
+        guid: _,
+        value,
+        medium: _,
+        locked: _,
+        locked_owner: _,
+        location: _,
+        podroll,
+        txt: _,
+        update_frequency: _,
+        follow,
+        chat: _,
+        podping_uses_podping: _,
+    } = podcast;
+    each(transcripts, transcript);
+    each(funding, scrub_funding);
+    each(persons, podcast_person);
+    optionally(value.as_mut(), podcast_value);
+    each(podroll, remote_item);
+    each(follow, scrub_follow);
+}
+
+fn podcast_entry(podcast: &mut PodcastEntryMeta) {
+    let PodcastEntryMeta {
+        transcript: transcripts,
+        chapters,
+        soundbite: _,
+        persons,
+        medium: _,
+        season: _,
+        episode: _,
+        alternate_enclosures,
+        value,
+        location: _,
+        social_interact,
+        txt: _,
+        follow,
+        chat: _,
+    } = podcast;
+    each(transcripts, transcript);
+    optionally(chapters.as_mut(), scrub_chapters);
+    each(persons, podcast_person);
+    each(alternate_enclosures, alternate_enclosure);
+    optionally(value.as_mut(), podcast_value);
+    each(social_interact, social);
+    each(follow, scrub_follow);
+}
+
+fn transcript(transcript: &mut PodcastTranscript) {
+    let PodcastTranscript {
+        url: source,
+        transcript_type: _,
+        language: _,
+        rel: _,
+    } = transcript;
+    url(source);
+}
+
+fn scrub_funding(funding: &mut PodcastFunding) {
+    let PodcastFunding {
+        url: source,
+        message: _,
+    } = funding;
+    url(source);
+}
+
+fn podcast_person(person: &mut PodcastPerson) {
+    let PodcastPerson {
+        name: _,
+        role: _,
+        group: _,
+        img,
+        href,
+    } = person;
+    optional_url(img);
+    optional_url(href);
+}
+
+fn scrub_chapters(chapters: &mut PodcastChapters) {
+    let PodcastChapters {
+        url: source,
+        type_: _,
+    } = chapters;
+    url(source);
+}
+
+fn alternate_enclosure(enclosure: &mut PodcastAlternateEnclosure) {
+    let PodcastAlternateEnclosure {
+        type_: _,
+        length: _,
+        bitrate: _,
+        height: _,
+        lang: _,
+        title: _,
+        rel: _,
+        codecs: _,
+        default: _,
+        sources,
+        integrity: _,
+    } = enclosure;
+    each(sources, enclosure_source);
+}
+
+fn enclosure_source(source: &mut PodcastAlternateEnclosureSource) {
+    let PodcastAlternateEnclosureSource {
+        uri,
+        content_type: _,
+    } = source;
+    url(uri);
+}
+
+fn podcast_value(value: &mut PodcastValue) {
+    let PodcastValue {
+        type_: _,
+        method: _,
+        suggested: _,
+        recipients: _,
+        time_splits,
+    } = value;
+    each(time_splits, time_split);
+}
+
+fn time_split(split: &mut PodcastValueTimeSplit) {
+    let PodcastValueTimeSplit {
+        start_time: _,
+        duration: _,
+        remote_start_time: _,
+        remote_percentage: _,
+        recipients: _,
+        remote_item: item,
+    } = split;
+    optionally(item.as_mut(), remote_item);
+}
+
+fn remote_item(item: &mut PodcastRemoteItem) {
+    let PodcastRemoteItem {
+        feed_guid: _,
+        feed_url,
+        item_guid: _,
+        medium: _,
+        title: _,
+    } = item;
+    optional_url(feed_url);
+}
+
+fn social(interact: &mut PodcastSocialInteract) {
+    let PodcastSocialInteract {
+        uri,
+        protocol: _,
+        account_id: _,
+        account_url,
+        priority: _,
+    } = interact;
+    url(uri);
+    optional_url(account_url);
+}
+
+fn scrub_follow(follow: &mut PodcastFollow) {
+    let PodcastFollow {
+        url: source,
+        platform: _,
+    } = follow;
+    url(source);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classify_reads_the_scheme_as_a_browser_does() {
+        for value in [
+            "javascript:x",
+            " \u{1}JaVa\tScr\nipt:x",
+            "data:text/html,x",
+            "vbscript:x",
+            "C:\\x",
+            "averyveryverylongscheme:x",
+        ] {
+            assert_eq!(classify(value), SchemeClass::Unacceptable, "{value:?}");
+        }
+        for value in ["http://a", "HTTPS://a", "tel:+1", "svn+ssh://a", "feed:x"] {
+            assert_eq!(classify(value), SchemeClass::Acceptable, "{value}");
+        }
+        for value in [
+            "",
+            "/a:b",
+            "a/b:c",
+            "#x:y",
+            ":x",
+            "1:2",
+            "page.html",
+            "a b:c",
+        ] {
+            assert_eq!(classify(value), SchemeClass::Relative, "{value}");
+        }
+    }
+}

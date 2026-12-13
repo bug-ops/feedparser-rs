@@ -39,7 +39,7 @@ All parsing logic lives in the core crate; bindings only convert options and res
 - XML: `quick-xml`; JSON: `serde_json`; encodings: `encoding_rs`; dates: `jiff`;
   sanitization: `ammonia`; HTTP: `reqwest` (blocking, `rustls`).
 - Dependency versions are declared only in the root `[workspace.dependencies]`.
-- Supply chain: `deny.toml` (`cargo deny check`).
+- Supply chain: `deny.toml` (`cargo deny check`); it bans `ring` and a second `html5ever` version.
 
 ## III. Tolerant Parsing (non-negotiable)
 
@@ -55,8 +55,8 @@ All parsing logic lives in the core crate; bindings only convert options and res
 - `clippy::all`, `pedantic`, `nursery` as warnings; `unwrap_used`, `expect_used`, `panic`,
   `string_slice`, `unreachable` denied. `clippy.toml` allows unwrap, expect and panic in tests.
 - `unsafe_code` denied workspace-wide and forbidden (`#![forbid(unsafe_code)]`) in `feedparser-rs` and `feedparser-rs-py`; the node crate cannot forbid it because `#[napi]` emits `allow(unsafe_code)`. An unavoidable use needs a scoped `#[expect(unsafe_code, reason = "..")]` outside the forbidden crates (#571).
-- Suppressions are `#[expect(lint, reason = "..")]`; `#[allow(.., reason = "..")]` only where an
-  `expect` cannot be fulfilled. `allow_attributes_without_reason` is on.
+- Suppressions are `#[expect(lint, reason = "..")]`; `clippy::allow_attributes` is denied
+  workspace-wide and `allow_attributes_without_reason` is on (#712).
 - `.cargo/config.toml` denies warnings in every Cargo build; the release and fuzz workflows set
   `CARGO_BUILD_WARNINGS=warn`.
 - `#![forbid(clippy::too_many_arguments)]` in the core crate.
@@ -78,7 +78,8 @@ RUSTFLAGS="-D warnings" RUSTDOCFLAGS="--deny rustdoc::broken_intra_doc_links" ca
 CI (`.github/workflows/ci.yml`) additionally runs `cargo deny`, doctests, Python tests,
 Node.js tests, generated-binding drift check, coverage, an MSRV check and, on pull requests,
 a `semver` job and a `gitleaks` secret scan of the full history (required check, configured by
-`.gitleaks.toml`, #666). Python is tested on 3.11 to 3.15. Parser invariants have property tests
+`.gitleaks.toml`, #666). Python is tested on 3.11 to 3.15, and on free-threaded
+3.14t and 3.15t on Linux. Parser invariants have property tests
 (#576). Rust tests run on
 Linux, macOS and Windows. Fuzzing runs in a separate, non-required workflow ([[safety/spec]]).
 
@@ -112,7 +113,9 @@ Copilot setup steps run clippy over the whole workspace and save the cargo cache
 
 ## VI. Security
 
-- Feed content is untrusted: HTML sanitization is on by default; URL fetching is SSRF-checked.
+- Feed content is untrusted: HTML sanitization of markup is on by default (`text/plain` values are
+  returned unescaped, [[safety/spec]] FR-016), URL fields carry only acceptable schemes and URL
+  fetching is SSRF-checked.
 - No secrets in the repository.
 
 ## VII. Compatibility

@@ -17,6 +17,7 @@ pub const SYNDICATION_NAMESPACE: &str = "http://purl.org/rss/1.0/modules/syndica
 
 /// Valid update period values
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[expect(
     clippy::exhaustive_enums,
     reason = "the RSS syndication module defines exactly these five update periods"
@@ -65,6 +66,7 @@ impl UpdatePeriod {
 
 /// Syndication metadata
 #[derive(Debug, Clone, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct SyndicationMeta {
     /// Update period (hourly, daily, weekly, monthly, yearly)

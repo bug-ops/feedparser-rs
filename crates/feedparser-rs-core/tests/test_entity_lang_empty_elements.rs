@@ -223,7 +223,8 @@ fn empty_item_element_adds_no_person_or_tag() -> Result<()> {
     assert!(entry.published.is_some());
     assert_eq!(entry.author.as_deref(), Some("a@b.c (Bob)"));
     assert_eq!(entry.dc_creator.as_deref(), Some(""));
-    assert!(entry.authors.is_empty());
+    assert_eq!(entry.authors.len(), 1);
+    assert_eq!(entry.authors[0].name.as_deref(), Some("Bob"));
     assert!(entry.contributors.is_empty());
     assert!(entry.tags.is_empty());
     assert_eq!(entry.dc_subject, [""]);

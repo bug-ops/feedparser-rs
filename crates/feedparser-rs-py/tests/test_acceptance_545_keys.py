@@ -22,7 +22,7 @@ EMPTY = b'<rss version="2.0"><channel><item></item></channel></rss>'
 FEED_KEYS = [
     "title", "title_detail", "link", "links", "subtitle", "subtitle_detail",
     "updated", "updated_parsed", "published", "published_parsed", "author",
-    "author_detail", "authors", "contributors", "language", "rights", "tags",
+    "author_detail", "authors", "contributors", "language", "rights", "rights_detail", "tags",
     "ttl", "itunes", "media_thumbnail", "media_content", "skiphours",
     "skipdays", "json_extensions",
 ]  # fmt: skip
@@ -30,7 +30,7 @@ FEED_KEYS = [
 ENTRY_KEYS = [
     "id", "title", "title_detail", "link", "links", "summary", "summary_detail",
     "content", "published", "published_parsed", "updated", "updated_parsed",
-    "author", "authors", "contributors", "tags", "enclosures", "itunes",
+    "author", "author_detail", "authors", "contributors", "tags", "enclosures", "itunes",
     "podcast_transcripts", "podcast_persons", "where", "dc_creator", "dc_subject",
     "media_thumbnail", "media_content", "media_credit", "thr_in_reply_to",
     "guidislink", "json_extensions",

@@ -15,7 +15,7 @@ High-performance RSS/Atom/JSON Feed parser written in Rust, with Python and Node
 
 - **Multi-format support** -- RSS 0.9x, 1.0, 2.0 / Atom 0.3, 1.0 / JSON Feed 1.0, 1.1
 - **Tolerant parsing** -- Handles malformed feeds gracefully with the `bozo` flag pattern, propagated at both feed and entry level; recovers items after a bare `&`, an unclosed element or truncated JSON Feed
-- **HTML sanitization** -- HTML-bearing fields (titles, summaries, `content:encoded`, etc.) are sanitized by default to strip dangerous markup; opt out per-call for fully-trusted sources
+- **HTML sanitization** -- values typed as HTML or XHTML are sanitized by default to strip dangerous markup (`text/plain` values are returned raw, so escape them before rendering); unacceptable URL schemes are blanked
 - **HTTP fetching** -- Built-in URL fetching with compression (gzip, deflate, brotli) and conditional GET (ETag/Last-Modified)
 - **Podcast support** -- iTunes and Podcast 2.0 namespace extensions, including `podcast:value`/`valueTimeSplit` (feed- and item-level), `podcast:chat`, and `podcast:podping`
 - **JSON Feed extension objects** -- generic capture of spec-sanctioned underscore-prefixed custom objects (e.g. `_cast`) at feed- and item-level and on authors, attachments and hubs, exposed as `json_extensions`
@@ -92,7 +92,9 @@ pnpm add feedparser-rs
 ## Usage
 
 > [!IMPORTANT]
-> HTML-bearing fields are sanitized by default (matching Python feedparser's sanitizer). Use `parse_with_options`/`parseWithOptions`/`parse(..., sanitize_html=False)` to opt out for fully-trusted feed sources.
+> Values typed `text/html` or `application/xhtml+xml` are sanitized by default (matching Python feedparser's sanitizer). Use `parse_with_options`/`parseWithOptions`/`parse(..., sanitize_html=False)` to opt out for fully-trusted feed sources.
+>
+> Values typed `text/plain` (values without markup, Atom text without `type`, JSON Feed `title`, `description` (the feed subtitle) and `summary`) are returned raw. Escape them before rendering as HTML. `javascript:`, `data:` and other unacceptable URL schemes are blanked in every URL field.
 
 ### Rust
 
@@ -169,7 +171,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```python
 import feedparser_rs as feedparser  # Drop-in replacement
 
-# Parse from bytes, string, or URL (auto-detected)
+# Parse from bytes, string, file-like object, or URL (auto-detected)
 d = feedparser.parse(b'<rss>...</rss>')
 d = feedparser.parse('https://example.com/feed.xml')  # URL auto-detected
 
@@ -188,7 +190,7 @@ print(d.channel.title)     # -> d.feed.title
 ```
 
 > [!NOTE]
-> Python bindings provide full feedparser compatibility: dict-style access, field aliases, and `time.struct_time` for date fields.
+> Python bindings offer feedparser compatibility: dict-style access, the mapping protocol, field aliases, `time.struct_time` date fields, and pickle/deepcopy of results. Free-threaded Python is supported. See the [Python README](crates/feedparser-rs-py/README.md).
 
 ### Node.js
 
@@ -251,6 +253,7 @@ Decoding with a fallback or replacing a byte sets `bozo`, and `bozo_exception` d
 | Feature | Description | Default |
 |---------|-------------|---------|
 | `http` | Enable URL fetching with reqwest (gzip/deflate/brotli support) | Yes |
+| `serde` | `Serialize`/`Deserialize` for the core result types (not in 0.8.0) | No |
 
 To disable HTTP support and reduce dependencies:
 

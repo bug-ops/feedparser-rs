@@ -12,12 +12,14 @@ High-performance RSS/Atom/JSON Feed parser for Python with feedparser-compatible
 - **HTTP fetching**: Built-in URL fetching with compression (gzip, deflate, brotli)
 - **Conditional GET**: ETag/Last-Modified support for efficient polling
 - **Tolerant parsing**: Bozo flag for graceful handling of malformed feeds
-- **Sanitized by default**: HTML-bearing fields are sanitized against XSS unless explicitly disabled via `sanitize_html=False`
+- **Sanitized by default**: values typed as HTML or XHTML are sanitized against XSS unless disabled via `sanitize_html=False`; [`text/plain` values are returned raw](#html-sanitization-and-escaping)
 - **Multi-format**: RSS 0.9x/1.0/2.0, Atom 0.3/1.0, JSON Feed 1.0/1.1
 - **Podcast support**: iTunes and Podcast 2.0 namespace extensions (Podcast 2.0 in RSS 2.0, RSS 1.0 and Atom)
 - **Entry images**: `entry.image` from `itunes:image` or the JSON Feed item `image`
 - **JSON Feed extensions**: `_`-prefixed custom objects (e.g. `_cast`) captured as `feed.json_extensions`/`entry.json_extensions` dicts; authors, attachments (enclosures) and hubs (links) carry their own `json_extensions`, sanitized the same way, and `keys()` of these types always lists `json_extensions`
 - **feedparser-compatible**: Dict-style access, field aliases, same API patterns
+- **Pickle and deepcopy**: results, feeds and entries can be cached or passed between processes
+- **Free-threaded Python**: the module does not enable the GIL on free-threaded interpreters
 - **DoS protection**: Built-in resource limits
 
 ## Installation
@@ -35,7 +37,7 @@ pip install feedparser-rs
 ```python
 import feedparser_rs
 
-# Parse from string, bytes, or URL (auto-detected)
+# Parse from string, bytes, file-like object, or URL (auto-detected)
 d = feedparser_rs.parse("<rss>...</rss>")
 d = feedparser_rs.parse(b"<rss>...</rss>")
 d = feedparser_rs.parse("https://example.com/feed.xml")  # URL auto-detected
@@ -56,11 +58,74 @@ for entry in d.entries:
 
 `d.version` is one of these for RSS: `rss090` (Netscape RDF feeds only), `rss091n`, `rss091u`, `rss092`, `rss093`, `rss094`, `rss20` (also for any `2.x`) and `rss` (a missing `version` attribute, `0.90` on `<rss>`, or any other `version` value); RSS 1.0 reports `rss10`.
 
+### File-like Objects
+
+`parse()` and `parse_with_limits()` accept any object with a `read` method, such as an open file, `io.BytesIO` or an HTTP response:
+
+```python
+import io
+
+import feedparser_rs
+
+rss = b'<rss version="2.0"><channel><title>T</title></channel></rss>'
+d = feedparser_rs.parse(io.BytesIO(rss))
+print(d.feed.title)  # T
+
+with open("feed.xml", "rb") as f:
+    d = feedparser_rs.parse(f)
+```
+
+`read` must return `str` or `bytes` throughout. It is called in chunks and stops with `ValueError` once `max_feed_size_bytes` is exceeded. The object is not closed. `detect_format()` takes only `str` or `bytes`.
+
+### Strings and Dates
+
 A `str` is already decoded, so it is not decoded again: a declared encoding is ignored and `d.encoding` is `utf-8`. A `str` with lone surrogates raises `UnicodeEncodeError`.
 
 > **Note:** Date fields like `published_parsed` return `time.struct_time` for feedparser compatibility.
 
 **Note:** The `published`, `updated` and `created` strings hold the raw value from the feed. `expired`, `dc_date` and `thr_updated` are normalized to RFC 3339 in UTC. `entry["created"]` and `entry.get("created")` return the same string as `entry.created`, including dates that cannot be parsed. Use `created_parsed` for the parsed value.
+
+### Mapping Protocol
+
+Parse results, feeds and entries support `in`, iteration, `len()`, `keys()`, `values()`, `items()` and `get()`. Only fields that are not `None` are listed:
+
+```python
+import feedparser_rs
+
+d = feedparser_rs.parse(
+    b'<rss version="2.0"><channel><item><title>A</title></item></channel></rss>'
+)
+entry = d.entries[0]
+
+print("title" in entry)  # True
+print(len(entry) == len(entry.keys()))  # True
+for name, value in entry.items():
+    print(name, value)
+```
+
+`d.items` is this mapping method, not the list of entries. Use `d.entries` or `d["items"]`.
+
+### Pickle and Copy
+
+Parse results, feeds and entries can be pickled and deep-copied:
+
+```python
+import copy
+import pickle
+
+import feedparser_rs
+
+d = feedparser_rs.parse(b'<rss version="2.0"><channel><title>T</title></channel></rss>')
+
+print(pickle.loads(pickle.dumps(d)).feed.title)  # T
+print(copy.deepcopy(d.feed).title)  # T
+```
+
+The pickled state is readable only by the same `feedparser-rs` version that wrote it, so do not use it as long-term storage. As with any pickle, load only data you trust. Nested objects, such as links or enclosures, cannot be pickled on their own.
+
+### Free-threaded Python
+
+The module declares that it does not need the GIL, and `cp314t` and `cp315t` wheels are published alongside the `abi3` wheel.
 
 ### Fetching from URL
 
@@ -146,10 +211,9 @@ Documents with a UTF-16 BOM, and genuine BOM-less UTF-16 (NUL-interleaved), are 
 
 Decoding with a fallback or replacing a byte sets `d.bozo`, and `d.bozo_exception` describes the problem (unless the parser already recorded another one).
 
-### HTML Sanitization
+### HTML Sanitization and Escaping
 
-HTML-bearing fields (titles, summaries, `content:encoded`, etc.) are sanitized by default to
-strip dangerous markup, matching feedparser's sanitizer coverage:
+Values typed `text/html` or `application/xhtml+xml` are sanitized by default, matching feedparser's sanitizer coverage:
 
 ```python
 import feedparser_rs
@@ -161,8 +225,32 @@ d = feedparser_rs.parse(feed_data)
 d = feedparser_rs.parse(feed_data, sanitize_html=False)
 ```
 
-> **Important:** Disabling `sanitize_html` is **not recommended** unless you fully trust the feed
-> source and have other security measures in place.
+**Important:** Values typed `text/plain` are **not** sanitized or escaped. This covers values without markup, Atom text constructs without `type`, and JSON Feed `title`, `description` (the feed subtitle) and `summary`. Escape them before you render them as HTML:
+
+```python
+import html
+
+import feedparser_rs
+
+d = feedparser_rs.parse(
+    '<feed xmlns="http://www.w3.org/2005/Atom"><title>&lt;script&gt;x&lt;/script&gt;</title></feed>'
+)
+print(d.feed.title_detail.type)  # text/plain
+print(d.feed.title)  # <script>x</script>
+
+detail = d.feed.title_detail
+is_html = detail.type in ("text/html", "application/xhtml+xml")
+safe = detail.value if is_html else html.escape(detail.value)
+print(safe)  # &lt;script&gt;x&lt;/script&gt;
+```
+
+Also escape strings that have no `*_detail` companion, such as author names and tags. With `sanitize_html=False`, treat every value as untrusted.
+
+HTML that is too expensive to sanitize is returned as escaped text.
+
+**URL schemes:** `javascript:`, `data:` and other unacceptable schemes are blanked in every URL field, even with `sanitize_html=False`. `tel:` is allowed.
+
+**Note:** Disabling `sanitize_html` is not recommended unless you fully trust the feed source and have other safeguards.
 
 ## Migration from feedparser
 
@@ -181,7 +269,7 @@ print(d.entries[0].link)
 # Deprecated field names supported
 print(d.feed.description)  # → d.feed.subtitle
 print(d.channel.title)  # → d.feed.title
-print(d.items[0].guid)  # → d.entries[0].id
+print(d["items"][0].guid)  # → d.entries[0].id
 ```
 
 ### Supported Field Aliases
@@ -193,10 +281,19 @@ print(d.items[0].guid)  # → d.entries[0].id
 | `feed.copyright` | `feed.rights` |
 | `feed.modified` | `feed.updated` |
 | `channel` | `feed` |
-| `items` | `entries` |
+| `d["items"]` (not `d.items`) | `entries` |
 | `entry.guid` | `entry.id` |
 | `entry.description` | `entry.summary` |
 | `entry.issued` | `entry.published` |
+
+## Upgrading from 0.8.0
+
+Changes in the next release that may need code edits:
+
+- Python 3.10 is no longer supported.
+- `d.items` is the mapping method; use `d.entries` or `d["items"]`.
+- Values without markup are typed `text/plain` and returned unescaped. [Escape them](#html-sanitization-and-escaping) before rendering.
+- Unacceptable URL schemes are blanked.
 
 ## Upgrading to 0.8
 
@@ -270,7 +367,7 @@ for entry in d.entries:
 
 ### Functions
 
-- `parse(source, etag=None, modified=None, user_agent=None, sanitize_html=True, resolve_relative_uris=True)` — Parse feed from bytes, str, or URL (auto-detected)
+- `parse(source, etag=None, modified=None, user_agent=None, sanitize_html=True, resolve_relative_uris=True)` — Parse feed from bytes, str, file-like object, or URL (auto-detected)
 - `parse_url(url, etag=None, modified=None, user_agent=None, sanitize_html=True, resolve_relative_uris=True)` — Fetch and parse feed from URL
 - `parse_with_limits(source, etag=None, modified=None, user_agent=None, limits=None, sanitize_html=True, resolve_relative_uris=True)` — Parse with custom resource limits
 - `parse_url_with_limits(url, etag=None, modified=None, user_agent=None, limits=None, sanitize_html=True, resolve_relative_uris=True)` — Fetch and parse with custom limits
@@ -315,7 +412,7 @@ Pre-built wheels available for:
 
 Supported Python versions: 3.11, 3.12, 3.13, 3.14, 3.15
 
-Each platform has one stable ABI (`abi3`) wheel, tagged `cp311-abi3`, that serves all of these versions.
+Each platform has one stable ABI (`abi3`) wheel, tagged `cp311-abi3`, that serves all of these versions with the GIL. Free-threaded interpreters use separate `cp314t` and `cp315t` wheels.
 
 ## Development
 

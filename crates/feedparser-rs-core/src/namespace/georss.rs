@@ -34,6 +34,7 @@ pub const GML: &str = "http://www.opengis.net/gml";
 
 /// Type of geographic shape
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub enum GeoType {
     /// Single point (latitude, longitude)
@@ -49,6 +50,7 @@ pub enum GeoType {
 
 /// Geographic location data from `GeoRSS`
 #[derive(Debug, Clone, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct GeoLocation {
     /// Type of geographic shape

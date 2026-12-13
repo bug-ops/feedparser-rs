@@ -36,6 +36,14 @@ related:
 - [x] T017: Support Python 3.11 to 3.15 with `abi3-py311` wheels (NFR-POR-001) (#678, #679)
 - [x] T018: One `json_extensions` dict per object (FR-007) (#674)
 
+## Plain-text parity
+
+- [x] T019: Mapping protocol (FR-012) (#695)
+- [x] T020: Pickle and copy (FR-013) (#707)
+- [x] T021: File-like input (FR-011) (#708)
+- [x] T022: Free-threaded support and wheels (FR-014, NFR-POR-001) (#691)
+- [x] T023: Differential test against Python feedparser (FR-015) (#715)
+
 ## See Also
 
 - [[MOC-specs]]

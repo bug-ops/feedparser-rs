@@ -341,6 +341,10 @@ fn kept_markup_respects_max_nesting_depth() -> Result<()> {
     Ok(())
 }
 
+fn assert_html(detail: Option<&TextConstruct>) {
+    assert_eq!(detail.map(|d| d.content_type), Some(TextType::Html));
+}
+
 fn assert_no_handler(value: Option<&str>) {
     let value = value.unwrap_or_default();
     assert!(!value.contains("onerror"), "{value}");
@@ -356,7 +360,7 @@ fn media_title_fallback_is_sanitized() -> Result<()> {
             r#"<entry><id>1</id><title type="text"></title>{media}</entry>"#
         ))?;
         assert_no_handler(feed.entries[0].title.as_deref());
-        assert!(feed.entries[0].title_detail.is_none());
+        assert_html(feed.entries[0].title_detail.as_ref());
     }
     Ok(())
 }
@@ -369,7 +373,7 @@ fn media_description_fallback_is_sanitized() -> Result<()> {
     let summary = feed.entries[0].summary.as_deref().unwrap_or_default();
     assert!(summary.contains("<img"), "{summary}");
     assert_no_handler(Some(summary));
-    assert!(feed.entries[0].summary_detail.is_none());
+    assert_html(feed.entries[0].summary_detail.as_ref());
     Ok(())
 }
 

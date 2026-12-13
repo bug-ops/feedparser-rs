@@ -20,7 +20,7 @@ fn rss20_item_with_bare_ampersand_is_kept_with_literal_text() -> Result<()> {
     assert!(feed.bozo);
     assert_eq!(feed.bozo_exception.as_deref(), Some(BARE_AMPERSAND));
     assert_eq!(titles(&feed), ["A", "B"]);
-    assert_eq!(feed.entries[0].summary.as_deref(), Some("Fish &amp; Chips"));
+    assert_eq!(feed.entries[0].summary.as_deref(), Some("Fish & Chips"));
     Ok(())
 }
 
@@ -46,7 +46,7 @@ fn rss10_item_with_bare_ampersand_is_kept() -> Result<()> {
     let feed = parse(xml)?;
     assert!(feed.bozo);
     assert_eq!(feed.bozo_exception.as_deref(), Some(BARE_AMPERSAND));
-    assert_eq!(titles(&feed), ["A &amp; B", "C"]);
+    assert_eq!(titles(&feed), ["A & B", "C"]);
     Ok(())
 }
 
@@ -59,7 +59,7 @@ fn atom_entry_with_bare_ampersand_is_kept() -> Result<()> {
     assert!(feed.bozo);
     assert_eq!(feed.bozo_exception.as_deref(), Some(BARE_AMPERSAND));
     assert_eq!(feed.feed.title.as_deref(), Some("T"));
-    assert_eq!(titles(&feed), ["A &amp; B", "C"]);
+    assert_eq!(titles(&feed), ["A & B", "C"]);
     Ok(())
 }
 
@@ -68,10 +68,7 @@ fn several_bare_ampersands_in_one_text_are_all_kept() -> Result<()> {
     let xml = br#"<rss version="2.0"><channel><title>a & b && c &amp; d</title></channel></rss>"#;
     let feed = parse(xml)?;
     assert!(feed.bozo);
-    assert_eq!(
-        feed.feed.title.as_deref(),
-        Some("a &amp; b &amp;&amp; c &amp; d")
-    );
+    assert_eq!(feed.feed.title.as_deref(), Some("a & b && c & d"));
     Ok(())
 }
 
@@ -81,7 +78,7 @@ fn ampersand_in_cdata_and_comments_is_untouched() -> Result<()> {
 <item><title><![CDATA[A & B]]></title></item></channel></rss>"#;
     let feed = parse(xml)?;
     assert!(!feed.bozo, "{:?}", feed.bozo_exception);
-    assert_eq!(titles(&feed), ["A &amp; B"]);
+    assert_eq!(titles(&feed), ["A & B"]);
     Ok(())
 }
 
@@ -90,7 +87,7 @@ fn escaped_ampersand_stays_well_formed() -> Result<()> {
     let xml = br#"<rss version="2.0"><channel><title>T &amp; U</title></channel></rss>"#;
     let feed = parse(xml)?;
     assert!(!feed.bozo);
-    assert_eq!(feed.feed.title.as_deref(), Some("T &amp; U"));
+    assert_eq!(feed.feed.title.as_deref(), Some("T & U"));
     Ok(())
 }
 
@@ -113,6 +110,6 @@ fn bare_ampersand_does_not_bypass_the_entry_limit() -> Result<()> {
     let limits = ParserLimits::default().with_max_entries(2);
     let feed = parse_with_limits(xml, limits)?;
     assert!(feed.bozo);
-    assert_eq!(titles(&feed), ["A &amp;", "B &amp;"]);
+    assert_eq!(titles(&feed), ["A &", "B &"]);
     Ok(())
 }

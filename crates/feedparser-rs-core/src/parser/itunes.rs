@@ -10,17 +10,18 @@ use quick_xml::events::{BytesStart, Event};
 use super::{
     common::{
         ElementForm, LimitedCollectionExt, check_depth, collect_attributes, find_attribute,
-        is_itunes_tag, itunes_entry_meta, itunes_feed_meta, read_item_prose, read_item_text,
-        read_prose, read_text, skip_element,
+        guessed_construct, is_itunes_tag, itunes_entry_meta, itunes_feed_meta, push_tag,
+        read_item_prose, read_item_text, read_prose, read_text, skip_element,
     },
     context::{EntryCtx, XmlCtx, XmlReader},
+    item_ns::{ItemFormat, add_last_author},
 };
 use crate::{
     ParserLimits,
     error::Result,
     types::{
         Email, Entry, FeedMeta, Image, ItunesCategory, ItunesFeedMeta, ItunesOwner, Person, Tag,
-        TextConstruct, Url, parse_explicit,
+        Url, parse_explicit,
     },
     util::text::truncate_to_length,
 };
@@ -107,6 +108,9 @@ fn parse_feed_itunes_text(
         read_text(xml.reader, xml.buf, xml.limits)
     };
     if !text.is_empty() {
+        if is(b"keywords") {
+            push_keyword_tags(&mut feed.tags, &text, xml.limits.max_tags);
+        }
         store_feed_itunes_text(&is, text, xml.limits, itunes_feed_meta(feed));
     }
     true
@@ -128,10 +132,8 @@ fn store_feed_itunes_text(
     } else if is(b"explicit") {
         meta.explicit = parse_explicit(&text);
     } else if is(b"keywords") {
-        meta.keywords = text
-            .split(',')
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
+        meta.keywords = keywords(&text)
+            .map(str::to_string)
             .take(limits.max_tags)
             .collect();
     } else if is(b"type") {
@@ -142,6 +144,27 @@ fn store_feed_itunes_text(
         meta.new_feed_url = Some(text.trim().to_string().into());
     } else if is(b"block") {
         meta.block = Some(u8::from(text.trim().eq_ignore_ascii_case("yes")));
+    }
+}
+
+fn keywords(text: &str) -> impl Iterator<Item = &str> {
+    text.split(',').map(str::trim).filter(|s| !s.is_empty())
+}
+
+fn itunes_tag(term: &str) -> Tag {
+    Tag {
+        term: term.into(),
+        scheme: Some(ITUNES_SCHEME.into()),
+        label: None,
+    }
+}
+
+fn push_keyword_tags(tags: &mut Vec<Tag>, text: &str, max_tags: usize) {
+    for term in keywords(text) {
+        if tags.len() >= max_tags {
+            break;
+        }
+        push_tag(tags, itunes_tag(term), max_tags);
     }
 }
 
@@ -331,6 +354,7 @@ fn push_category(
 /// Returns `Ok(true)` when `tag` is a recognised iTunes element and was consumed.
 pub(super) fn parse_item_itunes(
     ctx: &mut EntryCtx,
+    format: &ItemFormat<'_>,
     tag: &[u8],
     attrs: Attrs,
     entry: &mut Entry,
@@ -346,12 +370,11 @@ pub(super) fn parse_item_itunes(
     } else if is_itunes_tag(tag, b"author", ctx.namespaces) {
         let text = read_item_text(&mut ctx.xml, form);
         if !text.is_empty() {
-            // Promote to entry.author unless an earlier element named a person
-            if entry.author.as_deref().is_none_or(str::is_empty) {
-                entry.set_author(Person::from_name(&text));
-                entry
-                    .authors
-                    .try_push_limited(Person::from_name(&text), ctx.xml.limits.max_authors);
+            // Atom keeps an earlier person; in RSS the last one wins.
+            if matches!(format, ItemFormat::Rss(_))
+                || entry.author.as_deref().is_none_or(str::is_empty)
+            {
+                add_last_author(entry, Person::from_name(&text), ctx.xml.limits.max_authors);
             }
             itunes_entry_meta(entry).author = Some(text);
         }
@@ -367,6 +390,10 @@ pub(super) fn parse_item_itunes(
         if !text.is_empty() {
             itunes_entry_meta(entry).summary = Some(text);
         }
+        Ok(true)
+    } else if is_itunes_tag(tag, b"keywords", ctx.namespaces) {
+        let text = read_item_text(&mut ctx.xml, form);
+        push_keyword_tags(&mut entry.tags, &text, ctx.xml.limits.max_tags);
         Ok(true)
     } else if is_itunes_tag(tag, b"explicit", ctx.namespaces) {
         let text = read_item_text(&mut ctx.xml, form);
@@ -460,10 +487,10 @@ pub(super) fn apply_itunes_feed_promotions(feed: &mut FeedMeta) {
     let owner = itunes.owner.clone();
 
     if let Some(s) = subtitle {
-        feed.set_subtitle(TextConstruct::html(s));
+        feed.set_subtitle(guessed_construct(s));
     }
     if let Some(s) = summary {
-        feed.set_summary(TextConstruct::html(s));
+        feed.set_summary(guessed_construct(s));
     }
     // itunes:image href always wins over RSS <image> (#287).
     if let Some(url) = image {
@@ -534,10 +561,10 @@ pub(super) fn apply_itunes_entry_promotions(entry: &mut Entry) {
     );
 
     if let Some(s) = subtitle {
-        entry.set_subtitle(TextConstruct::html(s));
+        entry.set_subtitle(guessed_construct(s));
     }
     if let Some(s) = summary {
-        entry.set_summary(TextConstruct::html(s));
+        entry.set_summary(guessed_construct(s));
     }
     if let Some(url) = image {
         entry.image = Some(Image::new(url.trim().into()));

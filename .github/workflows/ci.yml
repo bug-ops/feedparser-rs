@@ -77,6 +77,7 @@ jobs:
             python:
               - 'crates/feedparser-rs-py/**'
               - 'crates/feedparser-rs-core/**'
+              - 'tests/fixtures/**'
               - 'Cargo.toml'
               - 'Cargo.lock'
             node:
@@ -344,6 +345,12 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
         python: ['3.11', '3.12', '3.13', '3.14', '3.15']
+        include:
+          # Free-threaded interpreters cannot load the abi3 wheel
+          - os: ubuntu-latest
+            python: '3.14t'
+          - os: ubuntu-latest
+            python: '3.15t'
         exclude:
           # Reduce matrix size - test all versions on Linux only
           - os: macos-latest

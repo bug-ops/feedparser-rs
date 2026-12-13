@@ -3,6 +3,10 @@
 //! One fragment is parsed as an RSS item / Atom entry and as an RSS channel / Atom feed;
 //! the namespace-derived fields and the bozo flag must agree.
 
+#[expect(
+    dead_code,
+    reason = "shared test helpers; this test binary uses a subset"
+)]
 mod common;
 
 use common::{atom, entry, item, rss};

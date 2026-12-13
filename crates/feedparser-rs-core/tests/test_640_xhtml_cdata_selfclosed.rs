@@ -1,5 +1,9 @@
 //! #640: CDATA and self-closed elements inside xhtml constructs.
 
+#[expect(
+    dead_code,
+    reason = "shared test helpers; this test binary uses a subset"
+)]
 mod common;
 
 use common::entry;

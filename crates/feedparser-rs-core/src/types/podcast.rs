@@ -18,6 +18,7 @@ use super::common::{MimeType, Url};
 /// assert_eq!(itunes.author.as_deref(), Some("John Doe"));
 /// ```
 #[derive(Debug, Clone, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct ItunesFeedMeta {
     /// Podcast author (itunes:author)
@@ -75,6 +76,7 @@ pub struct ItunesFeedMeta {
 /// assert_eq!(episode.duration.as_deref(), Some("1:00:00"));
 /// ```
 #[derive(Debug, Clone, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct ItunesEntryMeta {
     /// Episode title override (itunes:title)
@@ -117,6 +119,7 @@ pub struct ItunesEntryMeta {
 /// assert_eq!(owner.name.as_deref(), Some("Jane Doe"));
 /// ```
 #[derive(Debug, Clone, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct ItunesOwner {
     /// Owner's name (itunes:name)
@@ -140,6 +143,7 @@ pub struct ItunesOwner {
 /// assert_eq!(category.text, "Technology");
 /// ```
 #[derive(Debug, Clone)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct ItunesCategory {
     /// Category name (text attribute)
@@ -183,6 +187,7 @@ impl ItunesCategory {
 /// assert!(podcast.guid.is_some());
 /// ```
 #[derive(Debug, Clone, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct PodcastMeta {
     /// Transcript URLs (podcast:transcript)
@@ -253,6 +258,7 @@ pub struct PodcastMeta {
 /// assert_eq!(value.recipients.len(), 2);
 /// ```
 #[derive(Debug, Clone, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct PodcastValue {
     /// Payment type (type attribute): "lightning", "hive", etc.
@@ -294,6 +300,7 @@ pub struct PodcastValue {
 /// assert_eq!(recipient.fee, Some(false));
 /// ```
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct PodcastValueRecipient {
     /// Recipient's name (name attribute)
@@ -341,6 +348,7 @@ pub struct PodcastValueRecipient {
 /// assert_eq!(split.remote_percentage, 100.0);
 /// ```
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct PodcastValueTimeSplit {
     /// Start time in seconds within the episode (startTime attribute)
@@ -394,6 +402,7 @@ impl Default for PodcastValueTimeSplit {
 /// assert_eq!(transcript.url, "https://example.com/transcript.txt");
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct PodcastTranscript {
     /// Transcript URL (url attribute)
@@ -448,6 +457,7 @@ impl PodcastTranscript {
 /// assert_eq!(funding.url, "https://example.com/donate");
 /// ```
 #[derive(Debug, Clone)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct PodcastFunding {
     /// Funding URL (url attribute)
@@ -497,6 +507,7 @@ impl PodcastFunding {
 /// assert_eq!(host.role.as_deref(), Some("host"));
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct PodcastPerson {
     /// Person's name (text content)
@@ -561,6 +572,7 @@ impl PodcastPerson {
 /// assert_eq!(chapters.url, "https://example.com/chapters.json");
 /// ```
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct PodcastChapters {
     /// Chapters file URL (url attribute)
@@ -593,6 +605,7 @@ pub struct PodcastChapters {
 /// assert_eq!(soundbite.duration, 30.0);
 /// ```
 #[derive(Debug, Clone, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct PodcastSoundbite {
     /// Start time in seconds (startTime attribute)
@@ -607,6 +620,7 @@ pub struct PodcastSoundbite {
 ///
 /// A single source URI within a `podcast:alternateEnclosure` element.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct PodcastAlternateEnclosureSource {
     /// Source URI (uri attribute, required)
@@ -624,6 +638,7 @@ pub struct PodcastAlternateEnclosureSource {
 ///
 /// Cryptographic integrity check for enclosure sources.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct PodcastIntegrity {
     /// Integrity type (type attribute): "sri" or "pgp-signature"
@@ -639,6 +654,7 @@ pub struct PodcastIntegrity {
 ///
 /// Namespace: `https://podcastindex.org/namespace/1.0`
 #[derive(Debug, Clone, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct PodcastAlternateEnclosure {
     /// MIME type (type attribute, required)
@@ -671,6 +687,7 @@ pub struct PodcastAlternateEnclosure {
 ///
 /// Namespace: `https://podcastindex.org/namespace/1.0`
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct PodcastLocation {
     /// Human-readable location name (text content)
@@ -685,6 +702,7 @@ pub struct PodcastLocation {
 ///
 /// A reference to a remote podcast feed or episode, used within `podcast:podroll`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct PodcastRemoteItem {
     /// Feed GUID (feedGuid attribute)
@@ -709,6 +727,7 @@ pub struct PodcastRemoteItem {
 ///
 /// Namespace: `https://podcastindex.org/namespace/1.0`
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct PodcastSocialInteract {
     /// Social thread URI (uri attribute, required)
@@ -737,6 +756,7 @@ pub struct PodcastSocialInteract {
 ///
 /// Namespace: `https://podcastindex.org/namespace/1.0`
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct PodcastTxt {
     /// Purpose of the text (purpose attribute)
@@ -751,6 +771,7 @@ pub struct PodcastTxt {
 ///
 /// Namespace: `https://podcastindex.org/namespace/1.0`
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct PodcastUpdateFrequency {
     /// iCalendar RRULE string (rrule attribute)
@@ -769,6 +790,7 @@ pub struct PodcastUpdateFrequency {
 ///
 /// Namespace: `https://podcastindex.org/namespace/1.0`
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct PodcastFollow {
     /// Follow URL (url attribute, required)
@@ -802,6 +824,7 @@ pub struct PodcastFollow {
 /// assert_eq!(chat.server, "matrix.example.com");
 /// ```
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct PodcastChat {
     /// Chat server address (server attribute, required)
@@ -829,6 +852,7 @@ pub struct PodcastChat {
 /// assert!(podcast.soundbite.is_empty());
 /// ```
 #[derive(Debug, Clone, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct PodcastEntryMeta {
     /// Transcript URLs (podcast:transcript)

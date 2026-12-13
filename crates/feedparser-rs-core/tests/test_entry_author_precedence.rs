@@ -1,6 +1,6 @@
 //! Tests for issue #172: entry.author precedence and raw string format.
 //!
-//! 1. dc:creator must override <author> in entry.author
+//! 1. of `<author>` and dc:creator, the last one wins (#698)
 //! 2. <author> raw string must be preserved in entry.author (not parsed name)
 
 use feedparser_rs::parse;
@@ -13,13 +13,12 @@ fn test_dc_creator_overrides_author() {
 
     // dc:creator wins over <author>
     assert_eq!(entry.author.as_deref(), Some("DC Creator"));
-    // author_detail should be parsed from <author>
+    // the last author element also provides author_detail
     let detail = entry
         .author_detail
         .as_ref()
         .expect("author_detail must be set");
-    assert_eq!(detail.name.as_deref(), Some("Name"));
-    assert_eq!(detail.email.as_deref(), Some("email@x.com"));
+    assert_eq!(detail.name.as_deref(), Some("DC Creator"));
     // dc_creator field
     assert_eq!(entry.dc_creator.as_deref(), Some("DC Creator"));
     // feed must not have bozo
@@ -27,14 +26,13 @@ fn test_dc_creator_overrides_author() {
 }
 
 #[test]
-fn test_dc_creator_overrides_author_when_dc_first() {
-    // Regression test for order-dependent bug: dc:creator appears BEFORE <author>
+fn test_author_wins_over_an_earlier_dc_creator() {
+    // dc:creator appears before <author>
     let xml = include_bytes!("../../../tests/fixtures/rss/entry_author_dc_creator_first.xml");
     let result = parse(xml).unwrap();
     let entry = &result.entries[0];
 
-    // dc:creator must win even when it appears before <author>
-    assert_eq!(entry.author.as_deref(), Some("DC Creator"));
+    assert_eq!(entry.author.as_deref(), Some("email@x.com (Name)"));
     let detail = entry
         .author_detail
         .as_ref()

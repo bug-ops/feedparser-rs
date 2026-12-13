@@ -4,6 +4,7 @@
 //! the `xml:base` attribute used in Atom and some RSS feeds.
 
 use super::ssrf;
+use super::url_scheme::{SchemeClass, classify};
 use url::Url;
 
 /// Validates that a URL is safe for external use (no SSRF risks)
@@ -253,9 +254,10 @@ impl BaseUrlContext {
     ///
     /// # Security
     ///
-    /// If the resolved URL fails SSRF safety checks (localhost, private IPs,
-    /// dangerous schemes), the original `href` is returned unchanged instead
-    /// of the resolved URL.
+    /// A URL whose scheme is not on the allow-list (such as `javascript:` or `data:`)
+    /// resolves to an empty string. If the resolved URL otherwise fails SSRF safety
+    /// checks (localhost, private IPs, `file:`), the original `href` is returned
+    /// unchanged instead of the resolved URL.
     ///
     /// # Security
     ///
@@ -300,15 +302,15 @@ impl BaseUrlContext {
         // scheme/SSRF checks below always run on whatever it returns, so a
         // feed-supplied absolute `href` is validated regardless of that setting.
         let resolved = self.resolve(href);
+        if classify(&resolved) == SchemeClass::Unacceptable {
+            return String::new();
+        }
 
         // Use lowercase for case-insensitive scheme comparison (RFC 3986)
         let resolved_lower = resolved.to_lowercase();
 
-        // Block dangerous schemes (file://, data://, javascript://, etc.)
-        // Case-insensitive to prevent bypass via FILE://, JAVASCRIPT:, etc.
+        // Never join these against a base. Case-insensitive, so FILE:// matches too.
         if resolved_lower.starts_with("file://")
-            || resolved_lower.starts_with("data:")
-            || resolved_lower.starts_with("javascript:")
             || resolved_lower.starts_with("ftp://")
             || resolved_lower.starts_with("gopher://")
         {

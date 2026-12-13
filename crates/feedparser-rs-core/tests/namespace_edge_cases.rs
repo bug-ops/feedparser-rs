@@ -138,13 +138,12 @@ fn test_dc_fallback_behavior() {
     assert_eq!(feed.feed.author.as_deref(), Some("DC Author"));
     assert_eq!(feed.feed.dc_creator.as_deref(), Some("DC Author"));
 
-    // Entry level: dc:creator takes precedence over <author> (regardless of order).
+    // Entry level: the last author element wins.
     let entry = &feed.entries[0];
     assert_eq!(entry.author.as_deref(), Some("DC Entry Author"));
-    // author_detail is parsed from <author> element
     let detail = entry.author_detail.as_ref().unwrap();
-    assert_eq!(detail.name.as_deref(), Some("RSS Author"));
-    assert_eq!(detail.email.as_deref(), Some("rss@example.com"));
+    assert_eq!(detail.name.as_deref(), Some("DC Entry Author"));
+    assert_eq!(entry.authors[0].email.as_deref(), Some("rss@example.com"));
     assert_eq!(entry.dc_creator.as_deref(), Some("DC Entry Author"));
 }
 

@@ -1,6 +1,10 @@
 //! #639: empty elements outside the #619 list must not overwrite earlier values,
 //! add empty records or block later fallbacks.
 
+#[expect(
+    dead_code,
+    reason = "shared test helpers; this test binary uses a subset"
+)]
 mod common;
 
 use common::{atom, entry, feed_itunes, item, rss};

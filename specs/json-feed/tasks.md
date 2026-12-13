@@ -37,6 +37,12 @@ related:
 - [x] T017: Recognize a feed without a known `version` by its members (FR-009, FR-016) (#672)
 - [x] T018: Keep numeric item ids as written (FR-014) (#675)
 
+## Plain-text parity
+
+- [x] T019: Plain-text titles, description and summaries (FR-005) (#694)
+- [x] T020: Treat unacceptable URLs as absent (FR-017) (#683)
+- [x] T021: Keep out-of-range numeric ids (FR-014) (#688)
+
 ## Open
 
 (none)

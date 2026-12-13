@@ -37,7 +37,7 @@ module-name = "feedparser_rs._feedparser_rs"
 dev = [
     "pytest>=9.0,<10",
     "ruff>=0.9,<1",
-    "feedparser>=6.0.12",
+    "feedparser==6.0.14",
 ]
 
 [tool.ruff]

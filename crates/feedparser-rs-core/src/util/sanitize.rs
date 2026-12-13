@@ -3,6 +3,7 @@
 //! This module provides functions for sanitizing HTML content to prevent XSS attacks
 //! while preserving safe formatting.
 
+use super::html_cost::within_serializer_budget;
 use crate::ParserLimits;
 use crate::types::{Content, Entry, FeedMeta, MimeType, ParsedFeed, TextConstruct, TextType};
 use ammonia::Builder;
@@ -88,19 +89,21 @@ static SAFE_HTML_BUILDER: LazyLock<Builder<'static>> = LazyLock::new(|| {
     builder
 });
 
+/// Configuration of [`strip_tags`]: no tag survives.
+static TEXT_ONLY_BUILDER: LazyLock<Builder<'static>> = LazyLock::new(|| {
+    let mut builder = Builder::default();
+    builder.tags(HashSet::new());
+    builder
+});
+
 /// Sanitize HTML content, removing dangerous tags and attributes
 ///
 /// This function uses ammonia to clean HTML content, allowing only safe tags
 /// and attributes. It's designed to match feedparser's sanitization behavior.
 ///
-/// # Performance
-///
-/// This is a low-level primitive: it always runs the input through ammonia's
-/// HTML5 tree builder, which exhibits quadratic-time behavior on pathologically
-/// deep tag nesting. Prefer [`sanitize_feed`] for parsed feed content — it
-/// applies a nesting-depth bound (`ParserLimits::max_html_nesting_depth`) before
-/// calling this function, falling back to plain-text escaping for input that
-/// exceeds it.
+/// Input that is nested deeper than [`ParserLimits::max_html_nesting_depth`] or whose
+/// serialization would take quadratic time is not parsed as markup: it is returned as
+/// escaped text, with its character references decoded once.
 ///
 /// # Arguments
 ///
@@ -120,7 +123,7 @@ static SAFE_HTML_BUILDER: LazyLock<Builder<'static>> = LazyLock::new(|| {
 /// assert_eq!(safe_html, "<p>Hello</p>");
 /// ```
 pub fn sanitize_html(input: &str) -> String {
-    SAFE_HTML_BUILDER.clean(input).to_string()
+    sanitize_html_bounded(input, ParserLimits::default().max_html_nesting_depth)
 }
 
 /// Decode HTML entities to Unicode characters
@@ -139,6 +142,9 @@ pub fn decode_entities(input: &str) -> String {
 
 /// Strip all HTML tags, leaving only text content
 ///
+/// Input rejected for the reasons given in [`sanitize_html`] is escaped instead, so the
+/// result never contains a tag.
+///
 /// # Examples
 ///
 /// ```
@@ -147,10 +153,38 @@ pub fn decode_entities(input: &str) -> String {
 /// assert_eq!(strip_tags("<p>Hello <b>world</b></p>"), "Hello world");
 /// ```
 pub fn strip_tags(input: &str) -> String {
-    Builder::default()
-        .tags(HashSet::new())
-        .clean(input)
-        .to_string()
+    clean_bounded(
+        &TEXT_ONLY_BUILDER,
+        input,
+        ParserLimits::default().max_html_nesting_depth,
+    )
+}
+
+/// Whether `value` holds a tag-forming `<` or a character reference, which tells markup
+/// apart from plain text in formats that do not declare a type (#694).
+pub(crate) fn has_markup_signal(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    value.match_indices(['<', '&']).any(|(at, found)| {
+        let rest = &bytes[at + 1..];
+        if found == "<" {
+            rest.first()
+                .is_some_and(|&b| b.is_ascii_alphabetic() || matches!(b, b'/' | b'!' | b'?'))
+        } else {
+            starts_reference(rest)
+        }
+    })
+}
+
+/// Whether `rest`, the bytes after a `&`, completes `name;`, `#d;` or `#xh;`.
+fn starts_reference(rest: &[u8]) -> bool {
+    let (body, is_member): (&[u8], fn(&u8) -> bool) = match rest {
+        [b'#', b'x' | b'X', tail @ ..] => (tail, u8::is_ascii_hexdigit),
+        [b'#', tail @ ..] => (tail, u8::is_ascii_digit),
+        [first, ..] if first.is_ascii_alphabetic() => (rest, u8::is_ascii_alphanumeric),
+        _ => return false,
+    };
+    let len = body.iter().take_while(|b| is_member(b)).count();
+    len > 0 && body.get(len) == Some(&b';')
 }
 
 /// Sanitize every HTML-bearing field of a parsed feed, in place.
@@ -194,19 +228,19 @@ fn sanitize_feed_meta(meta: &mut FeedMeta, limits: &ParserLimits) {
     sanitize_pair(&mut meta.subtitle, &mut meta.subtitle_detail, limits);
     sanitize_pair(&mut meta.summary, &mut meta.summary_detail, limits);
     sanitize_pair(&mut meta.rights, &mut meta.rights_detail, limits);
-    sanitize_opt(&mut meta.dc_rights, limits);
+    sanitize_if_markup(&mut meta.dc_rights, limits);
 
     if let Some(image) = &mut meta.image {
-        sanitize_opt(&mut image.title, limits);
-        sanitize_opt(&mut image.description, limits);
+        sanitize_if_markup(&mut image.title, limits);
+        sanitize_if_markup(&mut image.description, limits);
     }
     if let Some(textinput) = &mut meta.textinput {
-        sanitize_opt(&mut textinput.title, limits);
-        sanitize_opt(&mut textinput.description, limits);
+        sanitize_if_markup(&mut textinput.title, limits);
+        sanitize_if_markup(&mut textinput.description, limits);
     }
     if let Some(itunes) = &mut meta.itunes {
-        sanitize_opt(&mut itunes.subtitle, limits);
-        sanitize_opt(&mut itunes.summary, limits);
+        sanitize_if_markup(&mut itunes.subtitle, limits);
+        sanitize_if_markup(&mut itunes.summary, limits);
     }
 }
 
@@ -216,22 +250,22 @@ fn sanitize_entry(entry: &mut Entry, limits: &ParserLimits) {
     sanitize_pair(&mut entry.subtitle, &mut entry.subtitle_detail, limits);
     sanitize_pair(&mut entry.summary, &mut entry.summary_detail, limits);
     sanitize_pair(&mut entry.rights, &mut entry.rights_detail, limits);
-    sanitize_opt(&mut entry.dc_rights, limits);
-    sanitize_opt(&mut entry.media_title, limits);
-    sanitize_opt(&mut entry.media_description, limits);
+    sanitize_if_markup(&mut entry.dc_rights, limits);
+    sanitize_if_markup(&mut entry.media_title, limits);
+    sanitize_if_markup(&mut entry.media_description, limits);
 
     for content in &mut entry.content {
         sanitize_content(content, limits);
     }
 
     if let Some(source) = &mut entry.source {
-        sanitize_opt(&mut source.title, limits);
-        sanitize_opt(&mut source.rights, limits);
+        sanitize_if_markup(&mut source.title, limits);
+        sanitize_if_markup(&mut source.rights, limits);
     }
     if let Some(itunes) = &mut entry.itunes {
-        sanitize_opt(&mut itunes.title, limits);
-        sanitize_opt(&mut itunes.subtitle, limits);
-        sanitize_opt(&mut itunes.summary, limits);
+        sanitize_if_markup(&mut itunes.title, limits);
+        sanitize_if_markup(&mut itunes.subtitle, limits);
+        sanitize_if_markup(&mut itunes.summary, limits);
     }
 }
 
@@ -252,11 +286,16 @@ fn sanitize_pair(
     {
         return;
     }
+    let mirrors_detail = value.as_deref() == detail.as_ref().map(|d| d.value.as_str());
     sanitize_opt(value, limits);
     if let Some(detail) = detail
         && detail.content_type != TextType::Text
     {
-        detail.value = sanitize_html_bounded(&detail.value, limits.max_html_nesting_depth);
+        // The flat value usually repeats the detail: parse it once.
+        match value {
+            Some(clean) if mirrors_detail => detail.value.clone_from(clean),
+            _ => detail.value = sanitize_html_bounded(&detail.value, limits.max_html_nesting_depth),
+        }
     }
 }
 
@@ -286,20 +325,32 @@ fn sanitize_opt(value: &mut Option<String>, limits: &ParserLimits) {
     }
 }
 
+/// Sanitizes a field that has no type metadata and is plain text unless it shows markup.
+fn sanitize_if_markup(value: &mut Option<String>, limits: &ParserLimits) {
+    if value.as_deref().is_some_and(has_markup_signal) {
+        sanitize_opt(value, limits);
+    }
+}
+
 /// Sanitize HTML, falling back to plain-text escaping when the input is nested
-/// deeper than `max_depth`.
+/// deeper than `max_depth` or too costly to serialize.
 ///
 /// Ammonia's HTML5 tree builder exhibits quadratic-time behavior on
 /// pathologically deep tag nesting within a single text field (verified:
 /// hundreds-of-times slowdown on a single deeply nested `<div>` chain). Rather
 /// than feed such input to ammonia unbounded, it is instead escaped as plain
 /// text via `escape_html_plain`, which is O(n) regardless of nesting shape and
-/// still guarantees no markup survives (#438).
+/// still guarantees no markup survives (#438). The serialization cost is bounded the
+/// same way (#684); the nesting check runs first because the cost check parses.
 fn sanitize_html_bounded(input: &str, max_depth: usize) -> String {
-    if html_nesting_exceeds(input, max_depth) {
-        escape_html_plain(input)
+    clean_bounded(&SAFE_HTML_BUILDER, input, max_depth)
+}
+
+fn clean_bounded(builder: &Builder<'_>, input: &str, max_depth: usize) -> String {
+    if html_nesting_exceeds(input, max_depth) || !within_serializer_budget(input) {
+        escape_html_plain(&decode_entities(input))
     } else {
-        sanitize_html(input)
+        builder.clean(input).to_string()
     }
 }
 
@@ -497,6 +548,24 @@ mod tests {
         sanitize_pair(&mut value, &mut detail, &ParserLimits::default());
         assert!(!value.unwrap_or_default().contains("onerror"));
         assert_eq!(detail.map(|d| d.value).as_deref(), Some("plain"));
+    }
+
+    #[test]
+    fn markup_signal_needs_a_tag_opener_or_a_complete_reference() {
+        for markup in [
+            "<b>",
+            "a</p>",
+            "<!--",
+            "<?x",
+            "&amp;",
+            "a &#38; b",
+            "&#x3C;",
+        ] {
+            assert!(has_markup_signal(markup), "{markup}");
+        }
+        for text in ["AT&T", "a < b", "x<1", "&#;", "&#x;", "&;", "x <", "& amp;"] {
+            assert!(!has_markup_signal(text), "{text}");
+        }
     }
 
     #[test]

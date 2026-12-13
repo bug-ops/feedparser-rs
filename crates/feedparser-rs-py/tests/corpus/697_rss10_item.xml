@@ -1,0 +1,3 @@
+<?xml version="1.0"?>
+<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns="http://purl.org/rss/1.0/" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd">
+<channel><title>T</title></channel><item><content:encoded>&lt;p&gt;hi&lt;/p&gt;</content:encoded><itunes:author>IA</itunes:author><enclosure url="http://a/e" type="a/b" length="1"/></item></rdf:RDF>

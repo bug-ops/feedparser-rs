@@ -58,6 +58,7 @@ pub const MEDIA_NAMESPACE: &str = "http://search.yahoo.com/mrss/";
 /// assert_eq!(content.url, "https://example.com/video.mp4");
 /// ```
 #[derive(Debug, Clone, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct MediaContent {
     /// URL of the media object (url attribute)
@@ -116,6 +117,7 @@ pub struct MediaContent {
 /// assert_eq!(thumbnail.url, "https://example.com/thumb.jpg");
 /// ```
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct MediaThumbnail {
     /// URL of the thumbnail image (url attribute)

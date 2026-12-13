@@ -13,7 +13,10 @@ use crate::{
         Content, Enclosure, Entry, FeedMeta, FeedVersion, Image, LimitedCollectionExt, Link,
         ParseFrom, ParsedFeed, Person, Tag, TextConstruct,
     },
-    util::date::parse_date,
+    util::{
+        date::parse_date,
+        url_scheme::{SchemeClass, classify},
+    },
 };
 use serde_json::Value;
 use std::collections::HashMap;
@@ -169,27 +172,38 @@ fn is_json_extension_key(key: &str) -> bool {
     chars.next() == Some('_') && chars.next().is_some_and(char::is_alphabetic)
 }
 
+/// Whether a consumer may be handed `url` as a link; one rejected for its scheme is not
+/// stored at all, so that it cannot stand in for a good one (#683).
+fn is_linkable(url: &str) -> bool {
+    classify(url) != SchemeClass::Unacceptable
+}
+
+/// The string member `key` of `object`, if it can be stored as a link.
+fn link_member<'a>(object: &'a Value, key: &str) -> Option<&'a str> {
+    object
+        .get(key)
+        .and_then(Value::as_str)
+        .filter(|url| is_linkable(url))
+}
+
 /// The URL of a usable hub. The projection filters by it too, so capped hubs stay in step.
 fn hub_url(hub: &Value) -> Option<&str> {
     hub.get("url")
         .and_then(Value::as_str)
-        .filter(|url| !url.is_empty())
+        .filter(|url| !url.is_empty() && is_linkable(url))
 }
 
 /// Maps the feed members; the projection has already applied `max_text_length`.
 fn parse_feed_metadata(json: &Value, feed: &mut FeedMeta, limits: &ParserLimits) {
     if let Some(title) = json.get("title").and_then(|v| v.as_str()) {
-        // JSON Feed spec mandates plain text here, but consumers historically render
-        // title raw regardless of spec; treated as potentially unsafe HTML by default
-        // so it goes through sanitization rather than being trusted (fail-closed, #438).
-        feed.set_title(TextConstruct::html(title));
+        feed.set_title(TextConstruct::text(title));
     }
 
-    if let Some(url) = json.get("home_page_url").and_then(|v| v.as_str()) {
+    if let Some(url) = link_member(json, "home_page_url") {
         feed.link = Some(url.to_string());
     }
 
-    if let Some(feed_url) = json.get("feed_url").and_then(|v| v.as_str()) {
+    if let Some(feed_url) = link_member(json, "feed_url") {
         let _ = feed.links.try_push_limited(
             Link::self_link(feed_url, "application/feed+json"),
             limits.max_links_per_feed,
@@ -197,8 +211,7 @@ fn parse_feed_metadata(json: &Value, feed: &mut FeedMeta, limits: &ParserLimits)
     }
 
     if let Some(description) = json.get("description").and_then(|v| v.as_str()) {
-        // See feed title above: treated as potentially unsafe HTML by default (#438).
-        feed.subtitle_detail = Some(TextConstruct::html(description));
+        feed.subtitle_detail = Some(TextConstruct::text(description));
         feed.subtitle = Some(description.to_string());
     }
 
@@ -331,14 +344,14 @@ fn parse_item_identity(json: &Value, entry: &mut Entry, limits: &ParserLimits) -
         IdMember::Mistyped => true,
     };
 
-    if let Some(url) = json.get("url").and_then(|v| v.as_str()) {
+    if let Some(url) = link_member(json, "url") {
         entry.link = Some(url.to_string());
         let _ = entry
             .links
             .try_push_limited(Link::alternate(url), limits.max_links_per_entry);
     }
 
-    if let Some(external_url) = json.get("external_url").and_then(|v| v.as_str()) {
+    if let Some(external_url) = link_member(json, "external_url") {
         let _ = entry
             .links
             .try_push_limited(Link::related(external_url), limits.max_links_per_entry);
@@ -351,14 +364,7 @@ fn parse_item_identity(json: &Value, entry: &mut Entry, limits: &ParserLimits) -
 /// Parse item text fields: title, `content_html`, `content_text`, summary.
 fn parse_item_text(json: &Value, entry: &mut Entry, limits: &ParserLimits) {
     if let Some(title) = json.get("title").and_then(|v| v.as_str()) {
-        // See feed title in parse_feed_metadata: treated as potentially unsafe
-        // HTML by default regardless of the JSON Feed "plain text" spec (#438).
-        entry.set_title(TextConstruct {
-            value: title.to_string(),
-            content_type: crate::types::TextType::Html,
-            language: None,
-            base: None,
-        });
+        entry.set_title(TextConstruct::text(title));
     }
 
     if let Some(content_html) = json.get("content_html").and_then(|v| v.as_str()) {
@@ -388,20 +394,14 @@ fn parse_item_text(json: &Value, entry: &mut Entry, limits: &ParserLimits) {
     }
 
     if let Some(summary) = json.get("summary").and_then(|v| v.as_str()) {
-        // See entry title above: treated as potentially unsafe HTML by default (#438).
-        entry.set_summary(TextConstruct {
-            value: summary.to_string(),
-            content_type: crate::types::TextType::Html,
-            language: None,
-            base: None,
-        });
+        entry.set_summary(TextConstruct::text(summary));
     }
 }
 
 /// Parse item media and date fields: image, `banner_image`, `date_published`,
 /// `date_modified`, attachments.
 fn parse_item_media_and_dates(json: &Value, entry: &mut Entry, limits: &ParserLimits) {
-    if let Some(image) = json.get("image").and_then(|v| v.as_str()) {
+    if let Some(image) = link_member(json, "image") {
         let _ = entry.links.try_push_limited(
             Link::enclosure(image, Some("image/*".into())),
             limits.max_links_per_entry,
@@ -412,7 +412,7 @@ fn parse_item_media_and_dates(json: &Value, entry: &mut Entry, limits: &ParserLi
         }
     }
 
-    if let Some(banner) = json.get("banner_image").and_then(|v| v.as_str())
+    if let Some(banner) = link_member(json, "banner_image")
         && !banner.is_empty()
     {
         let _ = entry
@@ -500,6 +500,7 @@ fn parse_person(author: &Value) -> Option<Person> {
 }
 
 fn parse_attachment(attachment: &Value) -> Option<Enclosure> {
+    link_member(attachment, "url")?;
     let mut enclosure = Enclosure::parse_from(attachment)?;
     enclosure.json_extensions = extension_members(attachment);
     Some(enclosure)
@@ -509,6 +510,60 @@ fn parse_attachment(attachment: &Value) -> Option<Enclosure> {
 mod tests {
     use super::*;
     use crate::util::text::truncate_to_length;
+
+    #[test]
+    fn test_blanked_urls_are_not_stored_as_links() {
+        let json = br#"{
+            "version": "https://jsonfeed.org/version/1.1",
+            "title": "t",
+            "home_page_url": "javascript:x",
+            "feed_url": "javascript:x",
+            "hubs": [{"type": "a", "url": "javascript:x"}],
+            "items": [{
+                "id": "1",
+                "url": "javascript:x",
+                "external_url": "data:x",
+                "image": "javascript:x",
+                "banner_image": "vbscript:x",
+                "attachments": [
+                    {"url": "javascript:x", "mime_type": "a/b"},
+                    {"url": "http://good.example/a", "mime_type": "a/b"}
+                ]
+            }]
+        }"#;
+
+        let feed = parse_json_feed(json).unwrap();
+        assert_eq!(feed.feed.link, None);
+        assert!(feed.feed.links.is_empty());
+        let entry = &feed.entries[0];
+        assert_eq!(entry.link, None);
+        assert_eq!(entry.external_url, None);
+        assert!(entry.image.is_none());
+        assert!(entry.links.is_empty());
+        assert_eq!(entry.enclosures.len(), 1);
+        assert_eq!(entry.enclosures[0].url.as_str(), "http://good.example/a");
+    }
+
+    #[test]
+    fn test_blanked_attachments_do_not_count_towards_the_enclosure_cap() {
+        let json = br#"{
+            "version": "https://jsonfeed.org/version/1.1",
+            "title": "t",
+            "items": [{"id": "1", "attachments": [
+                {"url": "javascript:x"},
+                {"url": "http://good.example/a"}
+            ]}]
+        }"#;
+        let limits = ParserLimits {
+            max_enclosures: 1,
+            ..ParserLimits::default()
+        };
+
+        let feed = parse_json_feed_with_limits(json, limits).unwrap();
+        let enclosures = &feed.entries[0].enclosures;
+        assert_eq!(enclosures.len(), 1);
+        assert_eq!(enclosures[0].url.as_str(), "http://good.example/a");
+    }
 
     #[test]
     fn test_parse_minimal_json_feed() {

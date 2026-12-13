@@ -12,6 +12,7 @@ use std::collections::HashMap;
 
 /// Feed metadata
 #[derive(Debug, Clone, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct FeedMeta {
     /// Feed title
@@ -149,7 +150,11 @@ pub struct FeedMeta {
 ///
 /// This is the main result type returned by the parser, analogous to
 /// Python feedparser's `FeedParserDict`.
+///
+/// With the `serde` feature it can be serialized and deserialized. Deserialization
+/// applies no parser limits and no sanitization: only load data this crate produced.
 #[derive(Debug, Clone, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct ParsedFeed {
     /// Feed metadata
