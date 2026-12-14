@@ -659,4 +659,18 @@ mod tests {
         assert!(!is_safe_url(""));
         assert!(!is_safe_url("://invalid"));
     }
+
+    #[test]
+    fn test_absolute_web_urls_are_not_renormalized() {
+        for href in ["http://Example.com", "https://Example.com"] {
+            assert_eq!(resolve_url(href, Some("http://base.example/")), href);
+        }
+    }
+
+    #[test]
+    fn test_resolve_safe_never_joins_an_ftp_base() {
+        let mut context = BaseUrlContext::new();
+        context.update_base("ftp://files.example/dir/");
+        assert_eq!(context.resolve_safe("a.xml"), "a.xml");
+    }
 }

@@ -18,6 +18,7 @@ use crate::Entry;
 use crate::limits::ParserLimits;
 use crate::types::generics::LimitedCollectionExt;
 use crate::types::{FeedMeta, Link};
+use crate::util::url_scheme::{SchemeClass, classify};
 
 /// Creative Commons namespace URI (modern)
 pub const CC: &str = "http://creativecommons.org/ns#";
@@ -105,6 +106,13 @@ pub fn handle_entry_element(
         }
         _ => false,
     }
+}
+
+/// The license URL of a Creative Commons element, unless its scheme is not allowed.
+///
+/// Read apart from the `rel="license"` link, which a full collection drops.
+pub(crate) fn accepted_license_url(attrs: &[(Vec<u8>, String)], text: &str) -> Option<String> {
+    extract_license_url(attrs, text).filter(|url| classify(url) != SchemeClass::Unacceptable)
 }
 
 /// Extract license URL from element

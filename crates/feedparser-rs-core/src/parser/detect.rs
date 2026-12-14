@@ -1,7 +1,9 @@
 //! Feed format detection from XML/JSON content
 
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::fmt;
+use std::hash::{Hash, Hasher};
 
 use crate::types::FeedVersion;
 use quick_xml::{Reader, events::BytesStart, events::Event};
@@ -339,47 +341,242 @@ const VOID_ELEMENTS: [&[u8]; 14] = [
 /// inside another element, a comment or a CDATA section.
 ///
 /// Markup before a feed (such as a server warning) closes what it opens, whereas a page
-/// that merely quotes a feed nests it, so only a candidate at depth 0 is a root.
+/// that merely quotes a feed nests it, so only a candidate at depth 0 is a root. An
+/// element that is never closed opens no level, so it cannot hide the root (#719).
 fn find_feed_root(data: &[u8]) -> Option<usize> {
-    let mut at = 0;
-    let mut depth: usize = 0;
-    loop {
-        at += data.get(at..)?.iter().position(|&b| b == b'<')?;
-        let tag = &data[at + 1..];
-        let section = [(&b"!--"[..], &b"-->"[..]), (&b"![CDATA["[..], &b"]]>"[..])]
-            .into_iter()
-            .find_map(|(open, close)| Some((open.len(), tag.strip_prefix(open)?, close)));
-        if let Some((open, body, close)) = section {
-            // An unterminated section holds the rest of the input; searching it again
-            // from each `<` inside would be quadratic.
-            let end = find(body, close)?;
-            at += 1 + open + end + close.len();
-            continue;
-        }
-        if tag.starts_with(b"/") {
-            depth = depth.saturating_sub(1);
-        } else if tag.first().is_some_and(u8::is_ascii_alphabetic) {
-            let name_end = tag
-                .iter()
-                .position(|&b| b.is_ascii_whitespace() || matches!(b, b'>' | b'/' | b'<'))?;
-            let name = &tag[..name_end];
-            let is_root = matches!(name, b"rss" | b"feed")
-                || name.rsplit(|&b| b == b':').next() == Some(b"RDF");
-            if depth == 0 && is_root && tag[name_end] != b'<' {
-                return Some(at);
+    let mut opened_before = false;
+    for markup in Tags::new(data) {
+        if let Markup::Start {
+            at,
+            name,
+            terminated,
+            opens,
+        } = markup
+        {
+            if terminated && is_root_name(name) {
+                return if opened_before {
+                    find_unenclosed_root(data)
+                } else {
+                    Some(at)
+                };
             }
-            let tag_end = tag.iter().position(|&b| matches!(b, b'>' | b'<'))?;
-            let closed = tag[tag_end] == b'>' && tag[..tag_end].ends_with(b"/");
-            if !closed && !VOID_ELEMENTS.iter().any(|v| name.eq_ignore_ascii_case(v)) {
-                depth += 1;
-                // Script and style content is not markup.
-                if name.eq_ignore_ascii_case(b"script") || name.eq_ignore_ascii_case(b"style") {
-                    at += 1 + find_end_tag(tag, name)?;
-                    continue;
+            opened_before |= opens;
+        }
+    }
+    None
+}
+
+fn is_root_name(name: &[u8]) -> bool {
+    matches!(name, b"rss" | b"feed") || name.rsplit(|&b| b == b':').next() == Some(b"RDF")
+}
+
+/// [`find_feed_root`] for a document that opens elements before its first candidate.
+///
+/// A candidate stands until an element opened before it is closed. Candidates that
+/// follow a standing one are nested whenever it is, so one is enough to remember.
+fn find_unenclosed_root(data: &[u8]) -> Option<usize> {
+    let mut open = OpenElements::default();
+    let mut candidate = None;
+    for markup in Tags::new(data) {
+        match markup {
+            Markup::Start {
+                at,
+                name,
+                terminated,
+                opens,
+            } => {
+                if candidate.is_none() && terminated && is_root_name(name) {
+                    candidate = Some(at);
+                    open.mark();
+                }
+                if opens {
+                    open.open(name);
+                }
+            }
+            Markup::End { name } => {
+                if open.close(name) {
+                    candidate = None;
                 }
             }
         }
-        at += 1;
+    }
+    candidate
+}
+
+/// Distinct element names whose open tags are tracked, which bounds the memory that a
+/// hostile document can claim.
+const MAX_TRACKED_NAMES: usize = 1 << 16;
+
+/// The elements still open, split at the last [`mark`](Self::mark).
+///
+/// Counts stand in for one stack per name: only the side of the mark matters.
+#[derive(Default)]
+struct OpenElements<'a> {
+    names: HashMap<CaselessName<'a>, OpenCount>,
+    marks: usize,
+}
+
+#[derive(Default)]
+struct OpenCount {
+    before: usize,
+    after: usize,
+    /// The mark that `after` counts from.
+    mark: usize,
+}
+
+impl OpenCount {
+    const fn settle(&mut self, mark: usize) {
+        if self.mark != mark {
+            self.before += self.after;
+            self.after = 0;
+            self.mark = mark;
+        }
+    }
+}
+
+impl<'a> OpenElements<'a> {
+    const fn mark(&mut self) {
+        self.marks += 1;
+    }
+
+    fn open(&mut self, name: &'a [u8]) {
+        let name = CaselessName(name);
+        // ASSUMPTION: past the limit a new name counts as never closed, so it opens no
+        // level; no real document comes near it.
+        if self.names.len() >= MAX_TRACKED_NAMES && !self.names.contains_key(&name) {
+            return;
+        }
+        let count = self.names.entry(name).or_default();
+        count.settle(self.marks);
+        count.after += 1;
+    }
+
+    /// Closes the latest open `name`; true if it was opened before the mark.
+    fn close(&mut self, name: &'a [u8]) -> bool {
+        let Some(count) = self.names.get_mut(&CaselessName(name)) else {
+            return false;
+        };
+        count.settle(self.marks);
+        if count.after > 0 {
+            count.after -= 1;
+            false
+        } else if count.before > 0 {
+            count.before -= 1;
+            true
+        } else {
+            false
+        }
+    }
+}
+
+/// An element name compared without ASCII case.
+struct CaselessName<'a>(&'a [u8]);
+
+impl PartialEq for CaselessName<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.eq_ignore_ascii_case(other.0)
+    }
+}
+
+impl Eq for CaselessName<'_> {}
+
+impl Hash for CaselessName<'_> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        state.write_usize(self.0.len());
+        for byte in self.0 {
+            state.write_u8(byte.to_ascii_lowercase());
+        }
+    }
+}
+
+/// One tag of a document whose markup may be damaged.
+enum Markup<'a> {
+    Start {
+        /// Offset of the `<`.
+        at: usize,
+        name: &'a [u8],
+        /// Whether the name ends before the next `<`.
+        terminated: bool,
+        /// Neither self-closed, void nor cut off by the next `<`.
+        opens: bool,
+    },
+    End {
+        name: &'a [u8],
+    },
+}
+
+/// The tags of a document, skipping comments, CDATA sections and the content of
+/// `script` and `style`.
+struct Tags<'a> {
+    data: &'a [u8],
+    at: usize,
+}
+
+impl<'a> Tags<'a> {
+    const fn new(data: &'a [u8]) -> Self {
+        Self { data, at: 0 }
+    }
+}
+
+impl<'a> Iterator for Tags<'a> {
+    type Item = Markup<'a>;
+
+    fn next(&mut self) -> Option<Markup<'a>> {
+        let data = self.data;
+        loop {
+            let at = self.at + data.get(self.at..)?.iter().position(|&b| b == b'<')?;
+            let tag = &data[at + 1..];
+            let section = [(&b"!--"[..], &b"-->"[..]), (&b"![CDATA["[..], &b"]]>"[..])]
+                .into_iter()
+                .find_map(|(open, close)| Some((open.len(), tag.strip_prefix(open)?, close)));
+            if let Some((open, body, close)) = section {
+                // An unterminated section holds the rest of the input; searching it
+                // again from each `<` inside would be quadratic.
+                let Some(end) = find(body, close) else {
+                    self.at = data.len();
+                    return None;
+                };
+                self.at = at + 1 + open + end + close.len();
+                continue;
+            }
+            self.at = at + 1;
+            let name_end = |tag: &[u8]| {
+                tag.iter()
+                    .position(|&b| b.is_ascii_whitespace() || matches!(b, b'>' | b'/' | b'<'))
+            };
+            if let Some(end_tag) = tag.strip_prefix(b"/") {
+                let name = &end_tag[..name_end(end_tag).unwrap_or(end_tag.len())];
+                return Some(Markup::End { name });
+            }
+            if tag.first().is_some_and(u8::is_ascii_alphabetic) {
+                return Some(self.start_tag(at, tag, name_end(tag)?));
+            }
+        }
+    }
+}
+
+impl<'a> Tags<'a> {
+    /// Reads the start tag at `at` and moves past the content that is not markup.
+    fn start_tag(&mut self, at: usize, tag: &'a [u8], name_end: usize) -> Markup<'a> {
+        let name = &tag[..name_end];
+        let tag_end = tag.iter().position(|&b| matches!(b, b'>' | b'<'));
+        let is_void = VOID_ELEMENTS.iter().any(|v| name.eq_ignore_ascii_case(v));
+        let opens = tag_end
+            .is_some_and(|end| !is_void && (tag[end] != b'>' || !tag[..end].ends_with(b"/")));
+        if tag_end.is_none() {
+            self.at = self.data.len();
+        } else if opens
+            && (name.eq_ignore_ascii_case(b"script") || name.eq_ignore_ascii_case(b"style"))
+        {
+            // Script and style content is not markup.
+            self.at = find_end_tag(tag, name).map_or(self.data.len(), |end| at + 1 + end);
+        }
+        Markup::Start {
+            at,
+            name,
+            terminated: tag[name_end] != b'<',
+            opens,
+        }
     }
 }
 
@@ -555,6 +752,16 @@ mod tests {
     }
 
     #[test]
+    fn test_resync_skips_a_feed_root_quoted_in_a_comment() -> crate::error::Result<()> {
+        let data = br#"<p></p><!-- <rss version="0.91"> --><rss version="2.0"><channel><title>x</title></channel></rss>"#;
+        assert_eq!(detect_format(data), FeedVersion::Rss20);
+        let feed = crate::parse(data)?;
+        assert_eq!(feed.feed.title.as_deref(), Some("x"));
+        assert!(feed.bozo);
+        Ok(())
+    }
+
+    #[test]
     fn test_feed_quoted_in_a_page_is_not_a_root() {
         for page in [
             r#"<html><body><pre><rss version="2.0"></pre></body></html>"#,
@@ -636,5 +843,73 @@ mod tests {
             assert!(message.contains("JSON parse error"), "{value}: {message}");
         }
         Ok(())
+    }
+
+    #[test]
+    fn test_resync_skips_comment_cdata_script_and_style_content() {
+        for prolog in [
+            r#"<p></p><!-- padding <rss version="0.91"> -->"#,
+            r#"<p></p><![CDATA[ padding <rss version="0.91"> ]]>"#,
+            r#"<p></p><script>var s = "<!--";</script>"#,
+            r#"<p></p><style>a::after { content: "<!--" }</style>"#,
+            // A void element opens no level, even when a stray end tag names it.
+            r"<p></p><a/><br></br>",
+        ] {
+            let data = format!(r#"{prolog}<rss version="2.0"></rss>"#);
+            assert_eq!(
+                detect_format(data.as_bytes()),
+                FeedVersion::Rss20,
+                "{prolog}"
+            );
+        }
+        assert_eq!(
+            detect_format(br#"<br><rss version="2.0"></rss></br>"#),
+            FeedVersion::Rss20
+        );
+        assert_eq!(
+            detect_format(br#"<a/><rss version="2.0"></rss></a>"#),
+            FeedVersion::Rss20
+        );
+    }
+
+    #[test]
+    fn test_resync_keeps_the_netscape_doctype() {
+        let data = br#"<!DOCTYPE rss PUBLIC "-//Netscape Communications//DTD RSS 0.91//EN" "x"><p></p><rss version="0.91"></rss>"#;
+        assert_eq!(detect_format(data), FeedVersion::Rss091Netscape);
+    }
+
+    #[test]
+    fn test_resync_tracks_a_bounded_number_of_names() {
+        let names: Vec<String> = (0..MAX_TRACKED_NAMES + 10)
+            .map(|i| format!("a{i}"))
+            .collect();
+        let mut open = OpenElements::default();
+        for name in &names {
+            open.open(name.as_bytes());
+        }
+        assert_eq!(open.names.len(), MAX_TRACKED_NAMES);
+        open.open(b"A0");
+        open.mark();
+        assert!(open.close(b"a0"));
+    }
+
+    #[test]
+    fn test_resync_survives_more_names_than_it_tracks() {
+        let mut data = String::new();
+        for i in 0..MAX_TRACKED_NAMES + 10 {
+            data.extend(["<a", &i.to_string(), ">"]);
+        }
+        data.push_str("<rss version=\"2.0\"></rss>");
+        assert_eq!(detect_format(data.as_bytes()), FeedVersion::Rss20);
+    }
+
+    #[test]
+    fn test_resync_drops_an_enclosed_candidate_and_finds_a_later_one() {
+        let root = |data: &str| find_feed_root(data.as_bytes());
+        assert_eq!(root("<div><rss></rss></div><rss></rss>"), Some(22));
+        assert_eq!(root("<div><rss><div></div></rss>"), Some(5));
+        assert_eq!(root("<a><rss><a></a><feed></a>"), None);
+        assert_eq!(root("<a><rss><b></a><feed></feed></b>"), None);
+        assert_eq!(root("<a><rss><b></a><feed></feed>"), Some(15));
     }
 }

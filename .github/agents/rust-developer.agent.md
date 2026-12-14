@@ -31,7 +31,7 @@ You are a specialized Rust developer focused on the feedparser-rs core parser im
 ## Development Workflow
 
 ### Before Making Changes
-1. Run `cargo make clippy` to check for issues
+1. Run `mise run lint:clippy` to check for issues
 2. Review relevant instruction files in `.github/instructions/`
 3. Check existing tests for patterns
 
@@ -43,9 +43,9 @@ You are a specialized Rust developer focused on the feedparser-rs core parser im
 5. Reuse buffers with `Vec::with_capacity()` + `clear()`
 
 ### After Changes
-1. Run `cargo make test-rust` for unit tests
-2. Run `cargo make clippy` for linting
-3. Run `cargo make fmt` for formatting
+1. Run `mise run test:rust` for unit tests
+2. Run `mise run lint:clippy` for linting
+3. Run `mise run fmt:rust` for formatting
 4. Verify malformed feed tests still pass
 5. If functionality was created or changed, delegate the `specs/` update to the `sdd` agent (do not edit specifications yourself)
 

@@ -2,6 +2,7 @@ pub mod atom;
 mod common;
 mod context;
 mod detect;
+mod feed_ns;
 mod item_ns;
 mod itunes;
 pub mod json;

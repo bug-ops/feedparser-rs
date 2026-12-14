@@ -158,6 +158,9 @@ pub struct ItemScope {
     /// Local name of the outermost open element that holds the items (`channel`, `RDF`
     /// or `feed`), so a same-named element inside content is not mistaken for it.
     pub container: &'static str,
+    /// Local name of the element that holds the items when no `container` is open
+    /// (`rss`, for items written without a `<channel>`).
+    pub fallback_container: Option<&'static str>,
     /// Local name of an element that is never closed implicitly (RSS 1.0 `channel`).
     pub barrier: Option<&'static str>,
 }
@@ -360,7 +363,7 @@ pub fn parse_with_implied_ends(
 
 /// Compares namespace URIs as feeds misspell them: scheme `http` or `https`, with or
 /// without the trailing slash.
-fn same_namespace(found: &str, known: &str) -> bool {
+pub(super) fn same_namespace(found: &str, known: &str) -> bool {
     fn key(uri: &str) -> &str {
         let uri = uri.trim().trim_end_matches('/');
         uri.strip_prefix("http://")
@@ -768,9 +771,12 @@ impl<'d> XmlReader<'d> {
 
     /// The outermost open element that holds the items, counted from the innermost one.
     fn container_from_top(&self, scope: ItemScope) -> Option<usize> {
-        (0..self.ends.len())
-            .rev()
-            .find(|&from_top| local_name(self.name_from_top(from_top)) == scope.container)
+        let outermost = |holder| {
+            (0..self.ends.len())
+                .rev()
+                .find(|&from_top| local_name(self.name_from_top(from_top)) == holder)
+        };
+        outermost(scope.container).or_else(|| scope.fallback_container.and_then(outermost))
     }
 
     /// Looks ahead for an item start tag that comes before any new container; the answer
@@ -1210,6 +1216,7 @@ mod tests {
         item: "item",
         naming: ItemName::Qualified,
         container: "channel",
+        fallback_container: None,
         barrier: None,
     };
 

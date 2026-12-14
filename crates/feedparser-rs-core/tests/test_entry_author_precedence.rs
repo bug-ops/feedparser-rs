@@ -19,6 +19,14 @@ fn test_dc_creator_overrides_author() {
         .as_ref()
         .expect("author_detail must be set");
     assert_eq!(detail.name.as_deref(), Some("DC Creator"));
+    // the earlier <author> email does not leak into the detail that replaced it
+    assert_eq!(detail.email.as_deref(), None);
+    let emails: Vec<_> = entry
+        .authors
+        .iter()
+        .filter_map(|a| a.email.as_deref())
+        .collect();
+    assert_eq!(emails, ["email@x.com"]);
     // dc_creator field
     assert_eq!(entry.dc_creator.as_deref(), Some("DC Creator"));
     // feed must not have bozo

@@ -1,0 +1,33 @@
+---
+aliases:
+  - CI Tooling Tasks
+tags:
+  - sdd
+  - tasks
+  - ci
+created: 2026-12-14
+status: permanent
+related:
+  - "[[ci-tooling/spec]]"
+  - "[[ci-tooling/plan]]"
+---
+
+# Tasks: CI and Developer Tooling
+
+## Implemented
+
+- [x] T001: mise tools, environments and lock files (FR-001) (#733)
+- [x] T002: Tasks for every CI check, `Makefile.toml` removed, CI and Copilot setup run through mise (FR-002, FR-003, FR-005) (#733)
+- [x] T003: Hashed Python test dependencies from `uv.lock` (FR-004) (#729)
+- [x] T004: Test jobs run for `.cargo/` and `clippy.toml` changes (FR-006) (#734)
+- [x] T005: Release triggers for pull requests and dispatch, publish jobs gated on tags (FR-007) (#731)
+
+## Open
+
+- [ ] T006: Pass `mise install --locked && mise run ci` on a clean checkout (SC-001)
+- [ ] T007: Green `full-ci` run, Windows and free-threaded legs included (SC-002)
+- [ ] T008: Green release build jobs on the pull request (SC-003)
+
+## See Also
+
+- [[MOC-specs]]

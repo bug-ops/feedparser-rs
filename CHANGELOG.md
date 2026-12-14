@@ -18,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Core `serde` feature for the result types, off by default (#707, #732)
 - `itunes:keywords` are exposed as feed and entry tags (#706, #732)
 - A differential test against Python feedparser over a fixture corpus (#715, #732)
+- Python: nested result objects (links, authors, tags, content, media, iTunes, podcast and others) can be pickled and copied (#725, #746)
+- Feed-level `media:keywords` are added to `feed.tags` (#726, #746)
 
 ### Changed
 
@@ -43,6 +45,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Atom and RSS 1.0 items read bare `license` and iTunes elements; `cc:license` sets `license` in all formats (#714, #732)
 - RSS 1.0 links are resolved against `xml:base` (#714, #732)
 - Non-finite podcast numbers are ignored (#707, #732)
+- Channel and feed level namespace elements are read alike in RSS 2.0, RSS 1.0 and Atom; a Creative Commons license also adds a `rel="license"` link (#723, #746)
+- cargo-make is replaced by mise tasks with locked tool versions, shared by CI and contributors (#733, #746)
+- Release build jobs run on pull requests touching `release.yml` and on manual dispatch; publishing stays tag-only (#731, #746)
 
 ### Fixed
 
@@ -64,6 +69,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Dates with a colon offset after a space are parsed (#699, #732)
 - BOM-less UTF-16 with an XML declaration and the `macroman` label are decoded (#704, #732)
 - RSS 0.90 prefixed channel elements are read (#714, #732)
+- Atom feeds with prefixed element names are read, and a prefixed Atom 0.3 root reports `atom03` (#717, #746)
+- Plain text containing `<` or an attribute-less opening tag (`Vec<T> guide`, `Option<A>`) is no longer typed as HTML and stripped; `<br>`, `<hr>`, `<wbr>`, lowercase `<p>`, closed active elements (`<title>`, `<style>`) and hyphenated names (`Map<K-V>`) still mark a value as HTML (#716, #746)
+- RSS items directly under `<rss>` are read, and a well-formed channel-less RSS document no longer sets `bozo` (#718, #746)
+- Namespace prefixes declared on `media:*` and `itunes:category` children are resolved (#724, #746)
+- A never-closed element before the root no longer hides the feed (#719, #746)
+- CI runs the test jobs for changes to `.cargo/` and `clippy.toml` (#734, #746)
 
 ### Security
 
@@ -71,6 +82,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Sanitizing text with many `&` or U+0080-U+00BF characters is no longer quadratic (#684, #732)
 - Update `ammonia` to 4.2.6, so `cite` attributes no longer keep `javascript:` and `data:` URLs (#709, #732)
 - Update `serde` to 1.0.228 and `pin-project-lite` to replace yanked releases, and refresh the fuzz lockfile (#689, #710, #732)
+- Python test dependencies in CI install from the hashed `uv.lock` (#729, #746)
 
 ## [0.8.0] - 2026-12-02
 

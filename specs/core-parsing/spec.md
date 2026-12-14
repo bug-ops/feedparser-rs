@@ -75,7 +75,7 @@ WHEN input starts (after ASCII whitespace) with `{` THE SYSTEM SHALL detect JSON
 | `rss` | `version="0.90"`, no `version` attribute, any other value including an empty one | `rss` |
 | `RDF` | default namespace equals `http://my.netscape.com/rdf/simple/0.9/` (ASCII case-insensitive) | `rss090` |
 | `RDF` | otherwise | `rss10` |
-| `feed` | `xmlns="http://purl.org/atom/ns#"` | `atom03` |
+| `feed` | the root's own namespace (default, or that of its prefix) is `http://purl.org/atom/ns#` | `atom03` |
 | `feed` | anything else | `atom10` |
 
 `rss090` is reported only for a Netscape-namespace `RDF` root, matching Python feedparser (#589).
@@ -465,6 +465,12 @@ markup printed before the root) THE SYSTEM SHALL resynchronise to the first feed
 (`rss`, `feed`, `RDF`, `rdf:RDF`), parse from there and set `bozo` ("Damaged XML prolog before the
 root element" unless the parser recorded a reason). `detect_format` reports the same format (#700).
 
+A candidate is a root only when no element opened before it is closed after it (#719). An element
+that is never closed therefore opens no level and cannot hide the root, while a feed quoted inside
+properly closed markup stays unrecognized. Names are matched per element, ignoring ASCII case;
+comments, CDATA, `script` and `style` content, void and self-closed tags open nothing. The search
+is linear in the input and tracks at most 65536 distinct element names; further names open no level.
+
 **Priority**: must
 
 ### FR-029
@@ -478,7 +484,7 @@ to one field THE SYSTEM SHALL let the last non-empty value in document order win
 appended to `links`; `atom:link rel="enclosure"` and `enclosure` with one URL give one enclosure
 (#696, #703).
 
-WHEN an RSS 2.0 channel holds `atom:id` or `atom:author` THE SYSTEM SHALL set `feed.id` from the
+WHEN an RSS 2.0 or RSS 1.0 channel holds `atom:id` or `atom:author` THE SYSTEM SHALL set `feed.id` from the
 last non-empty `atom:id`, append `atom:author` to `feed.authors` and set `feed.author` from it only
 when unset.
 
@@ -503,6 +509,30 @@ and `Deserialize` for the result types. Deserialization bypasses `ParserLimits` 
 so it is for round trips of data the crate produced (#707).
 
 **Priority**: should
+
+### FR-032
+
+WHEN an RSS 2.0 item, an Atom feed, entry or `source` child is compared with the core elements of
+its format THE SYSTEM SHALL accept an unprefixed name, or the local name of a prefix bound in scope to the format's
+own namespace (#717). Namespace URIs are compared as feeds misspell them: `http` or `https`, with or
+without the trailing slash, ignoring ASCII case. The Atom namespaces are
+`http://www.w3.org/2005/Atom` and `http://purl.org/atom/ns#`, so prefixed Atom feeds are read and a
+misspelled URI keeps titles and entries.
+
+An Atom entry boundary follows the reader's implied-end rule instead (FR-023): an `entry` with an
+unbound prefix is still an entry, while an unbound core child such as `<x:title>` is skipped. Both
+documents set `bozo` ("Undeclared namespace prefix").
+
+**Priority**: must
+
+### FR-033
+
+WHEN an `item` is a direct child of the `<rss>` root THE SYSTEM SHALL read it as a channel item
+(#718). A missing `channel` alone sets no `bozo`. In the recovery pass of FR-023 the `rss` element
+holds the items when no `channel` is open, so items that follow an unclosed `<item>` in a
+channel-less document are extracted.
+
+**Priority**: must
 
 ## 4. Non-Functional Requirements
 
@@ -545,7 +575,8 @@ Dates are `jiff::Timestamp` (UTC).
 | Scenario | Behaviour |
 |----------|-----------|
 | Empty input or HTML page | FR-003 |
-| `<rss>` without `<channel>` before end of file | `bozo`, "Feed is truncated or has unclosed XML elements" |
+| Well-formed `<rss>` without a `<channel>`, empty included | Root items read, no `bozo` (FR-033) |
+| Truncated `<rss>` without a `<channel>` | `bozo`, "Root element is not closed" (FR-027) |
 | Bytes invalid in, or contradicting, the declared encoding | Data extracted where possible, `bozo` set ([[text-processing/spec]] FR-002) |
 | Nesting beyond `max_nesting_depth` | Inline markup and categories are dropped ("XML nesting depth exceeds maximum"); a skipped unknown element abandons its item ("... exceeds maximum of N"); `bozo` |
 | Attribute errors in an RSS element | Remaining attributes used, `bozo` set |
@@ -573,7 +604,7 @@ Dates are `jiff::Timestamp` (UTC).
 |----|--------|--------|
 | SC-001 | Workspace tests and doctests | pass |
 | SC-002 | Well-formed fixtures in `tests/fixtures/` | `bozo=false` |
-| SC-003 | `test_acceptance_detection_decoding.rs`, `test_self_closing_elements.rs`, `test_channel_image_and_keywords.rs`, `test_acceptance_inheritance_bounds.rs`, `test_entity_lang_empty_elements.rs`, `test_nested_text_and_empty_values.rs`, `test_empty_elements_and_xhtml_wrapper.rs`, `test_639_empty_elements.rs`, `test_641_mismatched_end_tags.rs`, `test_642_rss10_channel_qnames.rs`, `test_662_bare_ampersand.rs`, `test_663_resync_recovery.rs`, `test_609_entity_reason.rs`, `test_621_prose_markup.rs`, `test_668_unclosed_in_item.rs`, `test_669_broken_markup_split.rs`, `test_670_rss10_item_names.rs`, `test_671_partial_item.rs`, `test_673_bare_ampersand_attribute.rs`, `test_680_atom_attribute_unescape.rs`, `test_682_atom_attributes.rs`, `test_recovery_edges.rs`, `test_recovery_review.rs`, `test_685_truncated_recovery.rs`, `test_687_local_item_prefix.rs`, `test_696_atom_in_rss.rs`, `test_698_rss_authors.rs`, `test_700_damaged_prolog.rs`, `test_700_701_scan_linear.rs`, `test_701_well_formedness.rs`, `test_702_items_after_container.rs`, `test_702_stray_container_end.rs`, `test_703_guid_link.rs` | pass |
+| SC-003 | `test_acceptance_detection_decoding.rs`, `test_self_closing_elements.rs`, `test_channel_image_and_keywords.rs`, `test_acceptance_inheritance_bounds.rs`, `test_entity_lang_empty_elements.rs`, `test_nested_text_and_empty_values.rs`, `test_empty_elements_and_xhtml_wrapper.rs`, `test_639_empty_elements.rs`, `test_641_mismatched_end_tags.rs`, `test_642_rss10_channel_qnames.rs`, `test_662_bare_ampersand.rs`, `test_663_resync_recovery.rs`, `test_609_entity_reason.rs`, `test_621_prose_markup.rs`, `test_668_unclosed_in_item.rs`, `test_669_broken_markup_split.rs`, `test_670_rss10_item_names.rs`, `test_671_partial_item.rs`, `test_673_bare_ampersand_attribute.rs`, `test_680_atom_attribute_unescape.rs`, `test_682_atom_attributes.rs`, `test_recovery_edges.rs`, `test_recovery_review.rs`, `test_685_truncated_recovery.rs`, `test_687_local_item_prefix.rs`, `test_696_atom_in_rss.rs`, `test_698_rss_authors.rs`, `test_700_damaged_prolog.rs`, `test_700_701_scan_linear.rs`, `test_701_well_formedness.rs`, `test_702_items_after_container.rs`, `test_702_stray_container_end.rs`, `test_703_guid_link.rs`, `test_717_prefixed_atom.rs`, `test_718_rss_root_items.rs`, `test_719_resync_past_unclosed_elements.rs`, `test_channelless_rss_and_misspelled_atom.rs` | pass |
 
 ## 8. Agent Boundaries
 
@@ -590,10 +621,6 @@ Dates are `jiff::Timestamp` (UTC).
 
 - Empty elements outside the FR-019 list may still overwrite values or block fallbacks.
 - Recovery stops at about half of `max_nesting_depth` items when every item leaves an element open (#686).
-- A prefixed Atom feed (`<a:feed xmlns:a=...>`) yields no entries with `bozo=false` (#717).
-- RSS items outside a `channel` are dropped and the document is reported as truncated (#718).
-- The feed root is not found when an unclosed element precedes it (#719).
-- Feed-level namespace dispatch is written separately per format (#723).
 
 ## See Also
 

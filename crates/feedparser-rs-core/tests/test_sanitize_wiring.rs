@@ -59,6 +59,9 @@ fn test_atom_xss_payload_sanitized_by_default() {
     let feed = parse(xml.as_bytes()).unwrap();
     assert!(!feed.bozo);
     // Untyped Atom text is text/plain (RFC 4287), returned verbatim.
+    let feed_title = feed.feed.title_detail.as_ref().unwrap();
+    assert_eq!(feed_title.content_type, TextType::Text);
+    assert_eq!(feed_title.value, "<script>alert(1)</script>Post");
     let title = feed.entries[0].title_detail.as_ref().unwrap();
     assert_eq!(title.content_type, TextType::Text);
     assert_eq!(title.value, "<script>alert(1)</script>Post");

@@ -81,6 +81,13 @@ related:
 - [x] T055: RSS authors and tag deduplication (FR-030) (#698, #706)
 - [x] T056: `serde` feature for the result types (FR-031) (#707)
 
+## Parser parity
+
+- [x] T057: Match core names by namespace, prefixed Atom included (FR-032) (#717)
+- [x] T058: Read items directly under `<rss>` (FR-033) (#718)
+- [x] T059: Resynchronise past never-closed elements (FR-028) (#719)
+- [x] T060: Tests for parser gaps and mutation survivors (#730)
+
 ## Open
 
 (none)

@@ -365,7 +365,7 @@ criterion_main!(benches);
 
 ```bash
 # Run all benchmarks
-cargo make bench
+cargo bench -p feedparser-rs
 
 # Run specific benchmark
 cargo bench --bench parsing
@@ -409,10 +409,10 @@ cargo bench --bench parsing
 
 ```bash
 # Generate coverage report
-cargo make coverage
+mise run coverage:rust
 
 # View HTML report
-open target/llvm-cov/html/index.html
+cargo llvm-cov report --html && open target/llvm-cov/html/index.html
 ```
 
 **Critical paths requiring 100% coverage:**

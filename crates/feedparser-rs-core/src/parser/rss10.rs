@@ -12,7 +12,6 @@ use std::collections::HashMap;
 use crate::{
     ParseOptions, ParserLimits,
     error::{FeedError, Result},
-    namespace::{dublin_core, georss, syndication},
     types::{Entry, FeedVersion, Image, Link, ParsedFeed, TextConstruct},
     util::{
         base_url::BaseUrlContext,
@@ -24,16 +23,16 @@ use quick_xml::events::{BytesStart, Event};
 use super::common::{
     EVENT_BUFFER_CAPACITY, ElementForm, MALFORMED_ATTRIBUTES_ERROR, Prose, admit_or_skip_entry,
     attribute_value, check_depth, collect_attributes, entry_capacity_hint, extract_namespaces,
-    extract_xml_base, extract_xml_lang, init_feed, is_dc_tag, is_geo_coordinate, is_geo_tag,
-    is_georss_tag, is_media_tag, is_syn_tag, keeps_earlier_value, open_tag, parse_georss_where,
-    read_child_event, read_dc_text, read_prose, read_text, skip_element, skip_to_end_qualified,
+    extract_xml_base, extract_xml_lang, init_feed, keeps_earlier_value, open_tag, read_child_event,
+    read_prose, read_text, skip_element, skip_to_end_qualified,
 };
 use super::context::{
     EntryCtx, ImpliedEnds, ItemName, ItemScope, Resync, XmlCtx, XmlReader, parse_with_implied_ends,
 };
+use super::feed_ns::dispatch_feed_namespace;
 use super::item_ns::{ItemFormat, RssItem, classify, core_name, dispatch_item_namespace};
-use super::media::parse_feed_media;
-use super::rss::{finish_rss_entry, handle_channel_podcast, parse_item_enclosure};
+use super::itunes::apply_itunes_feed_promotions;
+use super::rss::{finish_rss_entry, parse_item_enclosure};
 
 /// Per-RDF-root parse context: XML plumbing plus the mutable xml:base/xml:lang
 /// state that `handle_rdf_root` populates from the `<rdf:RDF>` root element.
@@ -117,6 +116,7 @@ pub fn parse_rss10_with_options(data: &[u8], options: &ParseOptions) -> Result<P
         item: "item",
         naming: ItemName::Namespace(ITEM_NAMESPACES),
         container: "RDF",
+        fallback_container: None,
         barrier: Some("channel"),
     };
     Ok(parse_with_implied_ends(scope, |implied| {
@@ -304,7 +304,7 @@ fn handle_rdf_channel(
         }
     }
     if !form.is_empty()
-        && let Err(e) = parse_channel(ctx.xml.reader, feed, ctx.xml.limits, depth)
+        && let Err(e) = parse_channel(ctx.xml.reader, feed, ctx.xml.limits, &ctx.base, depth)
     {
         feed.bozo = true;
         feed.bozo_exception = Some(e.to_string());
@@ -398,6 +398,7 @@ fn parse_channel(
     reader: &mut XmlReader<'_>,
     feed: &mut ParsedFeed,
     limits: &ParserLimits,
+    base: &BaseUrlContext,
     depth: &mut usize,
 ) -> Result<()> {
     let mut buf = Vec::with_capacity(EVENT_BUFFER_CAPACITY);
@@ -408,42 +409,53 @@ fn parse_channel(
                 *depth += 1;
                 check_depth(*depth, limits.max_nesting_depth)?;
 
-                let qname = e.name();
-                let standard = standard_local_name(qname.as_ref(), &feed.namespaces);
+                let element = e.to_owned();
+                let name = element.name();
+                let qname = name.as_ref();
+                let namespace =
+                    classify(qname, ITEM_NAMESPACES, |prefix| reader.namespace_of(prefix));
 
-                match standard {
-                    Some(tag)
-                        if !form.is_empty()
-                            && let Some(element) = ChannelText::from_name(tag) =>
+                match core_name(qname, &namespace) {
+                    core if !form.is_empty()
+                        && let Some(text) = ChannelText::from_name(core) =>
                     {
                         let mut xml = XmlCtx {
                             reader: &mut *reader,
                             buf: &mut buf,
                             limits,
                         };
-                        parse_channel_standard(&mut xml, element, feed);
+                        parse_channel_standard(&mut xml, text, feed);
                     }
-                    Some("items") => {
+                    "items" => {
                         // RSS 1.0 has an <items> element containing rdf:Seq with rdf:li references
                         // We skip this as items are parsed at the RDF root level
                         if !form.is_empty() {
                             skip_element(reader, &mut buf, limits, *depth)?;
                         }
                     }
-                    Some("image" | "textinput" | "textInput") => {
+                    "image" | "textinput" | "textInput" => {
                         // Self-closing refs (e.g. <image rdf:resource="..."/>) need no skip
                         if !form.is_empty() {
                             skip_element(reader, &mut buf, limits, *depth)?;
                         }
                     }
                     _ => {
-                        let element = e.to_owned();
+                        let depth_before = *depth;
                         let mut xml = XmlCtx {
                             reader: &mut *reader,
                             buf: &mut buf,
                             limits,
                         };
-                        parse_rss10_channel_extension(&mut xml, &element, feed, *depth, form)?;
+                        if let Err(e) = dispatch_feed_namespace(
+                            &mut xml, base, namespace, &element, feed, depth, form,
+                        ) {
+                            if !feed.bozo {
+                                feed.bozo_exception = Some(e.to_string());
+                            }
+                            feed.bozo = true;
+                            skip_to_end_qualified(reader, &mut buf, qname.as_bytes());
+                            *depth = depth_before;
+                        }
                     }
                 }
                 *depth = depth.saturating_sub(1);
@@ -457,28 +469,9 @@ fn parse_channel(
         buf.clear();
     }
 
-    Ok(())
-}
+    apply_itunes_feed_promotions(&mut feed.feed);
 
-/// The local name of an element that belongs to the RSS 1.0 namespace.
-///
-/// Matches the qualified name: an unprefixed element, or one whose prefix is bound to the
-/// RSS 1.0 (or 0.90) namespace. `dc:title` and `media:title` are other namespaces' elements.
-fn standard_local_name<'a>(
-    qname: &'a str,
-    namespaces: &HashMap<String, String>,
-) -> Option<&'a str> {
-    match qname.split_once(':') {
-        None => Some(qname),
-        Some((prefix, local))
-            if namespaces
-                .get(prefix)
-                .is_some_and(|uri| ITEM_NAMESPACES.contains(&uri.as_str())) =>
-        {
-            Some(local)
-        }
-        Some(_) => None,
-    }
+    Ok(())
 }
 
 /// A standard text element of an RSS 1.0 channel.
@@ -534,77 +527,6 @@ fn parse_channel_standard(ctx: &mut XmlCtx, element: ChannelText, feed: &mut Par
             }
         }
     }
-}
-
-/// Parse extension tags at RSS 1.0 channel level: Podcast 2.0 first (self-closing
-/// elements included), then the text-carrying namespaces.
-fn parse_rss10_channel_extension(
-    xml: &mut XmlCtx,
-    element: &BytesStart<'_>,
-    feed: &mut ParsedFeed,
-    depth: usize,
-    form: ElementForm,
-) -> Result<()> {
-    if handle_channel_podcast(xml, element, feed, depth, form)? {
-        return Ok(());
-    }
-    let qname = element.name();
-    if let Some(media_element) = is_media_tag(qname.as_ref().as_bytes(), &feed.namespaces) {
-        let (attrs, _) = collect_attributes(element);
-        return parse_feed_media(xml, media_element, &attrs, &mut feed.feed, depth, form);
-    }
-    if form.is_empty() {
-        return Ok(());
-    }
-    parse_rss10_channel_namespace(xml, element.name().as_ref().as_bytes(), feed, depth)
-}
-
-/// Parse Dublin Core, Syndication, `GeoRSS`, and W3C Geo namespace tags at RSS 1.0
-/// channel level. Falls back to `skip_element` for unrecognized tags.
-///
-/// Not part of the item-tier `EntryCtx` batch — called from [`parse_channel`],
-/// which owns a separate local `buf` and has no base/lang.
-fn parse_rss10_channel_namespace(
-    ctx: &mut XmlCtx,
-    full_name: &[u8],
-    feed: &mut ParsedFeed,
-    depth: usize,
-) -> Result<()> {
-    if let Some(dc_element) = is_dc_tag(full_name, &feed.namespaces) {
-        let dc_elem = dc_element.to_string();
-        let text = read_dc_text(ctx.reader, ctx.buf, ctx.limits, &dc_elem);
-        dublin_core::handle_feed_element(&dc_elem, &text, &mut feed.feed, ctx.limits);
-    } else if let Some(syn_element) = is_syn_tag(full_name) {
-        let syn_elem = syn_element.to_string();
-        let text = read_text(ctx.reader, ctx.buf, ctx.limits);
-        syndication::handle_feed_element(&syn_elem, &text, &mut feed.feed);
-    } else if let Some(georss_element) = is_georss_tag(full_name) {
-        if georss_element == "where" {
-            let (loc, bozo_reason) = parse_georss_where(ctx.reader, ctx.buf, ctx.limits, depth)?;
-            if let Some(reason) = bozo_reason
-                && !feed.bozo
-            {
-                feed.bozo = true;
-                feed.bozo_exception = Some(reason.to_string());
-            }
-            if let Some(loc) = loc {
-                georss::merge_geometry(&mut feed.feed.r#where, loc);
-            }
-        } else {
-            let georss_elem = georss_element.to_string();
-            let text = read_text(ctx.reader, ctx.buf, ctx.limits);
-            georss::handle_feed_element(georss_elem.as_bytes(), &text, &mut feed.feed, ctx.limits);
-        }
-    } else if let Some(geo_element) = is_geo_tag(full_name) {
-        if is_geo_coordinate(geo_element) {
-            let geo_elem = geo_element.to_string();
-            let text = read_text(ctx.reader, ctx.buf, ctx.limits);
-            georss::handle_feed_geo_element(geo_elem.as_bytes(), &text, &mut feed.feed);
-        }
-    } else {
-        skip_element(ctx.reader, ctx.buf, ctx.limits, depth)?;
-    }
-    Ok(())
 }
 
 /// Parse <item> element (entry)
@@ -983,42 +905,6 @@ mod tests {
         let feed = parse_rss10(xml).unwrap();
         // Should still extract some data
         assert_eq!(feed.feed.title.as_deref(), Some("Test"));
-    }
-
-    #[test]
-    fn test_is_dc_tag_valid() {
-        let ns = HashMap::new();
-        assert_eq!(is_dc_tag(b"dc:creator", &ns), Some("creator"));
-        assert_eq!(is_dc_tag(b"dc:date", &ns), Some("date"));
-        assert_eq!(is_dc_tag(b"dc:description", &ns), Some("description"));
-        assert_eq!(is_dc_tag(b"dc:subject", &ns), Some("subject"));
-        assert_eq!(is_dc_tag(b"dc:content-type", &ns), Some("content-type"));
-    }
-
-    #[test]
-    fn test_is_dc_tag_rejects_malicious() {
-        let ns = HashMap::new();
-        // Path traversal attempts
-        assert!(is_dc_tag(b"dc:../../etc/passwd", &ns).is_none());
-        assert!(is_dc_tag(b"dc:../../../root", &ns).is_none());
-
-        // Special characters
-        assert!(is_dc_tag(b"dc:invalid<tag>", &ns).is_none());
-        assert!(is_dc_tag(b"dc:tag&name", &ns).is_none());
-        assert!(is_dc_tag(b"dc:tag;name", &ns).is_none());
-        assert!(is_dc_tag(b"dc:tag/name", &ns).is_none());
-        assert!(is_dc_tag(b"dc:tag\\name", &ns).is_none());
-
-        // Empty tag name
-        assert!(is_dc_tag(b"dc:", &ns).is_none());
-    }
-
-    #[test]
-    fn test_is_dc_tag_non_dc() {
-        let ns = HashMap::new();
-        assert!(is_dc_tag(b"title", &ns).is_none());
-        assert!(is_dc_tag(b"link", &ns).is_none());
-        assert!(is_dc_tag(b"atom:title", &ns).is_none());
     }
 
     #[test]

@@ -34,7 +34,7 @@ PyO3 `cdylib` built with maturin; native module `feedparser_rs._feedparser_rs` r
 
 ## 3. Testing Strategy
 
-`pytest` (`cargo make test-python`), including `test_acceptance_545_keys.py`; one Rust unit-test
+`pytest` (`mise run test:python`), including `test_acceptance_545_keys.py`; one Rust unit-test
 run on Linux in CI; workspace clippy (needs a Python interpreter).
 
 ## 4. Risks

@@ -43,6 +43,10 @@ related:
 - [x] T023: `ammonia` 4.2.6 for `cite` URLs (FR-004) (#709)
 - [x] T024: Refresh yanked dependencies and the fuzz lockfile (NFR-SEC-002) (#689, #710)
 
+## Parser parity
+
+- [x] T025: Plain values without a markup signal stay within FR-017, with a tokenizer property test (#716)
+
 ## Open
 
 - [x] T010: Count limit for GeoRSS and GML points (FR-006) (#596)

@@ -63,3 +63,16 @@ def test_deepcopy_shares_no_mutable_dict():
     clone.feed.json_extensions["added"] = 1
     assert "added" not in result.entries[0].json_extensions
     assert "added" not in result.feed.json_extensions
+
+
+@pytest.mark.parametrize("round_trip", ROUND_TRIPS)
+def test_round_trip_keeps_url_fetch_fields(round_trip):
+    # `parse_url` refuses local addresses, so the fetch fields are set through the restorer.
+    restore, (feed, entries, namespaces, _, scalars) = feedparser_rs.parse(RSS).__reduce__()
+    headers = {"content-type": "application/rss+xml", "etag": '"v1"'}
+    fetch = (301, "http://a/feed", '"v1"', "Mon, 06 Sep 2021 12:00:00 GMT")
+    fetched = restore(feed, entries, namespaces, headers, (*scalars[:4], *fetch))
+    clone = round_trip(fetched)
+    assert (clone.status, clone.href, clone.etag, clone.modified) == fetch
+    assert clone.headers == headers
+    assert clone["status"] == 301

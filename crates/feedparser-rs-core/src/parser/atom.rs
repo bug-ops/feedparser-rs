@@ -7,7 +7,7 @@ use jiff::Timestamp;
 use crate::{
     ParseOptions, ParserLimits,
     error::{FeedError, Result},
-    namespace::{dublin_core, georss, namespaces},
+    namespace::namespaces,
     types::{
         Content, Enclosure, Entry, FeedVersion, Generator, Link, MimeType, ParsedFeed, Person,
         Source, Tag, TextConstruct, TextType,
@@ -23,24 +23,19 @@ use quick_xml::events::{BytesStart, Event, attributes::Attribute};
 use super::common::{
     CData, EVENT_BUFFER_CAPACITY, ElementForm, FromAttributes, LimitedCollectionExt,
     MAX_INHERITED_AUTHOR_BYTES, MAX_LANGUAGE_TAG_LEN, Prose, admit_or_skip_entry, attribute_value,
-    check_depth, collect_attributes, entry_capacity_hint, extract_namespaces, extract_xml_base,
-    extract_xml_lang, inheritable_author_bytes, init_feed, is_content_tag, is_dc_tag,
-    is_geo_coordinate, is_geo_tag, is_georss_tag, is_itunes_tag, is_media_tag, is_thr_tag,
-    keeps_earlier_value, open_tag, parse_georss_where, push_tag, read_child_event, read_dc_text,
+    check_depth, entry_capacity_hint, extract_namespaces, extract_xml_base, extract_xml_lang,
+    inheritable_author_bytes, init_feed, keeps_earlier_value, open_tag, push_tag, read_child_event,
     read_prose_with, read_text, read_xhtml_content, skip_element, skip_to_end,
     skip_to_end_qualified, text_construct_from_content,
 };
 use super::context::{
     EntryCtx, ImpliedEnds, ItemName, ItemScope, Resync, XmlCtx, XmlReader, parse_with_implied_ends,
 };
+use super::feed_ns::dispatch_feed_namespace;
 use super::item_ns::{
     ItemFormat, RssItem, add_last_author, classify, core_name, dispatch_item_namespace,
 };
-use super::itunes::{
-    apply_itunes_entry_promotions, apply_itunes_feed_promotions, parse_feed_itunes,
-};
-use super::media::parse_feed_media;
-use super::rss::handle_channel_podcast;
+use super::itunes::{apply_itunes_entry_promotions, apply_itunes_feed_promotions};
 
 /// Feed-tier parse context: XML plumbing plus the read-only xml:base/xml:lang
 /// inherited from the `<feed>` root element.
@@ -123,8 +118,9 @@ pub fn parse_atom10_with_options(data: &[u8], options: &ParseOptions) -> Result<
 
     let scope = ItemScope {
         item: "entry",
-        naming: ItemName::Qualified,
+        naming: ItemName::Namespace(ATOM_NAMESPACES),
         container: "feed",
+        fallback_container: None,
         barrier: None,
     };
     Ok(parse_with_implied_ends(scope, |implied| {
@@ -164,10 +160,12 @@ fn parse_atom10_pass<'a>(
 
                 extract_namespaces(&e, &mut feed, limits);
 
-                // Use populated namespaces map to detect Atom 0.3 (avoids re-iterating attributes)
+                // The root's own prefix names the Atom namespace, so a prefixed 0.3 root counts.
+                let name = e.name();
+                let root_prefix = name.as_ref().split_once(':').map_or("", |(p, _)| p);
                 if feed
                     .namespaces
-                    .get("")
+                    .get(root_prefix)
                     .is_some_and(|uri| uri == "http://purl.org/atom/ns#")
                 {
                     feed.version = FeedVersion::Atom03;
@@ -322,7 +320,7 @@ fn parse_feed_element(
                 check_depth(*depth, ctx.xml.limits.max_nesting_depth)?;
 
                 let element = e.to_owned();
-                dispatch_feed_tag(&mut ctx, &element, feed, depth, form)?;
+                dispatch_feed_tag(&mut ctx, &element, feed, depth, form);
                 *depth = depth.saturating_sub(1);
             }
             Event::End(e) if e.local_name().as_ref() == "feed" => break,
@@ -352,73 +350,51 @@ fn dispatch_feed_tag(
     feed: &mut ParsedFeed,
     depth: &mut usize,
     form: ElementForm,
-) -> Result<()> {
+) {
     // Snapshot of `depth` after entering this element: restored after a caught
     // error so a partially consumed nested element can never leak a leftover
     // increment into the caller's own depth bookkeeping.
     let depth_before = *depth;
 
-    // Use name() instead of local_name() to preserve namespace prefixes
-    //
-    // NOTE: the tag lists below must stay in sync with the inner `match` in each
-    // handler (parse_feed_core_text, parse_feed_link_or_category, parse_feed_person)
-    // — a tag routed here that the handler doesn't also match falls through the
-    // handler's silent `_ => {}` and consumes no events, desyncing the event stream.
-    match element.name().as_ref().as_bytes() {
-        b"title" | b"subtitle" | b"tagline" | b"id" | b"updated" | b"modified" | b"published"
-        | b"issued" | b"rights" | b"copyright" | b"generator" | b"icon" | b"logo"
+    let name = element.name();
+    let qname = name.as_ref();
+    let namespace = classify(qname, ATOM_NAMESPACES, |prefix| {
+        ctx.xml.reader.namespace_of(prefix)
+    });
+    match core_name(qname, &namespace) {
+        local @ ("title" | "subtitle" | "tagline" | "id" | "updated" | "modified" | "published"
+        | "issued" | "rights" | "copyright" | "generator" | "icon" | "logo")
             if !form.is_empty() =>
         {
-            parse_feed_core_text(ctx, element, feed);
+            parse_feed_core_text(ctx, local, element, feed);
         }
-        b"link" | b"category" => {
-            parse_feed_link_or_category(ctx, element, feed, form);
+        local @ ("link" | "category") => {
+            parse_feed_link_or_category(ctx, local, element, feed, form);
         }
-        b"author" | b"contributor" if !form.is_empty() => {
-            parse_feed_person(ctx, element, feed, depth)?;
+        local @ ("author" | "contributor") if !form.is_empty() => {
+            parse_feed_person(ctx, local, feed, depth);
         }
-        b"entry" => parse_feed_entry(ctx, element, feed, depth, form),
-        tag => {
-            if let Err(e) = parse_feed_namespace(ctx, tag, element, feed, depth, form) {
-                recover_feed_error(ctx, tag, depth, depth_before, feed, &e);
+        _ if ctx
+            .xml
+            .reader
+            .names_item_in_scope(qname, "entry", ATOM_NAMESPACES) =>
+        {
+            parse_feed_entry(ctx, element, feed, depth, form);
+        }
+        _ => {
+            if let Err(e) = dispatch_feed_namespace(
+                &mut ctx.xml,
+                ctx.base,
+                namespace,
+                element,
+                feed,
+                depth,
+                form,
+            ) {
+                recover_feed_error(ctx, qname.as_bytes(), depth, depth_before, feed, &e);
             }
         }
     }
-    Ok(())
-}
-
-/// Parse extension namespace tags at feed level (Dublin Core, Content, Media RSS,
-/// Threading, iTunes, `GeoRSS`/Geo), in order.
-fn parse_feed_namespace(
-    ctx: &mut FeedCtx,
-    tag: &[u8],
-    element: &BytesStart<'_>,
-    feed: &mut ParsedFeed,
-    depth: &mut usize,
-    form: ElementForm,
-) -> Result<()> {
-    // Check for namespace elements, in order
-    let mut handled = parse_feed_ns_text(ctx, tag, feed, *depth, form)?;
-    if !handled {
-        handled = parse_feed_media_element(ctx, tag, element, feed, *depth, form)?;
-    }
-    if !handled {
-        handled = parse_feed_ns_threading(ctx, tag, *depth, form)?;
-    }
-    if !handled {
-        handled = parse_feed_itunes_element(ctx, tag, element, feed, depth, form)?;
-    }
-    if !handled {
-        handled = parse_feed_geo(ctx, tag, feed, *depth, form)?;
-    }
-    if !handled {
-        handled = handle_channel_podcast(&mut ctx.xml, element, feed, *depth, form)?;
-    }
-
-    if !handled && !form.is_empty() {
-        skip_element(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, *depth)?;
-    }
-    Ok(())
 }
 
 /// Stores a date and its source string; an empty element changes nothing.
@@ -432,9 +408,13 @@ fn set_date(date: &mut Option<Timestamp>, source: &mut Option<String>, text: Str
 
 /// Parse core text-valued feed elements: title, subtitle/tagline, id, updated/modified,
 /// published/issued, rights/copyright, generator, icon, logo.
-fn parse_feed_core_text(ctx: &mut FeedCtx, element: &BytesStart<'_>, feed: &mut ParsedFeed) {
-    // keep tag list in sync with the dispatcher arm in parse_feed_element
-    match element.name().as_ref().as_bytes() {
+fn parse_feed_core_text(
+    ctx: &mut FeedCtx,
+    local: &str,
+    element: &BytesStart<'_>,
+    feed: &mut ParsedFeed,
+) {
+    match local.as_bytes() {
         b"title" => {
             let text = parse_text_construct(&mut ctx.xml, element, ctx.lang, ctx.base);
             if !keeps_earlier_value(&text.value, feed.feed.title.as_deref()) {
@@ -492,12 +472,12 @@ fn parse_feed_core_text(ctx: &mut FeedCtx, element: &BytesStart<'_>, feed: &mut 
 /// Parse feed-level `<link>` and `<category>` elements.
 fn parse_feed_link_or_category(
     ctx: &mut FeedCtx,
+    local: &str,
     element: &BytesStart<'_>,
     feed: &mut ParsedFeed,
     form: ElementForm,
 ) {
-    // keep tag list in sync with the dispatcher arm in parse_feed_element
-    match element.name().as_ref().as_bytes() {
+    match local.as_bytes() {
         b"link" => {
             if let Some(mut link) = Link::from_attributes(
                 element.attributes().flatten(),
@@ -545,42 +525,25 @@ fn parse_feed_link_or_category(
 }
 
 /// Parse feed-level `<author>` and `<contributor>` elements.
-#[expect(
-    clippy::unnecessary_wraps,
-    reason = "same signature as the sibling element handlers"
-)]
-fn parse_feed_person(
-    ctx: &mut FeedCtx,
-    element: &BytesStart<'_>,
-    feed: &mut ParsedFeed,
-    depth: &mut usize,
-) -> Result<()> {
-    // keep tag list in sync with the dispatcher arm in parse_feed_element
-    match element.name().as_ref().as_bytes() {
-        b"author" => {
-            if let Ok(person) = parse_person(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, depth)
-                && !is_blank_person(&person)
-            {
-                if feed.feed.author.is_none() {
-                    feed.feed.set_author(person.clone());
-                }
-                feed.feed
-                    .authors
-                    .try_push_limited(person, ctx.xml.limits.max_authors);
-            }
-        }
-        b"contributor" => {
-            if let Ok(person) = parse_person(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, depth)
-                && !is_blank_person(&person)
-            {
-                feed.feed
-                    .contributors
-                    .try_push_limited(person, ctx.xml.limits.max_contributors);
-            }
-        }
-        _ => {}
+fn parse_feed_person(ctx: &mut FeedCtx, local: &str, feed: &mut ParsedFeed, depth: &mut usize) {
+    let Ok(person) = parse_person(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, depth) else {
+        return;
+    };
+    if is_blank_person(&person) {
+        return;
     }
-    Ok(())
+    if local == "contributor" {
+        feed.feed
+            .contributors
+            .try_push_limited(person, ctx.xml.limits.max_contributors);
+        return;
+    }
+    if feed.feed.author.is_none() {
+        feed.feed.set_author(person.clone());
+    }
+    feed.feed
+        .authors
+        .try_push_limited(person, ctx.xml.limits.max_authors);
 }
 
 /// Applies the entry limit to a feed-level `<entry>`.
@@ -588,6 +551,7 @@ fn parse_feed_person(
 /// `Break` means [`parse_feed_entry`] must return without parsing the entry.
 fn admit_feed_entry(
     ctx: &mut FeedCtx,
+    tag: &[u8],
     feed: &mut ParsedFeed,
     depth: usize,
     form: ElementForm,
@@ -613,7 +577,7 @@ fn admit_feed_entry(
                 feed.bozo_exception = Some(e.to_string());
             }
             feed.bozo = true;
-            skip_to_end_qualified(ctx.xml.reader, ctx.xml.buf, b"entry");
+            skip_to_end_qualified(ctx.xml.reader, ctx.xml.buf, tag);
             ControlFlow::Break(())
         }
     }
@@ -631,7 +595,9 @@ fn parse_feed_entry(
     depth: &mut usize,
     form: ElementForm,
 ) {
-    if admit_feed_entry(ctx, feed, *depth, form).is_break() {
+    let name = element.name();
+    let tag = name.as_ref().as_bytes();
+    if admit_feed_entry(ctx, tag, feed, *depth, form).is_break() {
         return;
     }
 
@@ -692,152 +658,9 @@ fn parse_feed_entry(
                 feed.bozo_exception = Some(e.to_string());
             }
             feed.bozo = true;
-            skip_to_end_qualified(ctx.xml.reader, ctx.xml.buf, b"entry");
+            skip_to_end_qualified(ctx.xml.reader, ctx.xml.buf, tag);
             *depth = depth_before;
         }
-    }
-}
-
-/// Parse Dublin Core and Content namespace tags at feed level.
-///
-/// Returns `Ok(true)` if the tag was recognized and handled, `Ok(false)` if not recognized.
-fn parse_feed_ns_text(
-    ctx: &mut FeedCtx,
-    tag: &[u8],
-    feed: &mut ParsedFeed,
-    depth: usize,
-    form: ElementForm,
-) -> Result<bool> {
-    if let Some(dc_element) = is_dc_tag(tag, &feed.namespaces) {
-        let dc_elem = dc_element.to_string();
-        if !form.is_empty() {
-            let text = read_dc_text(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, &dc_elem);
-            dublin_core::handle_feed_element(&dc_elem, &text, &mut feed.feed, ctx.xml.limits);
-        }
-        Ok(true)
-    } else if is_content_tag(tag).is_some() {
-        // Content namespace - typically entry-level
-        if !form.is_empty() {
-            skip_element(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, depth)?;
-        }
-        Ok(true)
-    } else {
-        Ok(false)
-    }
-}
-
-/// Parse Media RSS namespace tags at feed level.
-///
-/// Returns `Ok(true)` if the tag was recognized and handled, `Ok(false)` if not recognized.
-fn parse_feed_media_element(
-    ctx: &mut FeedCtx,
-    tag: &[u8],
-    element: &BytesStart<'_>,
-    feed: &mut ParsedFeed,
-    depth: usize,
-    form: ElementForm,
-) -> Result<bool> {
-    let Some(media_element) = is_media_tag(tag, &feed.namespaces) else {
-        return Ok(false);
-    };
-    let (attrs, _) = collect_attributes(element);
-    parse_feed_media(
-        &mut ctx.xml,
-        media_element,
-        &attrs,
-        &mut feed.feed,
-        depth,
-        form,
-    )?;
-    Ok(true)
-}
-
-/// Parse Atom Threading Extensions at feed level (unusual; recognized and skipped).
-///
-/// Returns `Ok(true)` if the tag was recognized and handled, `Ok(false)` if not recognized.
-fn parse_feed_ns_threading(
-    ctx: &mut FeedCtx,
-    tag: &[u8],
-    depth: usize,
-    form: ElementForm,
-) -> Result<bool> {
-    if is_thr_tag(tag).is_some() {
-        if !form.is_empty() {
-            skip_element(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, depth)?;
-        }
-        Ok(true)
-    } else {
-        Ok(false)
-    }
-}
-
-/// Parse an iTunes element at feed level, collecting attributes only where they are read.
-fn parse_feed_itunes_element(
-    ctx: &mut FeedCtx,
-    tag: &[u8],
-    element: &BytesStart<'_>,
-    feed: &mut ParsedFeed,
-    depth: &mut usize,
-    form: ElementForm,
-) -> Result<bool> {
-    let reads_attrs = is_itunes_tag(tag, b"image", &feed.namespaces)
-        || is_itunes_tag(tag, b"category", &feed.namespaces);
-    let attrs = if reads_attrs {
-        collect_attributes(element).0
-    } else {
-        Vec::new()
-    };
-    parse_feed_itunes(
-        &mut ctx.xml,
-        tag,
-        &attrs,
-        &feed.namespaces,
-        &mut feed.feed,
-        depth,
-        form,
-    )
-}
-
-/// Parse `GeoRSS` and W3C Geo namespace tags at feed level.
-///
-/// Returns `Ok(true)` if the tag was recognized and handled, `Ok(false)` if not recognized.
-fn parse_feed_geo(
-    ctx: &mut FeedCtx,
-    tag: &[u8],
-    feed: &mut ParsedFeed,
-    depth: usize,
-    form: ElementForm,
-) -> Result<bool> {
-    if let Some(georss_element) = is_georss_tag(tag) {
-        if !form.is_empty() {
-            if georss_element == "where" {
-                let (loc, bozo_reason) =
-                    parse_georss_where(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, depth)?;
-                if let Some(reason) = bozo_reason
-                    && !feed.bozo
-                {
-                    feed.bozo = true;
-                    feed.bozo_exception = Some(reason.to_string());
-                }
-                if let Some(loc) = loc {
-                    georss::merge_geometry(&mut feed.feed.r#where, loc);
-                }
-            } else {
-                let georss_elem = georss_element.as_bytes().to_vec();
-                let text = read_text(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits);
-                georss::handle_feed_element(&georss_elem, &text, &mut feed.feed, ctx.xml.limits);
-            }
-        }
-        Ok(true)
-    } else if let Some(geo_element) = is_geo_tag(tag) {
-        let geo_elem = geo_element.as_bytes().to_vec();
-        if !form.is_empty() && is_geo_coordinate(geo_element) {
-            let text = read_text(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits);
-            georss::handle_feed_geo_element(&geo_elem, &text, &mut feed.feed);
-        }
-        Ok(true)
-    } else {
-        Ok(false)
     }
 }
 
@@ -1627,8 +1450,11 @@ fn parse_atom_source(
                 check_depth(*depth, limits.max_nesting_depth)?;
 
                 let element = e.to_owned();
-                // Use name() instead of local_name() to preserve namespace prefixes
-                match element.name().as_ref().as_bytes() {
+                let name = element.name();
+                let namespace = classify(name.as_ref(), ATOM_NAMESPACES, |prefix| {
+                    reader.namespace_of(prefix)
+                });
+                match core_name(name.as_ref(), &namespace).as_bytes() {
                     b"title" if !form.is_empty() => {
                         let text = read_source_prose(reader, buf, limits, &element);
                         if !keeps_earlier_value(&text, fields.title.as_deref()) {
@@ -3654,7 +3480,9 @@ mod tests {
                 lang: None,
             };
             let mut feed = ParsedFeed::new();
-            assert!(admit_feed_entry(&mut ctx, &mut feed, 3, ElementForm::Start).is_break());
+            assert!(
+                admit_feed_entry(&mut ctx, b"entry", &mut feed, 3, ElementForm::Start).is_break()
+            );
         }
     }
 }

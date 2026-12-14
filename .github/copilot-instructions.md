@@ -87,16 +87,17 @@ reader.config_mut().trim_text(true);
 
 ## Development Commands
 
-All automation via `cargo-make`:
+Tools and tasks are defined in `.config/mise/config.toml` and run with [mise](https://mise.jdx.dev) (`mise install --locked`); Rust itself comes from rustup.
 
 | Command | Purpose |
 |---------|---------|
-| `cargo make fmt` | Format with nightly rustfmt |
-| `cargo make clippy` | Lint the whole workspace, py bindings included (needs Python) |
-| `cargo make test-rust` | Rust tests (nextest) |
-| `cargo make pre-commit` | fmt + clippy + test-rust |
-| `cargo make bench` | Criterion benchmarks |
-| `cargo make msrv-check` | Verify MSRV 1.100.0 compatibility |
+| `mise run fmt` | Format Rust, Python and Node.js sources |
+| `mise run lint:clippy` | Lint the whole workspace, py bindings included |
+| `mise run test:rust` | Rust tests (nextest) |
+| `mise run test:python` / `test:node` | Build and test the bindings |
+| `mise run msrv` | Verify MSRV 1.100.0 compatibility |
+| `mise run ci` | Every CI check, sequentially |
+| `cargo bench -p feedparser-rs` | Criterion benchmarks |
 
 ### Bindings
 ```bash
@@ -175,9 +176,10 @@ fn parse_channel(...) {
 
 // After: Delegate to helpers
 fn parse_channel(...) {
-    match tag {
-        tag if is_itunes_tag_any(tag) => parse_channel_itunes(tag, ...)?,
-        // ...
+    let namespace = classify(qname, ITEM_NAMESPACES, |p| xml.reader.namespace_of(p));
+    match core_name(qname, &namespace) {
+        "title" => { /* core elements */ }
+        _ => dispatch_feed_namespace(xml, base, namespace, element, feed, depth, form)?,
     }
 }
 ```

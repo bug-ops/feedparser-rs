@@ -44,7 +44,7 @@
     - any-glob-to-any-file:
       - '.github/workflows/**/*'
       - '.github/actions/**/*'
-      - 'Makefile.toml'
+      - '.config/mise/**'
       - 'deny.toml'
       - 'codecov.yml'
       - '.codecov.yml'
@@ -82,7 +82,6 @@
       - '**/build.rs'
       - '**/package.json'
       - '**/pyproject.toml'
-      - 'Makefile*'
       - '**/Dockerfile'
       - '**/.dockerignore'
 

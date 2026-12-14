@@ -16,6 +16,8 @@ env:
   CARGO_NET_RETRY: 10
   RUST_BACKTRACE: short
   RUSTUP_MAX_RETRIES: 10
+  # SHA256 of the mise binary (not the release archive); keep in step with ci.yml
+  MISE_SHA256_LINUX_X64: 78c52668fc94bc7e4b82a902f9a192f80296edd7a04990c4ff4da47d174ccdef
 
 jobs:
   # GitHub only picks up a job with exactly this name
@@ -31,26 +33,26 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install Rust toolchain
+      - name: Install Rust nightly (rustfmt)
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: nightly
+          components: rustfmt
+
+      - name: Install Rust stable
         uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: stable
-          components: rustfmt, clippy
+          components: clippy
 
-      - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      - name: Set up mise
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        env:
+          MISE_SAFE: "1"
         with:
-          python-version: '3.15'
-
-      - name: Install cargo-make
-        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
-        with:
-          tool: cargo-make
-
-      - name: Install cargo-nextest
-        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
-        with:
-          tool: cargo-nextest
+          version: 2026.12.6
+          sha256: ${{ env.MISE_SHA256_LINUX_X64 }}
+          cache: false
 
       - name: Cache cargo registry and build artifacts
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -63,18 +65,16 @@ jobs:
         run: cargo build --all-features --workspace --exclude feedparser-rs-py
 
       - name: Run tests
-        run: cargo nextest run --all-features --workspace --exclude feedparser-rs-py
+        run: mise run test:rust
 
       - name: Run clippy
-        run: cargo clippy --all-targets --all-features --workspace -- -D warnings
+        run: mise run lint:clippy
 
       - name: Check formatting
-        run: cargo fmt --all -- --check
+        run: mise run fmt:check
 
       - name: Build documentation
-        run: cargo doc --no-deps --all-features --workspace --exclude feedparser-rs-py
-        env:
-          RUSTDOCFLAGS: "-D warnings"
+        run: mise run lint:doc
 
       - name: Setup complete
         run: |

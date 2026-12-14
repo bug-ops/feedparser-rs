@@ -145,14 +145,38 @@ its content (#694):
 | Atom text constructs without `type` | `text/plain` (RFC 4287) |
 | JSON Feed `title`, `description`, `summary` | `text/plain`, whatever the content |
 
-A value has markup when it holds `<` followed by an ASCII letter, `/`, `!` or `?`, or a complete
-character reference (`&name;`, `&#d;`, `&#xh;`). A `text/plain` value is returned decoded and
+Whether a value has markup is decided by FR-012. A `text/plain` value is returned decoded and
 unescaped: `AT&T` stays `AT&T`, and a no-break space is not turned into `&nbsp;`. Values without a
 `*_detail` (RSS and Atom image, textInput and source title or description, `dc_rights`, iTunes and
 `media_*` fields) are changed by sanitization only when they have markup.
 
 `text/plain` values are untrusted and unsanitized: consumers must escape them before rendering as
 HTML ([[safety/spec]] FR-016).
+
+**Priority**: must
+
+### FR-012
+
+WHEN a value without a declared type is classified THE SYSTEM SHALL treat it as markup only if it
+holds one of the following (`has_markup_signal`, `util/sanitize.rs`; one linear pass, no
+allocation). "Closed" means a `>` follows; the tag name ends at whitespace, `/` or `>`.
+
+| Construct | Markup when |
+|-----------|-------------|
+| `&` | it starts a complete reference (`&name;`, `&#d;`, `&#xh;`) |
+| `<!` | always |
+| `</` and a letter | always |
+| `</` and any other character except `>`, `</` at the end, or `<?` | no `>` follows |
+| `<` and a letter | the tag holds `=` before its `>` (or the end); or it is closed and its name holds `-` and no `@`; or its name is an active element, closed or not; or it is closed and named `br`, `hr`, `wbr` (any case) or lowercase `p`; or it is unclosed and names an absorbing element |
+
+Active elements: `frameset iframe math noembed noframes noscript plaintext script style svg template
+textarea title xmp`. Absorbing elements: `applet audio base button embed form frame input isindex
+link meta object portal source track video`. Both lists ignore ASCII case.
+
+So `Vec<T> guide`, `Option<A>`, `if a<b then`, `List<?> api`, `Box<U>`, `Pin<P>` and
+`Re: <jane@my-company.com>` are plain text. Any other attribute-less opening tag is plain, as in
+Python feedparser, which types a value as HTML only with an end tag or a reference. Deviations from
+it: the other rows of the table also mark markup.
 
 **Priority**: must
 
@@ -191,7 +215,8 @@ workspace-wide.
 `test_acceptance_541_charset.rs`, `test_acceptance_detection_decoding.rs`,
 `test_acceptance_inheritance_bounds.rs`, `test_640_xhtml_cdata_selfclosed.rs`,
 `test_text_byte_limit.rs`, `test_694_plain_text_typing.rs`, `test_699_offset_with_colon.rs`,
-`test_704_utf16_and_macroman.rs`, `tests/internal/decode_acceptance.rs` and unit tests pass.
+`test_704_utf16_and_macroman.rs`,
+`test_716_plain_text_with_angle_brackets.rs`, `tests/internal/decode_acceptance.rs` and unit tests pass.
 
 ## 8. Agent Boundaries
 
@@ -210,8 +235,9 @@ workspace-wide.
   `detect_and_convert` do not apply the fallback chain of FR-002; the parser uses its own
   crate-private decoder.
 - "Timezone preservation" is limited to the raw `*_str` fields; parsed values are UTC.
-- Plain text with a letter after `<` (for example `Vec<T>`) is taken for markup and the bracketed
-  text is dropped by sanitization (#716).
+- Known residuals of FR-012, typed `text/html` and so losing the bracketed text: closed active names
+  (`Vec<Title>`), closed hyphenated names (`Map<K-V>`), unclosed active or absorbing names
+  (`x<title`, `i<input`), an `=` before the next `>` (`x<y then z=1`), `I </3 it` (#739).
 - Basic ISO 8601, ordinal, week and `Sept` date forms are not parsed (#705).
 
 ## See Also

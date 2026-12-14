@@ -39,6 +39,10 @@ related:
 - [x] T016: Accept a colon offset after a space (FR-003) (#699)
 - [x] T017: BOM-less UTF-16 and the Mac Roman aliases (FR-001) (#704)
 
+## Parser parity
+
+- [x] T018: Keep plain text with angle brackets (FR-011, FR-012) (#716)
+
 ## Open
 
 (none)

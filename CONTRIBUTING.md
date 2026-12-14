@@ -10,10 +10,8 @@ This project follows the [Rust Code of Conduct](https://www.rust-lang.org/polici
 
 ### Prerequisites
 
-- Rust 1.100.0 or later (edition 2024)
-- [cargo-make](https://github.com/sagiegurari/cargo-make) for task automation
-- Node.js 18+ (for Node.js bindings development)
-- Python 3.11+ (for Python bindings development, and for building or linting the whole workspace: `cargo make clippy` includes the PyO3 crate, whose build script needs an interpreter)
+- [rustup](https://rustup.rs) with Rust 1.100.0 or later (edition 2024)
+- [mise](https://mise.jdx.dev) for tasks and the other tools: Node.js, pnpm, Python, uv, cargo-deny, cargo-nextest, cargo-llvm-cov, cargo-semver-checks and gitleaks. Versions are pinned in [`.config/mise/`](.config/mise/)
 
 ### Setup
 
@@ -24,17 +22,29 @@ This project follows the [Rust Code of Conduct](https://www.rust-lang.org/polici
    cd feedparser-rs
    ```
 
-2. Install cargo-make:
+2. Install the Rust toolchains that mise does not manage:
 
    ```bash
-   cargo install cargo-make
+   rustup toolchain install stable --component clippy
+   rustup toolchain install nightly --component rustfmt
+   rustup toolchain install 1.100.0
+   rustup component add llvm-tools  # only for coverage
    ```
 
-3. Verify the setup:
+3. Install the locked tools:
 
    ```bash
-   cargo make ci-all
+   mise trust
+   mise install --locked
    ```
+
+4. Verify the setup:
+
+   ```bash
+   mise run ci
+   ```
+
+`mise run ci` runs the CI checks one after another; `mise tasks ls` lists the single tasks. Its `semver` task compares the public API with `origin/main`; set `BASE_SHA` to use another revision, and `RELEASE_TYPE=major` for a breaking change.
 
 ## Development Workflow
 
@@ -61,7 +71,9 @@ Use descriptive branch names:
 3. Run checks before committing:
 
    ```bash
-   cargo make pre-commit
+   mise run fmt
+   mise run lint:clippy
+   mise run test:rust
    ```
 
 4. Commit your changes with a clear message:
@@ -103,8 +115,8 @@ If you do not have this agent, describe the functional changes and any deviation
 
 ### Rust
 
-- Run `cargo make fmt` before committing
-- All code must pass `cargo make clippy` without warnings
+- Run `mise run fmt` before committing
+- All code must pass `mise run lint:clippy` without warnings
 - `unsafe_code` is denied workspace-wide and the workspace contains no `unsafe` blocks; `feedparser-rs-core` and `feedparser-rs-py` also set `#![forbid(unsafe_code)]`
 - Public types are `#[non_exhaustive]`: `#![warn(clippy::exhaustive_structs, clippy::exhaustive_enums)]` in `feedparser-rs-core` flags new ones that are not. Add `#[non_exhaustive]` and a `new` constructor or `with_*` builders, or an `#[expect(.., reason = "..")]` that explains why the type is deliberately closed
 - Follow [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/)
@@ -137,7 +149,7 @@ Use `#[allow(.., reason = "..")]` only where `expect` cannot be fulfilled, for e
 ### Testing
 
 - Write tests for new functionality
-- Ensure all tests pass: `cargo make test`
+- Ensure all tests pass (see [Running Tests](#running-tests))
 - Add test fixtures to `tests/fixtures/` for new feed formats
 
 ## Pull Request Process
@@ -149,7 +161,7 @@ Use `#[allow(.., reason = "..")]` only where `expect` cannot be fulfilled, for e
 3. **Run all checks**:
 
    ```bash
-   cargo make pre-push
+   mise run ci
    ```
 
 4. **Create the pull request** with:
@@ -162,8 +174,8 @@ Use `#[allow(.., reason = "..")]` only where `expect` cannot be fulfilled, for e
 ### PR Checklist
 
 - [ ] Code follows the project style guidelines
-- [ ] All tests pass (`cargo make test`)
-- [ ] Linting passes (`cargo make lint`)
+- [ ] All tests pass (`mise run test:rust`, `test:doc`, `test:python`, `test:node`)
+- [ ] Linting passes (`mise run fmt:check`, `lint:clippy`, `lint:doc`, `lint:python`, `lint:node`)
 - [ ] Documentation updated if needed
 - [ ] CHANGELOG.md updated for notable changes
 - [ ] Public API breaks carry the `breaking-change` label
@@ -173,15 +185,25 @@ Use `#[allow(.., reason = "..")]` only where `expect` cannot be fulfilled, for e
 ### Running Tests
 
 ```bash
-# All tests
-cargo make test
+# Rust tests and doctests
+mise run test:rust
+mise run test:doc
 
-# Rust tests only
-cargo make test-rust
+# Binding tests
+mise run test:python
+mise run test:node
+
+# Another Python (py311-py314, py314t, py315t) or Node.js 24
+MISE_ENV=py311 mise run test:python
+MISE_ENV=node24 mise run test:node
 
 # With coverage
-cargo make coverage
+mise run coverage:rust
+mise run coverage:python
+mise run coverage:node
 ```
+
+The first use of another environment needs `MISE_ENV=<env> mise install --locked`.
 
 ### Test Fixtures
 

@@ -1,3 +1,4 @@
+use crate::pickle::{ReducedNested, reduce_nested};
 use feedparser_rs::InReplyTo as CoreInReplyTo;
 use pyo3::exceptions::PyKeyError;
 use pyo3::prelude::*;
@@ -98,5 +99,9 @@ impl PyInReplyTo {
 
     fn __eq__(&self, other: &Self) -> bool {
         self.inner == other.inner
+    }
+
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<ReducedNested> {
+        reduce_nested::<Self>(py, &self.inner, None)
     }
 }

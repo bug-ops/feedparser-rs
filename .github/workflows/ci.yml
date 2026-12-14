@@ -17,6 +17,12 @@ env:
   RUST_BACKTRACE: short
   RUSTFLAGS: "-D warnings"
   RUSTUP_MAX_RETRIES: 10
+  # Fail loudly when a task needs a tool its job did not list in install_args
+  MISE_TASK_RUN_AUTO_INSTALL: "false"
+  # SHA256 of the mise binary (not the release archive) per runner; update together with every `version:` of jdx/mise-action
+  MISE_SHA256_LINUX_X64: 78c52668fc94bc7e4b82a902f9a192f80296edd7a04990c4ff4da47d174ccdef
+  MISE_SHA256_MACOS_ARM64: ce877812153add3e39f0263480e6f28629fd49716716d6d114759a4cc5232860
+  MISE_SHA256_WINDOWS_X64: a0daf3f9b8db4e7e5ca1dd73df347dd536cecdaf4ec35e9f23418d080b8f9751
 
 # Cancel previous runs on new push
 concurrency:
@@ -89,7 +95,9 @@ jobs:
               - '.github/workflows/**'
               - 'deny.toml'
               - 'rustfmt.toml'
-              - 'Makefile.toml'
+              - '.config/mise/**'
+              - '.cargo/**'
+              - 'clippy.toml'
             fuzz-deps:
               - 'fuzz/Cargo.toml'
               - 'fuzz/Cargo.lock'
@@ -115,25 +123,28 @@ jobs:
           toolchain: stable
           components: clippy
 
-      # PyO3's build script needs an interpreter to lint feedparser-rs-py.
-      - name: Setup Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.15'
-
       - name: Cache Cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: "lint-stable"
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      - name: Install cargo-make
-        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+      # PyO3's build script needs an interpreter to lint feedparser-rs-py.
+      - name: Set up mise
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        env:
+          MISE_SAFE: "1"
         with:
-          tool: cargo-make
+          version: 2026.12.6
+          sha256: ${{ env.MISE_SHA256_LINUX_X64 }}
+          cache: false
+          install_args: python
 
-      - name: Run clippy and doc checks
-        run: cargo make ci-lint-stable
+      - name: Run clippy
+        run: mise run lint:clippy
+
+      - name: Check documentation
+        run: mise run lint:doc
 
   lint-nightly:
     name: Lint (rustfmt)
@@ -152,8 +163,16 @@ jobs:
           toolchain: nightly
           components: rustfmt
 
+      - name: Set up mise
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        with:
+          version: 2026.12.6
+          sha256: ${{ env.MISE_SHA256_LINUX_X64 }}
+          cache: false
+          install: false
+
       - name: Check formatting
-        run: cargo +nightly fmt --all -- --check
+        run: mise run fmt:check
 
   # Python lint (ruff)
   lint-python:
@@ -167,16 +186,18 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Run ruff lint
-        uses: astral-sh/ruff-action@278981a28ce3188b1e39527901f38254bf3aac89 # v4.1.0
+      - name: Set up mise
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        env:
+          MISE_SAFE: "1"
         with:
-          src: crates/feedparser-rs-py
+          version: 2026.12.6
+          sha256: ${{ env.MISE_SHA256_LINUX_X64 }}
+          cache: false
+          install_args: python uv
 
-      - name: Run ruff format
-        uses: astral-sh/ruff-action@278981a28ce3188b1e39527901f38254bf3aac89 # v4.1.0
-        with:
-          src: crates/feedparser-rs-py
-          args: format --check
+      - name: Run ruff
+        run: mise run lint:python
 
   # Node.js lint (biome)
   lint-node:
@@ -190,12 +211,18 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Setup Biome
-        uses: biomejs/setup-biome@77af1e9ce0cc32955e83b0c3e30c28ae3b81cab7 # v2.8.0
+      - name: Set up mise
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        env:
+          MISE_SAFE: "1"
+        with:
+          version: 2026.12.6
+          sha256: ${{ env.MISE_SHA256_LINUX_X64 }}
+          cache: false
+          install_args: node pnpm
 
       - name: Run Biome
-        working-directory: crates/feedparser-rs-node
-        run: biome check .
+        run: mise run lint:node
 
   # Secret scan over the whole history
   gitleaks:
@@ -204,24 +231,24 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
-    env:
-      GITLEAKS_VERSION: '8.30.1'
-      GITLEAKS_SHA256: '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Install gitleaks
-        run: |
-          archive="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
-          curl -sSfL -o "$RUNNER_TEMP/$archive" "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/$archive"
-          echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/$archive" | sha256sum -c -
-          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP" gitleaks
+      - name: Set up mise
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        env:
+          MISE_SAFE: "1"
+        with:
+          version: 2026.12.6
+          sha256: ${{ env.MISE_SHA256_LINUX_X64 }}
+          cache: false
+          install_args: gitleaks
 
       - name: Run gitleaks
-        run: '"$RUNNER_TEMP/gitleaks" git --config .gitleaks.toml --redact --verbose .'
+        run: mise run secrets
 
   # Security audit
   security:
@@ -254,30 +281,21 @@ jobs:
           shared-key: "security"
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      - name: Install cargo-deny
-        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+      - name: Set up mise
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        env:
+          MISE_SAFE: "1"
         with:
-          tool: cargo-deny
+          version: 2026.12.6
+          sha256: ${{ env.MISE_SHA256_LINUX_X64 }}
+          cache: false
+          install_args: cargo-deny node pnpm
 
-      - name: Run cargo-deny
-        run: cargo deny check
-
-      - name: Run cargo-deny on the fuzz crate
-        run: cargo deny --manifest-path fuzz/Cargo.toml check
-
-      - name: Setup Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '22'
-
-      - name: Install pnpm
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          version: 10
+      - name: Run cargo-deny on the root and fuzz workspaces
+        run: mise run deny
 
       - name: Run pnpm audit
-        working-directory: crates/feedparser-rs-node
-        run: pnpm audit --audit-level=high
+        run: mise run audit:node
 
   # Cross-platform Rust tests
   test-rust:
@@ -319,13 +337,21 @@ jobs:
           shared-key: "test-rust-${{ matrix.os }}"
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      - name: Install tools
-        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+      - name: Set up mise
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        env:
+          MISE_SAFE: "1"
         with:
-          tool: cargo-make,cargo-nextest
+          version: 2026.12.6
+          sha256: ${{ runner.os == 'Windows' && env.MISE_SHA256_WINDOWS_X64 || runner.os == 'macOS' && env.MISE_SHA256_MACOS_ARM64 || env.MISE_SHA256_LINUX_X64 }}
+          cache: false
+          install_args: cargo-nextest
 
       - name: Run Rust tests
-        run: cargo make ci-test-rust
+        run: mise run test:rust
+
+      - name: Run Rust doctests
+        run: mise run test:doc
 
   # Python bindings tests
   test-python:
@@ -346,11 +372,22 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
         python: ['3.11', '3.12', '3.13', '3.14', '3.15']
         include:
+          # mise environment of each non-default version (.config/mise/config.<env>.toml)
+          - python: '3.11'
+            mise_env: py311
+          - python: '3.12'
+            mise_env: py312
+          - python: '3.13'
+            mise_env: py313
+          - python: '3.14'
+            mise_env: py314
           # Free-threaded interpreters cannot load the abi3 wheel
           - os: ubuntu-latest
             python: '3.14t'
+            mise_env: py314t
           - os: ubuntu-latest
             python: '3.15t'
+            mise_env: py315t
         exclude:
           # Reduce matrix size - test all versions on Linux only
           - os: macos-latest
@@ -388,29 +425,23 @@ jobs:
           shared-key: "test-python-${{ matrix.os }}"
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      - name: Setup Python ${{ matrix.python }}
-        id: setup-python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      - name: Set up mise
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        env:
+          MISE_SAFE: "1"
         with:
-          python-version: ${{ matrix.python }}
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-
-      - name: Install cargo-make
-        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
-        with:
-          tool: cargo-make
+          version: 2026.12.6
+          sha256: ${{ runner.os == 'Windows' && env.MISE_SHA256_WINDOWS_X64 || runner.os == 'macOS' && env.MISE_SHA256_MACOS_ARM64 || env.MISE_SHA256_LINUX_X64 }}
+          cache: false
+          install_args: python uv
+          mise_env: ${{ matrix.mise_env }}
 
       - name: Run Python tests
-        run: cargo make ci-test-python
+        run: mise run test:python
 
       - name: Run Python crate Rust unit tests
         if: runner.os == 'Linux' && matrix.python == '3.15'
-        run: cargo test -p feedparser-rs-py --lib
-        env:
-          PYO3_PYTHON: ${{ steps.setup-python.outputs.python-path }}
-          LD_LIBRARY_PATH: ${{ env.pythonLocation }}/lib
+        run: mise run test:python:rust
 
   # Node.js bindings tests
   test-node:
@@ -434,6 +465,7 @@ jobs:
           # Test Node 24 only on Linux
           - os: ubuntu-latest
             node: '24'
+            mise_env: node24
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -457,42 +489,30 @@ jobs:
           shared-key: "test-node-${{ matrix.os }}"
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      - name: Install pnpm
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - name: Set up mise
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        env:
+          MISE_SAFE: "1"
         with:
-          version: 10
-
-      - name: Setup Node.js ${{ matrix.node }}
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: ${{ matrix.node }}
-          cache: 'pnpm'
-          cache-dependency-path: crates/feedparser-rs-node/pnpm-lock.yaml
-
-      - name: Install cargo-make
-        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
-        with:
-          tool: cargo-make
+          version: 2026.12.6
+          sha256: ${{ runner.os == 'Windows' && env.MISE_SHA256_WINDOWS_X64 || runner.os == 'macOS' && env.MISE_SHA256_MACOS_ARM64 || env.MISE_SHA256_LINUX_X64 }}
+          cache: false
+          install_args: node pnpm cargo-nextest
+          mise_env: ${{ matrix.mise_env }}
 
       - name: Run Node.js tests
-        run: cargo make ci-test-node
+        run: mise run test:node
 
       # test-rust is skipped on Node-only PRs, so the crate's Rust unit tests run here.
-      - name: Install cargo-nextest
-        if: matrix.os == 'ubuntu-latest' && matrix.node == '22'
-        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
-        with:
-          tool: cargo-nextest
-
       - name: Run Node.js crate Rust unit tests
         if: matrix.os == 'ubuntu-latest' && matrix.node == '22'
-        run: cargo nextest run -p feedparser-rs-node --lib --all-features
+        run: mise run test:node:rust
 
       # Generated bindings are platform/Node-version independent, so this
       # only needs to run once per CI run, not once per matrix leg.
       - name: Verify generated Node.js bindings are up to date
         if: matrix.os == 'ubuntu-latest' && matrix.node == '22'
-        run: cargo make test-node-verify-generated
+        run: mise run check:node-generated
 
   # Rust code coverage
   coverage-rust:
@@ -524,13 +544,18 @@ jobs:
           shared-key: "coverage-rust"
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      - name: Install tools
-        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+      - name: Set up mise
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        env:
+          MISE_SAFE: "1"
         with:
-          tool: cargo-make,cargo-llvm-cov,cargo-nextest
+          version: 2026.12.6
+          sha256: ${{ env.MISE_SHA256_LINUX_X64 }}
+          cache: false
+          install_args: aqua:taiki-e/cargo-llvm-cov cargo-nextest
 
       - name: Generate Rust coverage
-        run: cargo make ci-coverage-rust
+        run: mise run coverage:rust
 
       - name: Upload to codecov
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
@@ -570,21 +595,18 @@ jobs:
           shared-key: "coverage-python"
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      - name: Setup Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      - name: Set up mise
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        env:
+          MISE_SAFE: "1"
         with:
-          python-version: '3.15'
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-
-      - name: Install cargo-make
-        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
-        with:
-          tool: cargo-make
+          version: 2026.12.6
+          sha256: ${{ env.MISE_SHA256_LINUX_X64 }}
+          cache: false
+          install_args: python uv
 
       - name: Generate Python coverage
-        run: cargo make ci-coverage-python
+        run: mise run coverage:python
         continue-on-error: true
 
       - name: Upload Python coverage to codecov
@@ -625,25 +647,18 @@ jobs:
           shared-key: "coverage-node"
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      - name: Install pnpm
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - name: Set up mise
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        env:
+          MISE_SAFE: "1"
         with:
-          version: 10
-
-      - name: Setup Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '22'
-          cache: 'pnpm'
-          cache-dependency-path: crates/feedparser-rs-node/pnpm-lock.yaml
-
-      - name: Install cargo-make
-        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
-        with:
-          tool: cargo-make
+          version: 2026.12.6
+          sha256: ${{ env.MISE_SHA256_LINUX_X64 }}
+          cache: false
+          install_args: node pnpm
 
       - name: Generate Node.js coverage
-        run: cargo make ci-coverage-node
+        run: mise run coverage:node
         continue-on-error: true
 
       - name: Upload Node.js coverage to codecov
@@ -683,13 +698,18 @@ jobs:
           shared-key: "msrv"
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      - name: Install cargo-make
-        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+      - name: Set up mise
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        env:
+          MISE_SAFE: "1"
         with:
-          tool: cargo-make
+          version: 2026.12.6
+          sha256: ${{ env.MISE_SHA256_LINUX_X64 }}
+          cache: false
+          install_args: python
 
       - name: Check with MSRV
-        run: cargo make ci-msrv
+        run: mise run msrv
 
   # Public API compatibility against the PR's base commit.
   # Accepted risk (#647): cargo-semver-checks ignores Cargo.lock, so unlocked crates build here; keep this job free of secrets and write permissions.
@@ -728,15 +748,20 @@ jobs:
           shared-key: "semver"
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      - name: Install cargo-semver-checks
-        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+      - name: Set up mise
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        env:
+          MISE_SAFE: "1"
         with:
-          tool: cargo-semver-checks
+          version: 2026.12.6
+          sha256: ${{ env.MISE_SHA256_LINUX_X64 }}
+          cache: false
+          install_args: github:obi1kenobi/cargo-semver-checks
 
       - name: Check public API
         run: |
           echo "Release type: $RELEASE_TYPE (base $BASE_SHA)"
-          cargo semver-checks check-release -p feedparser-rs --baseline-rev "$BASE_SHA" --release-type "$RELEASE_TYPE"
+          mise run semver
 
   # All checks passed gate
   ci-success:
