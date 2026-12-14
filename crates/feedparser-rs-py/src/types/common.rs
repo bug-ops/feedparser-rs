@@ -1,4 +1,5 @@
 use super::datetime::{optional_datetime_to_struct_time, timestamp_to_rfc3339};
+use crate::pickle::{ReducedNested, reduce_nested};
 use feedparser_rs::{
     Cloud as CoreCloud, Content as CoreContent, Enclosure as CoreEnclosure,
     Generator as CoreGenerator, Image as CoreImage, Link as CoreLink, Person as CorePerson,
@@ -68,6 +69,19 @@ struct JsonExtensions(PyOnceLock<Py<PyDict>>);
 impl JsonExtensions {
     const fn new() -> Self {
         Self(PyOnceLock::new())
+    }
+
+    /// Holds the dict a pickle carried, or builds it later from the core map.
+    fn restored(py: Python<'_>, dict: Option<Py<PyDict>>) -> Self {
+        let lock = PyOnceLock::new();
+        if let Some(dict) = dict {
+            lock.get_or_init(py, || dict);
+        }
+        Self(lock)
+    }
+
+    fn materialized(&self, py: Python<'_>) -> Option<Py<PyDict>> {
+        self.0.get(py).map(|dict| dict.clone_ref(py))
     }
 
     fn get(
@@ -192,6 +206,10 @@ impl PyTextConstruct {
             .map(|(k, v)| (k.to_string(), v))
             .collect()
     }
+
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<ReducedNested> {
+        reduce_nested::<Self>(py, &self.inner, None)
+    }
 }
 
 #[pyclass(name = "Link", module = "feedparser_rs", from_py_object)]
@@ -206,6 +224,13 @@ impl PyLink {
         Self {
             inner: core,
             json_extensions: JsonExtensions::new(),
+        }
+    }
+
+    pub fn restore(py: Python<'_>, core: CoreLink, json_extensions: Option<Py<PyDict>>) -> Self {
+        Self {
+            inner: core,
+            json_extensions: JsonExtensions::restored(py, json_extensions),
         }
     }
 }
@@ -325,6 +350,10 @@ impl PyLink {
             .map(|key| Ok((key.to_string(), self.__getitem__(py, key)?)))
             .collect()
     }
+
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<ReducedNested> {
+        reduce_nested::<Self>(py, &self.inner, self.json_extensions.materialized(py))
+    }
 }
 
 #[pyclass(name = "Person", module = "feedparser_rs", from_py_object)]
@@ -339,6 +368,13 @@ impl PyPerson {
         Self {
             inner: core,
             json_extensions: JsonExtensions::new(),
+        }
+    }
+
+    pub fn restore(py: Python<'_>, core: CorePerson, json_extensions: Option<Py<PyDict>>) -> Self {
+        Self {
+            inner: core,
+            json_extensions: JsonExtensions::restored(py, json_extensions),
         }
     }
 }
@@ -424,6 +460,10 @@ impl PyPerson {
             (None, None) => "Person()".to_string(),
         }
     }
+
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<ReducedNested> {
+        reduce_nested::<Self>(py, &self.inner, self.json_extensions.materialized(py))
+    }
 }
 
 #[pyclass(name = "Tag", module = "feedparser_rs", from_py_object)]
@@ -502,6 +542,10 @@ impl PyTag {
             .zip(self.values())
             .map(|(k, v)| (k.to_string(), v))
             .collect()
+    }
+
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<ReducedNested> {
+        reduce_nested::<Self>(py, &self.inner, None)
     }
 }
 
@@ -665,6 +709,10 @@ impl PyImage {
             .map(|(k, v)| (k.to_string(), v))
             .collect()
     }
+
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<ReducedNested> {
+        reduce_nested::<Self>(py, &self.inner, None)
+    }
 }
 
 #[pyclass(name = "Enclosure", module = "feedparser_rs", from_py_object)]
@@ -679,6 +727,17 @@ impl PyEnclosure {
         Self {
             inner: core,
             json_extensions: JsonExtensions::new(),
+        }
+    }
+
+    pub fn restore(
+        py: Python<'_>,
+        core: CoreEnclosure,
+        json_extensions: Option<Py<PyDict>>,
+    ) -> Self {
+        Self {
+            inner: core,
+            json_extensions: JsonExtensions::restored(py, json_extensions),
         }
     }
 }
@@ -778,6 +837,10 @@ impl PyEnclosure {
             .map(|key| Ok((key.to_string(), self.__getitem__(py, key)?)))
             .collect()
     }
+
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<ReducedNested> {
+        reduce_nested::<Self>(py, &self.inner, self.json_extensions.materialized(py))
+    }
 }
 
 #[pyclass(name = "Content", module = "feedparser_rs", from_py_object)]
@@ -876,6 +939,10 @@ impl PyContent {
             .map(|(k, v)| (k.to_string(), v))
             .collect()
     }
+
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<ReducedNested> {
+        reduce_nested::<Self>(py, &self.inner, None)
+    }
 }
 
 #[pyclass(name = "Generator", module = "feedparser_rs", from_py_object)]
@@ -966,6 +1033,10 @@ impl PyGenerator {
             .zip(self.values())
             .map(|(k, v)| (k.to_string(), v))
             .collect()
+    }
+
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<ReducedNested> {
+        reduce_nested::<Self>(py, &self.inner, None)
     }
 }
 
@@ -1171,6 +1242,10 @@ impl PySource {
             _ => Err(pyo3::exceptions::PyKeyError::new_err(key.to_string())),
         }
     }
+
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<ReducedNested> {
+        reduce_nested::<Self>(py, &self.inner, None)
+    }
 }
 
 #[pyclass(name = "Cloud", module = "feedparser_rs", from_py_object)]
@@ -1212,6 +1287,10 @@ impl PyCloud {
     fn protocol(&self) -> Option<&str> {
         self.inner.protocol.as_deref()
     }
+
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<ReducedNested> {
+        reduce_nested::<Self>(py, &self.inner, None)
+    }
 }
 
 #[pyclass(name = "TextInput", module = "feedparser_rs", from_py_object)]
@@ -1246,5 +1325,9 @@ impl PyTextInput {
     #[getter]
     fn link(&self) -> Option<&str> {
         self.inner.link.as_deref()
+    }
+
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<ReducedNested> {
+        reduce_nested::<Self>(py, &self.inner, None)
     }
 }

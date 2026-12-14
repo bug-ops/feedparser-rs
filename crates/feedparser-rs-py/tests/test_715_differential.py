@@ -118,7 +118,6 @@ ENTITY = "DTD entities are never expanded; the reference stays as text in an HTM
 INHERITED = "an Atom entry without an author inherits the feed author (RFC 4287)"
 NAME_EMAIL = "`authors` splits `email (name)` as `author_detail` does"
 RDF_ID = "the channel `rdf:about` is exposed as `feed.id`"
-MEDIA_KEYWORDS = "known gap: `media:keywords` are not added to `tags`"
 
 
 def listed(reason, *paths):
@@ -137,7 +136,6 @@ INTENDED: dict[str, dict[str, str]] = {
     "699_offset_colon.xml": listed(UPDATED, *entries("updated", 2)),
     "atom/atom03.xml": listed(INHERITED, "entries[1].authors"),
     "atom/id-only-no-link.xml": listed(UPDATED, "entries[0].updated"),
-    "atom/media-rating-keywords.xml": listed(MEDIA_KEYWORDS, "feed.tags"),
     "atom/with-content.xml": listed(INHERITED, "entries[1].authors"),
     "atom/with-enclosures.xml": listed(ID_LINK, *[f"entries[{i}].link" for i in (1, 2, 3)]),
     "atom/xml-lang.xml": listed(ID_LINK, "feed.link"),
@@ -160,11 +158,8 @@ INTENDED: dict[str, dict[str, str]] = {
         "entries[1].summary": "the unclosed description is recovered",
     },
     "malformed/xml-bomb-billion-laughs.xml": listed(ENTITY, "feed.title"),
-    "media/atom_feed_media.xml": listed(MEDIA_KEYWORDS, "feed.tags"),
-    "media/rss_channel_media.xml": listed(MEDIA_KEYWORDS, "feed.tags"),
     "podcast/itunes-basic.xml": listed(UPDATED, *entries("updated", 2)),
     "rss/basic.xml": listed(UPDATED, "feed.updated", *entries("updated", 2)),
-    "rss/media-rating-keywords.xml": listed(MEDIA_KEYWORDS, "feed.tags"),
     "rss/timezone-minus0500.xml": listed(UPDATED, "feed.updated", "entries[0].updated"),
     "rss/timezone-plus0200.xml": listed(UPDATED, "feed.updated", "entries[0].updated"),
     "rss/with-categories.xml": listed(UPDATED, *entries("updated", 2)),

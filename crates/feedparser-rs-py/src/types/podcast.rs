@@ -1,4 +1,5 @@
 use super::common::dict_get;
+use crate::pickle::{ReducedNested, reduce_nested};
 use feedparser_rs::types::{
     PodcastAlternateEnclosure as CorePodcastAlternateEnclosure,
     PodcastAlternateEnclosureSource as CorePodcastAlternateEnclosureSource,
@@ -178,6 +179,10 @@ impl PyItunesFeedMeta {
             .map(|key| Ok((key.to_string(), self.__getitem__(py, key)?)))
             .collect()
     }
+
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<ReducedNested> {
+        reduce_nested::<Self>(py, &self.inner, None)
+    }
 }
 
 #[pyclass(name = "ItunesEntryMeta", module = "feedparser_rs", from_py_object)]
@@ -324,6 +329,10 @@ impl PyItunesEntryMeta {
             .map(|key| Ok((key.to_string(), self.__getitem__(py, key)?)))
             .collect()
     }
+
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<ReducedNested> {
+        reduce_nested::<Self>(py, &self.inner, None)
+    }
 }
 
 #[pyclass(name = "ItunesOwner", module = "feedparser_rs", from_py_object)]
@@ -355,6 +364,10 @@ impl PyItunesOwner {
             || "ItunesOwner()".to_string(),
             |name| format!("ItunesOwner(name='{name}')"),
         )
+    }
+
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<ReducedNested> {
+        reduce_nested::<Self>(py, &self.inner, None)
     }
 }
 
@@ -392,6 +405,10 @@ impl PyItunesCategory {
                 )
             },
         )
+    }
+
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<ReducedNested> {
+        reduce_nested::<Self>(py, &self.inner, None)
     }
 }
 
@@ -534,6 +551,10 @@ impl PyPodcastMeta {
             self.inner.medium.as_deref().unwrap_or("none"),
         )
     }
+
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<ReducedNested> {
+        reduce_nested::<Self>(py, &self.inner, None)
+    }
 }
 
 #[pyclass(name = "PodcastTranscript", module = "feedparser_rs", from_py_object)]
@@ -578,6 +599,10 @@ impl PyPodcastTranscript {
             self.inner.transcript_type.as_deref().unwrap_or("unknown")
         )
     }
+
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<ReducedNested> {
+        reduce_nested::<Self>(py, &self.inner, None)
+    }
 }
 
 #[pyclass(name = "PodcastFunding", module = "feedparser_rs", from_py_object)]
@@ -606,6 +631,10 @@ impl PyPodcastFunding {
 
     fn __repr__(&self) -> String {
         format!("PodcastFunding(url='{}')", self.inner.url)
+    }
+
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<ReducedNested> {
+        reduce_nested::<Self>(py, &self.inner, None)
     }
 }
 
@@ -694,6 +723,10 @@ impl PyPodcastPerson {
             .map(|key| Ok((key.to_string(), self.__getitem__(py, key)?)))
             .collect()
     }
+
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<ReducedNested> {
+        reduce_nested::<Self>(py, &self.inner, None)
+    }
 }
 
 #[pyclass(name = "PodcastChapters", module = "feedparser_rs", from_py_object)]
@@ -726,6 +759,10 @@ impl PyPodcastChapters {
             "PodcastChapters(url='{}', type='{}')",
             self.inner.url, self.inner.type_
         )
+    }
+
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<ReducedNested> {
+        reduce_nested::<Self>(py, &self.inner, None)
     }
 }
 
@@ -763,6 +800,10 @@ impl PyPodcastSoundbite {
             "PodcastSoundbite(start_time={}, duration={})",
             self.inner.start_time, self.inner.duration
         )
+    }
+
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<ReducedNested> {
+        reduce_nested::<Self>(py, &self.inner, None)
     }
 }
 
@@ -911,6 +952,10 @@ impl PyPodcastEntryMeta {
             self.inner.episode.as_deref().unwrap_or("none"),
         )
     }
+
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<ReducedNested> {
+        reduce_nested::<Self>(py, &self.inner, None)
+    }
 }
 
 #[pyclass(name = "PodcastValue", module = "feedparser_rs", from_py_object)]
@@ -969,6 +1014,10 @@ impl PyPodcastValue {
             self.inner.recipients.len()
         )
     }
+
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<ReducedNested> {
+        reduce_nested::<Self>(py, &self.inner, None)
+    }
 }
 
 #[pyclass(
@@ -1021,6 +1070,10 @@ impl PyPodcastValueRecipient {
             self.inner.name.as_deref().unwrap_or("unknown"),
             self.inner.split
         )
+    }
+
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<ReducedNested> {
+        reduce_nested::<Self>(py, &self.inner, None)
     }
 }
 
@@ -1085,6 +1138,10 @@ impl PyPodcastValueTimeSplit {
             self.inner.start_time, self.inner.duration, self.inner.remote_percentage
         )
     }
+
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<ReducedNested> {
+        reduce_nested::<Self>(py, &self.inner, None)
+    }
 }
 
 #[pyclass(name = "PodcastRemoteItem", module = "feedparser_rs", from_py_object)]
@@ -1133,6 +1190,10 @@ impl PyPodcastRemoteItem {
             self.inner.title.as_deref().unwrap_or("none")
         )
     }
+
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<ReducedNested> {
+        reduce_nested::<Self>(py, &self.inner, None)
+    }
 }
 
 #[pyclass(name = "PodcastChat", module = "feedparser_rs", from_py_object)]
@@ -1175,6 +1236,10 @@ impl PyPodcastChat {
             self.inner.server, self.inner.protocol
         )
     }
+
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<ReducedNested> {
+        reduce_nested::<Self>(py, &self.inner, None)
+    }
 }
 
 #[pyclass(name = "PodcastLocation", module = "feedparser_rs", from_py_object)]
@@ -1209,6 +1274,10 @@ impl PyPodcastLocation {
     fn __repr__(&self) -> String {
         format!("PodcastLocation(name='{}')", self.inner.name)
     }
+
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<ReducedNested> {
+        reduce_nested::<Self>(py, &self.inner, None)
+    }
 }
 
 #[pyclass(name = "PodcastTxt", module = "feedparser_rs", from_py_object)]
@@ -1241,6 +1310,10 @@ impl PyPodcastTxt {
             self.inner.purpose.as_deref().unwrap_or("none"),
             self.inner.value
         )
+    }
+
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<ReducedNested> {
+        reduce_nested::<Self>(py, &self.inner, None)
     }
 }
 
@@ -1288,6 +1361,10 @@ impl PyPodcastUpdateFrequency {
             self.inner.rrule.as_deref().unwrap_or("none")
         )
     }
+
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<ReducedNested> {
+        reduce_nested::<Self>(py, &self.inner, None)
+    }
 }
 
 #[pyclass(name = "PodcastFollow", module = "feedparser_rs", from_py_object)]
@@ -1316,6 +1393,10 @@ impl PyPodcastFollow {
 
     fn __repr__(&self) -> String {
         format!("PodcastFollow(url='{}')", self.inner.url)
+    }
+
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<ReducedNested> {
+        reduce_nested::<Self>(py, &self.inner, None)
     }
 }
 
@@ -1364,6 +1445,10 @@ impl PyPodcastSocialInteract {
 
     fn __repr__(&self) -> String {
         format!("PodcastSocialInteract(uri='{}')", self.inner.uri)
+    }
+
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<ReducedNested> {
+        reduce_nested::<Self>(py, &self.inner, None)
     }
 }
 
@@ -1456,6 +1541,10 @@ impl PyPodcastAlternateEnclosure {
             self.inner.sources.len()
         )
     }
+
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<ReducedNested> {
+        reduce_nested::<Self>(py, &self.inner, None)
+    }
 }
 
 #[pyclass(
@@ -1489,6 +1578,10 @@ impl PyPodcastAlternateEnclosureSource {
     fn __repr__(&self) -> String {
         format!("PodcastAlternateEnclosureSource(uri='{}')", self.inner.uri)
     }
+
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<ReducedNested> {
+        reduce_nested::<Self>(py, &self.inner, None)
+    }
 }
 
 #[pyclass(name = "PodcastIntegrity", module = "feedparser_rs", from_py_object)]
@@ -1518,5 +1611,9 @@ impl PyPodcastIntegrity {
 
     fn __repr__(&self) -> String {
         format!("PodcastIntegrity(type='{}')", self.inner.type_)
+    }
+
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<ReducedNested> {
+        reduce_nested::<Self>(py, &self.inner, None)
     }
 }

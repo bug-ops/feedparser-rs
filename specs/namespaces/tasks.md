@@ -36,6 +36,12 @@ related:
 - [x] T014: Shared item namespace dispatch for the three XML formats (FR-009) (#714, #697)
 - [x] T015: RSS 1.0 `xml:base` links and prefixed RSS 0.90 channel elements (FR-010, FR-011) (#714)
 
+## Parser parity
+
+- [x] T016: Shared feed-level namespace dispatch (FR-012, FR-015) (#723)
+- [x] T017: Resolve inline prefixes inside `media:*` and `itunes:category` (FR-013) (#724)
+- [x] T018: `media:keywords` as feed tags (FR-014) (#726)
+
 ## See Also
 
 - [[MOC-specs]]

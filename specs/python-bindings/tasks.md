@@ -44,6 +44,10 @@ related:
 - [x] T022: Free-threaded support and wheels (FR-014, NFR-POR-001) (#691)
 - [x] T023: Differential test against Python feedparser (FR-015) (#715)
 
+## Parser parity
+
+- [x] T024: Pickle and copy nested result objects (FR-013) (#725, #742)
+
 ## See Also
 
 - [[MOC-specs]]

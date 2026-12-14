@@ -160,19 +160,148 @@ pub fn strip_tags(input: &str) -> String {
     )
 }
 
-/// Whether `value` holds a tag-forming `<` or a character reference, which tells markup
-/// apart from plain text in formats that do not declare a type (#694).
+/// Elements that switch the tokenizer out of the data state or enter SVG/MathML, so their
+/// opener is markup whether or not it is closed.
+const ACTIVE_ELEMENTS: &[&str] = &[
+    "frameset",
+    "iframe",
+    "math",
+    "noembed",
+    "noframes",
+    "noscript",
+    "plaintext",
+    "script",
+    "style",
+    "svg",
+    "template",
+    "textarea",
+    "title",
+    "xmp",
+];
+
+/// Elements whose attributes embed, submit, rebase or load: left unclosed, one takes the
+/// attributes of the consumer's next tag. `a` and `img` only repeat a link or image the
+/// consumer already renders, so they are not listed.
+const ABSORBING_ELEMENTS: &[&str] = &[
+    "applet", "audio", "base", "button", "embed", "form", "frame", "input", "isindex", "link",
+    "meta", "object", "portal", "source", "track", "video",
+];
+
+/// Line and section breaks that feeds write without a closing tag; their opener is markup.
+const BREAK_ELEMENTS: &[&str] = &["br", "hr", "wbr"];
+
+/// Whether `value` holds markup or a character reference, which tells markup apart from
+/// plain text in formats that do not declare a type (#694, #716).
+///
+/// A value without this signal is left unsanitized. It is not HTML-inert, so consumers
+/// still have to escape it, but inserted unescaped into element content it cannot supply an
+/// attribute value, switch the tokenizer state, hold an unclosed opener of an
+/// [`ABSORBING_ELEMENTS`] element, or emit an end tag, comment or doctype reaching past
+/// itself. It can leave elements open: a closed `<form>` or `<table>` without attributes is
+/// plain, as in Python feedparser. O(n), no allocation.
 pub(crate) fn has_markup_signal(value: &str) -> bool {
     let bytes = value.as_bytes();
+    let mut scanner = MarkupScanner::new(bytes);
     value.match_indices(['<', '&']).any(|(at, found)| {
-        let rest = &bytes[at + 1..];
         if found == "<" {
-            rest.first()
-                .is_some_and(|&b| b.is_ascii_alphabetic() || matches!(b, b'/' | b'!' | b'?'))
+            scanner.opens_markup(at + 1)
         } else {
-            starts_reference(rest)
+            starts_reference(&bytes[at + 1..])
         }
     })
+}
+
+/// Position of the next byte of one class. Queries must not go backwards, which keeps all
+/// of them together linear.
+struct Cursor {
+    matches: fn(u8) -> bool,
+    found: Option<usize>,
+}
+
+impl Cursor {
+    const fn new(matches: fn(u8) -> bool) -> Self {
+        Self {
+            matches,
+            found: None,
+        }
+    }
+
+    /// Index of the first matching byte at or after `from`, or `bytes.len()`.
+    fn seek(&mut self, bytes: &[u8], from: usize) -> usize {
+        if let Some(found) = self.found.filter(|&found| found >= from) {
+            return found;
+        }
+        let found = bytes
+            .iter()
+            .skip(from)
+            .position(|&b| (self.matches)(b))
+            .map_or(bytes.len(), |offset| from + offset);
+        self.found = Some(found);
+        found
+    }
+}
+
+struct MarkupScanner<'a> {
+    bytes: &'a [u8],
+    close: Cursor,
+    equals: Cursor,
+    hyphen: Cursor,
+    at_sign: Cursor,
+    name_end: Cursor,
+}
+
+impl<'a> MarkupScanner<'a> {
+    const fn new(bytes: &'a [u8]) -> Self {
+        Self {
+            bytes,
+            close: Cursor::new(|b| b == b'>'),
+            equals: Cursor::new(|b| b == b'='),
+            hyphen: Cursor::new(|b| b == b'-'),
+            at_sign: Cursor::new(|b| b == b'@'),
+            name_end: Cursor::new(|b| b.is_ascii_whitespace() || matches!(b, b'/' | b'>')),
+        }
+    }
+
+    fn unclosed(&mut self, from: usize) -> bool {
+        self.close.seek(self.bytes, from) == self.bytes.len()
+    }
+
+    /// Whether the `<` just before `start` opens markup.
+    fn opens_markup(&mut self, start: usize) -> bool {
+        match self.bytes.get(start..).unwrap_or_default() {
+            [b'!', ..] => true,
+            [b'/', b'>', ..] => false,
+            [b'/', first, ..] if first.is_ascii_alphabetic() => true,
+            // A closed bogus comment only holds text of the value itself.
+            [b'?' | b'/', ..] => self.unclosed(start),
+            [first, ..] if first.is_ascii_alphabetic() => self.start_tag_is_markup(start),
+            _ => false,
+        }
+    }
+
+    fn start_tag_is_markup(&mut self, start: usize) -> bool {
+        let close = self.close.seek(self.bytes, start);
+        if self.equals.seek(self.bytes, start) < close {
+            return true;
+        }
+        let closed = close < self.bytes.len();
+        let name_end = self.name_end.seek(self.bytes, start);
+        // `<jane@my-company.com>` is an address, not a custom element.
+        if closed
+            && self.hyphen.seek(self.bytes, start) < name_end
+            && self.at_sign.seek(self.bytes, start) >= name_end
+        {
+            return true;
+        }
+        let name = &self.bytes[start..name_end];
+        contains_name_ci(ACTIVE_ELEMENTS, name)
+            || if closed {
+                // Only lowercase `p`: `Pin<P>` is a generic.
+                name == b"p" || contains_name_ci(BREAK_ELEMENTS, name)
+            } else {
+                contains_name_ci(ABSORBING_ELEMENTS, name)
+            }
+    }
 }
 
 /// Whether `rest`, the bytes after a `&`, completes `name;`, `#d;` or `#xh;`.
@@ -552,19 +681,53 @@ mod tests {
 
     #[test]
     fn markup_signal_needs_a_tag_opener_or_a_complete_reference() {
-        for markup in [
-            "<b>",
-            "a</p>",
-            "<!--",
-            "<?x",
-            "&amp;",
-            "a &#38; b",
-            "&#x3C;",
-        ] {
+        for markup in ["a</p>", "<!--", "<?x", "&amp;", "a &#38; b", "&#x3C;"] {
             assert!(has_markup_signal(markup), "{markup}");
         }
         for text in ["AT&T", "a < b", "x<1", "&#;", "&#x;", "&;", "x <", "& amp;"] {
             assert!(!has_markup_signal(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn markup_signal_depends_on_whether_the_opener_is_closed() {
+        for markup in [
+            "<x-y>", "<t a=1", "<BASE", "a<ScRiPt", "<SVG/", "<title>", "a</", "</3", "<p>",
+            "a<p >b", "<p/>", "<br>", "<BR/>", "<Hr />", "<wbr>",
+        ] {
+            assert!(has_markup_signal(markup), "{markup}");
+        }
+        for text in [
+            "<P>", "<br", "<BASE>", "Box<U>", "<x-y", "<p", "x<img", "<a href", "<t>", "</3>",
+            "</>", "<?>", "a=<b",
+        ] {
+            assert!(!has_markup_signal(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn bracketed_email_with_a_hyphenated_domain_stays_plain() {
+        for address in ["jane@my-company.com", "first.last@foo-bar.org"] {
+            let title = format!("Re: patch from Jane <{address}>");
+            let xml = format!(
+                "<rss version=\"2.0\"><channel><item><title>{}</title></item></channel></rss>",
+                title.replace('<', "&lt;").replace('>', "&gt;")
+            );
+            let parsed = crate::parse(xml.as_bytes());
+            assert_eq!(
+                parsed.ok().and_then(|feed| feed.entries[0].title.clone()),
+                Some(title)
+            );
+        }
+        assert!(has_markup_signal("<x-y> a@b"));
+    }
+
+    #[test]
+    fn markup_signal_scan_is_linear() {
+        for opener in ["<a", "<a-", "<a-@", "</3", "<?"] {
+            let value = opener.repeat(500_000) + ">";
+            has_markup_signal(&value);
+            has_markup_signal(&opener.repeat(500_000));
         }
     }
 
@@ -671,5 +834,43 @@ mod tests {
         assert!(clean.contains("nofollow"));
         assert!(clean.contains("noopener"));
         assert!(clean.contains("noreferrer"));
+    }
+
+    #[test]
+    fn test_escape_html_plain_escapes_every_structural_character() {
+        assert_eq!(escape_html_plain(r#"&<>"'a"#), "&amp;&lt;&gt;&quot;&#x27;a");
+    }
+
+    #[test]
+    fn test_nesting_guard_limits_are_inclusive() {
+        assert!(!html_nesting_exceeds("<div><div>", 2));
+        assert!(html_nesting_exceeds("<div><div><div>", 2));
+        assert!(!html_nesting_exceeds("<!a><?a><!b><?b>", 1));
+        assert!(!html_nesting_exceeds(&"<br>".repeat(MAX_TAGS_PER_FIELD), 1));
+        assert!(html_nesting_exceeds(
+            &"<br>".repeat(MAX_TAGS_PER_FIELD + 1),
+            1
+        ));
+    }
+
+    #[test]
+    fn test_digits_open_neither_tags_nor_references() {
+        for value in ["a <1 = 2> b", "AT&3; T"] {
+            assert!(!has_markup_signal(value), "{value}");
+        }
+    }
+
+    #[test]
+    fn test_sanitize_pair_keeps_a_differing_detail_apart() {
+        let mut value = Some("<i>flat</i>".to_string());
+        let mut detail = Some(TextConstruct {
+            value: "<b>detail</b>".to_string(),
+            content_type: TextType::Html,
+            language: None,
+            base: None,
+        });
+        sanitize_pair(&mut value, &mut detail, &ParserLimits::default());
+        assert_eq!(value.as_deref(), Some("<i>flat</i>"));
+        assert_eq!(detail.map(|d| d.value).as_deref(), Some("<b>detail</b>"));
     }
 }

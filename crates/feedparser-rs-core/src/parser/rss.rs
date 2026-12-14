@@ -5,7 +5,6 @@ use std::collections::HashMap;
 use crate::{
     ParseOptions, ParserLimits,
     error::{FeedError, Result},
-    namespace::{dublin_core, georss, syndication},
     types::{
         Enclosure, Entry, FeedMeta, FeedVersion, Image, Link, ParsedFeed,
         PodcastAlternateEnclosure, PodcastAlternateEnclosureSource, PodcastChapters, PodcastChat,
@@ -25,24 +24,18 @@ use quick_xml::events::{BytesStart, Event};
 use super::common::{
     EVENT_BUFFER_CAPACITY, ElementForm, LimitedCollectionExt, MALFORMED_ATTRIBUTES_ERROR,
     admit_or_skip_entry, check_depth, collect_attributes, entry_capacity_hint, extract_namespaces,
-    extract_xml_lang, find_attribute, init_feed, is_content_tag, is_dc_tag, is_geo_coordinate,
-    is_geo_tag, is_georss_tag, is_media_tag, is_podcast_tag, is_syn_tag, is_thr_tag,
-    keeps_earlier_value, open_tag, parse_georss_where, podcast_feed_meta, push_tag,
-    read_child_event, read_dc_text, read_item_prose, read_item_text, read_prose, read_prose_text,
+    extract_xml_lang, find_attribute, init_feed, keeps_earlier_value, open_tag, podcast_feed_meta,
+    push_tag, read_child_event, read_item_prose, read_item_text, read_prose, read_prose_text,
     read_text, skip_element, skip_to_end_qualified, text_construct_from_content,
 };
 use super::{
-    atom::{is_blank_person, parse_person},
     context::{
         EntryCtx, ImpliedEnds, ItemName, ItemScope, Resync, XmlCtx, XmlReader,
         parse_with_implied_ends,
     },
-    item_ns::{
-        ItemFormat, ItemNamespace, RssItem, add_last_author, classify, core_name,
-        dispatch_item_namespace,
-    },
-    itunes::{apply_itunes_entry_promotions, apply_itunes_feed_promotions, parse_feed_itunes},
-    media::parse_feed_media,
+    feed_ns::dispatch_feed_namespace,
+    item_ns::{ItemFormat, RssItem, add_last_author, classify, core_name, dispatch_item_namespace},
+    itunes::{apply_itunes_entry_promotions, apply_itunes_feed_promotions},
 };
 
 /// Namespace URIs whose names are core elements of an RSS 2.0 item.
@@ -126,6 +119,7 @@ pub fn parse_rss20_with_options(data: &[u8], options: &ParseOptions) -> Result<P
         item: "item",
         naming: ItemName::Qualified,
         container: "channel",
+        fallback_container: Some("rss"),
         barrier: None,
     };
     Ok(parse_with_implied_ends(scope, |implied| {
@@ -148,7 +142,6 @@ fn parse_rss20_pass<'a>(
     let mut buf = Vec::with_capacity(EVENT_BUFFER_CAPACITY);
     let mut depth: usize = 1;
     let mut base_ctx = BaseUrlContext::new().with_resolve(options.resolve_relative_uris);
-    let mut found_channel = false;
     let mut root_lang = None;
 
     loop {
@@ -162,7 +155,6 @@ fn parse_rss20_pass<'a>(
                 // Some feeds declare xmlns on <channel> rather than <rss>
                 extract_namespaces(&e, &mut feed, limits);
                 let declared_lang = extract_xml_lang(&e, limits.max_attribute_length);
-                found_channel = true;
                 depth += 1;
                 if let Err(e) = parse_channel(
                     &mut reader,
@@ -181,14 +173,25 @@ fn parse_rss20_pass<'a>(
                 }
                 depth = depth.saturating_sub(1);
             }
-            Event::Eof => {
-                if !found_channel && !reader.ended_by_error() {
-                    feed.bozo = true;
-                    feed.bozo_exception =
-                        Some("Feed is truncated or has unclosed XML elements".to_string());
-                }
-                break;
+            // Items directly under the root are read without a channel (#718).
+            ref event
+                if let Some((e, form)) = open_tag(event)
+                    && e.name().as_ref() == "item"
+                    && reader.depth() == 1 + usize::from(!form.is_empty()) =>
+            {
+                let element = e.to_owned();
+                let mut ctx = ChannelCtx {
+                    xml: XmlCtx {
+                        reader: &mut reader,
+                        buf: &mut buf,
+                        limits,
+                    },
+                    base: &mut base_ctx,
+                    lang: root_lang.as_deref(),
+                };
+                parse_root_item(&mut ctx, &element, &mut feed, form);
             }
+            Event::Eof => break,
             _ => {}
         }
         buf.clear();
@@ -201,6 +204,23 @@ fn parse_rss20_pass<'a>(
     }
 
     (feed, reader.into_resync())
+}
+
+/// Reads an `<item>` that is a direct child of the root element.
+fn parse_root_item(
+    ctx: &mut ChannelCtx,
+    element: &BytesStart<'_>,
+    feed: &mut ParsedFeed,
+    form: ElementForm,
+) {
+    if collect_attributes(element).1 {
+        feed.bozo = true;
+        feed.bozo_exception = Some(MALFORMED_ATTRIBUTES_ERROR.to_string());
+    }
+    let item_lang = extract_xml_lang(element, ctx.xml.limits.max_attribute_length);
+    // The root and the item itself.
+    let mut depth = 2;
+    parse_channel_item(ctx, item_lang.as_deref(), feed, &mut depth, form);
 }
 
 /// Parse <channel> element (feed metadata and items)
@@ -232,7 +252,7 @@ fn parse_channel(
                 // NOTE: Allocation here is necessary due to borrow checker constraints.
                 // We need owned tag data to pass &mut buf to helper functions simultaneously.
                 // Potential future optimization: restructure helpers to avoid this allocation.
-                let tag = e.name().as_ref().as_bytes().to_vec();
+                let element = e.to_owned();
                 let (attrs, has_attr_errors) = collect_attributes(e);
                 if has_attr_errors {
                     feed.bozo = true;
@@ -244,7 +264,7 @@ fn parse_channel(
 
                 dispatch_channel_tag(
                     &mut ctx,
-                    &tag,
+                    &element,
                     &attrs,
                     item_lang.as_deref(),
                     feed,
@@ -339,7 +359,7 @@ fn recover_channel_error(
 /// Dispatch a single `<channel>` child element to its handler.
 fn dispatch_channel_tag(
     ctx: &mut ChannelCtx,
-    tag: &[u8],
+    element: &BytesStart<'_>,
     attrs: &[(Vec<u8>, String)],
     item_lang: Option<&str>,
     feed: &mut ParsedFeed,
@@ -352,6 +372,8 @@ fn dispatch_channel_tag(
     let depth_before = *depth;
 
     // Use full qualified name to distinguish standard RSS tags from namespaced tags
+    let name = element.name();
+    let tag = name.as_ref().as_bytes();
     match tag {
         // `category` is folded in here (rather than kept as its own arm) specifically
         // to pick up the `!form.is_empty()` guard: `parse_channel_standard`'s text read and
@@ -401,7 +423,18 @@ fn dispatch_channel_tag(
             parse_channel_item(ctx, item_lang, feed, depth, form);
         }
         _ => {
-            if let Err(e) = parse_channel_extension(ctx, tag, attrs, feed, depth, form) {
+            let namespace = classify(name.as_ref(), RSS2_NAMESPACES, |prefix| {
+                ctx.xml.reader.namespace_of(prefix)
+            });
+            if let Err(e) = dispatch_feed_namespace(
+                &mut ctx.xml,
+                ctx.base,
+                namespace,
+                element,
+                feed,
+                depth,
+                form,
+            ) {
                 recover_channel_error(ctx, tag, depth, depth_before, feed, &e);
             }
         }
@@ -482,115 +515,6 @@ fn parse_channel_item(
             *depth = depth_before;
         }
     }
-}
-
-/// Reads the channel-level `atom:link`, `atom:id` and `atom:author`.
-///
-/// Returns `false`, leaving the reader untouched, for any other element.
-fn parse_channel_atom(
-    ctx: &mut ChannelCtx,
-    tag: &[u8],
-    attrs: &[(Vec<u8>, String)],
-    feed: &mut ParsedFeed,
-    depth: usize,
-    form: ElementForm,
-) -> Result<bool> {
-    let Ok(qname) = std::str::from_utf8(tag) else {
-        return Ok(false);
-    };
-    let namespace = classify(qname, RSS2_NAMESPACES, |prefix| {
-        ctx.xml.reader.namespace_of(prefix)
-    });
-    match namespace {
-        ItemNamespace::Atom("link") => add_channel_atom_link(ctx, attrs, feed),
-        ItemNamespace::Atom("id") if !form.is_empty() => {
-            let id = read_text(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits);
-            if !id.is_empty() {
-                feed.feed.id = Some(id);
-            }
-        }
-        ItemNamespace::Atom("author") if !form.is_empty() => {
-            let mut depth = depth;
-            let person = parse_person(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, &mut depth)?;
-            if !is_blank_person(&person) {
-                if feed.feed.author.is_none() {
-                    feed.feed.set_author(person.clone());
-                }
-                feed.feed
-                    .authors
-                    .try_push_limited(person, ctx.xml.limits.max_authors);
-            }
-        }
-        _ => return Ok(false),
-    }
-    Ok(true)
-}
-
-fn add_channel_atom_link(ctx: &ChannelCtx, attrs: &[(Vec<u8>, String)], feed: &mut ParsedFeed) {
-    let max = ctx.xml.limits.max_attribute_length;
-    let attr = |key| find_attribute(attrs, key).map(|value| truncate_to_length(value, max));
-    let Some(href) =
-        attr(b"href").filter(|href| !href.is_empty() && !ctx.base.resolve_safe(href).is_empty())
-    else {
-        return;
-    };
-    let rel = attr(b"rel");
-    if feed.feed.next_url.is_none() && rel.as_deref() == Some("next") {
-        feed.feed.next_url = Some(href.clone());
-    }
-    feed.feed.links.try_push_limited(
-        Link {
-            href: href.into(),
-            rel: rel.map(Into::into),
-            link_type: attr(b"type").map(Into::into),
-            ..Default::default()
-        },
-        ctx.xml.limits.max_links_per_feed,
-    );
-}
-
-/// Parse channel extension elements (iTunes, Podcast, namespaces)
-#[inline]
-fn parse_channel_extension(
-    ctx: &mut ChannelCtx,
-    tag: &[u8],
-    attrs: &[(Vec<u8>, String)],
-    feed: &mut ParsedFeed,
-    depth: &mut usize,
-    form: ElementForm,
-) -> Result<()> {
-    if parse_channel_atom(ctx, tag, attrs, feed, *depth, form)? {
-        return Ok(());
-    }
-    let mut handled = parse_feed_itunes(
-        &mut ctx.xml,
-        tag,
-        attrs,
-        &feed.namespaces,
-        &mut feed.feed,
-        depth,
-        form,
-    )?;
-    if !handled && let Some(local) = is_podcast_tag(tag, &feed.namespaces) {
-        let element = PodcastElement {
-            qname: tag,
-            local,
-            attrs,
-            depth: *depth,
-            form,
-        };
-        handled = parse_channel_podcast(&mut ctx.xml, &element, &mut feed.feed)?;
-    }
-    if !handled {
-        handled = parse_channel_namespace(ctx, tag, attrs, feed, *depth, form)?;
-    }
-
-    // Only skip element content if this is NOT an empty element
-    if !handled && !form.is_empty() {
-        skip_element(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, *depth)?;
-    }
-
-    Ok(())
 }
 
 /// Parse enclosure element from attributes
@@ -818,7 +742,7 @@ fn parse_channel_people_and_tags(
     true
 }
 
-/// A Podcast 2.0 element matched by [`is_podcast_tag`].
+/// A Podcast 2.0 element matched by the Podcast namespace.
 #[derive(Clone, Copy)]
 pub(super) struct PodcastElement<'a> {
     /// Qualified name as written, e.g. `pc:podroll`.
@@ -836,45 +760,11 @@ fn podcast_child_name<'a>(name: &'a [u8], container: &[u8]) -> Option<&'a [u8]> 
     name.strip_prefix(&container[..=colon])
 }
 
-/// Consume a feed/channel-level element if it is a Podcast 2.0 one (Atom, RSS 1.0).
-///
-/// Returns `Ok(false)`, leaving the reader untouched, for any other element.
-pub(super) fn handle_channel_podcast(
-    xml: &mut XmlCtx,
-    element: &BytesStart<'_>,
-    feed: &mut ParsedFeed,
-    depth: usize,
-    form: ElementForm,
-) -> Result<bool> {
-    let name = element.name();
-    let qname = name.as_ref().as_bytes();
-    let Some(local) = is_podcast_tag(qname, &feed.namespaces) else {
-        return Ok(false);
-    };
-    let (attrs, has_attr_errors) = collect_attributes(element);
-    if has_attr_errors {
-        feed.bozo = true;
-        feed.bozo_exception
-            .get_or_insert_with(|| MALFORMED_ATTRIBUTES_ERROR.to_string());
-    }
-    let podcast = PodcastElement {
-        qname,
-        local,
-        attrs: &attrs,
-        depth,
-        form,
-    };
-    if !parse_channel_podcast(xml, &podcast, &mut feed.feed)? && !form.is_empty() {
-        skip_element(xml.reader, xml.buf, xml.limits, depth)?;
-    }
-    Ok(true)
-}
-
 /// Parse Podcast 2.0 namespace tags at channel level
 ///
 /// Returns `Ok(true)` if the tag was recognized and handled, `Ok(false)` if not recognized.
 #[inline]
-fn parse_channel_podcast(
+pub(super) fn parse_channel_podcast(
     xml: &mut XmlCtx,
     element: &PodcastElement,
     meta: &mut FeedMeta,
@@ -1051,95 +941,6 @@ fn parse_channel_podcast_c(
         true
     } else {
         false
-    }
-}
-
-/// Parse Dublin Core, Content, `GeoRSS`, and Media RSS namespace tags at channel level
-#[inline]
-fn parse_channel_namespace(
-    ctx: &mut ChannelCtx,
-    tag: &[u8],
-    attrs: &[(Vec<u8>, String)],
-    feed: &mut ParsedFeed,
-    depth: usize,
-    form: ElementForm,
-) -> Result<bool> {
-    if let Some(dc_element) = is_dc_tag(tag, &feed.namespaces) {
-        if !form.is_empty() {
-            let dc_elem = dc_element.to_string();
-            let text = read_dc_text(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, &dc_elem);
-            dublin_core::handle_feed_element(&dc_elem, &text, &mut feed.feed, ctx.xml.limits);
-        }
-        Ok(true)
-    } else if let Some(_content_element) = is_content_tag(tag) {
-        if !form.is_empty() {
-            skip_element(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, depth)?;
-        }
-        Ok(true)
-    } else if let Some(media_element) = is_media_tag(tag, &feed.namespaces) {
-        parse_feed_media(
-            &mut ctx.xml,
-            media_element,
-            attrs,
-            &mut feed.feed,
-            depth,
-            form,
-        )?;
-        Ok(true)
-    } else if let Some(georss_element) = is_georss_tag(tag) {
-        if !form.is_empty() {
-            if georss_element == "where" {
-                let (loc, bozo_reason) =
-                    parse_georss_where(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, depth)?;
-                if let Some(reason) = bozo_reason
-                    && !feed.bozo
-                {
-                    feed.bozo = true;
-                    feed.bozo_exception = Some(reason.to_string());
-                }
-                if let Some(loc) = loc {
-                    georss::merge_geometry(&mut feed.feed.r#where, loc);
-                }
-            } else {
-                let text = read_text(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits);
-                georss::handle_feed_element(
-                    georss_element.as_bytes(),
-                    &text,
-                    &mut feed.feed,
-                    ctx.xml.limits,
-                );
-            }
-        }
-        Ok(true)
-    } else if let Some(geo_element) = is_geo_tag(tag) {
-        if !form.is_empty() && is_geo_coordinate(geo_element) {
-            let text = read_text(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits);
-            georss::handle_feed_geo_element(geo_element.as_bytes(), &text, &mut feed.feed);
-        }
-        Ok(true)
-    } else if tag.starts_with(b"creativeCommons:license") || tag == b"license" {
-        if !form.is_empty() {
-            let text = read_text(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits);
-            if !text.is_empty() {
-                feed.feed.license = Some(text);
-            }
-        }
-        Ok(true)
-    } else if is_thr_tag(tag).is_some() {
-        // Atom Threading Extensions at channel level — recognize and skip
-        if !form.is_empty() {
-            skip_element(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, depth)?;
-        }
-        Ok(true)
-    } else if let Some(syn_element) = is_syn_tag(tag) {
-        if !form.is_empty() {
-            let syn_elem = syn_element.to_string();
-            let text = read_text(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits);
-            syndication::handle_feed_element(&syn_elem, &text, &mut feed.feed);
-        }
-        Ok(true)
-    } else {
-        Ok(false)
     }
 }
 

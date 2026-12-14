@@ -51,7 +51,7 @@ WHEN iTunes elements appear in RSS 2.0 or Atom THE SYSTEM SHALL populate `Itunes
 new-feed-url, subtitle, summary, block) and `ItunesEntryMeta` (title, author, duration,
 explicit, image, episode, season, episodeType, subtitle, summary). RSS 1.0 items read the iTunes
 entry elements too, also written without a prefix ([[namespaces/spec]] FR-009); RSS 1.0 channels
-parse no iTunes elements. `categories` and `keywords` hold at most `max_tags` items; extra ones are dropped without
+read the iTunes feed elements and apply the same promotions ([[namespaces/spec]] FR-012, #723). `categories` and `keywords` hold at most `max_tags` items; extra ones are dropped without
 `bozo`.
 Every nested `itunes:category` becomes a tag, in document order and within `max_tags`;
 `ItunesCategory.subcategory` holds the first nested one (#655). An `itunes:category` without

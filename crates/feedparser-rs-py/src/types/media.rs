@@ -1,3 +1,4 @@
+use crate::pickle::{ReducedNested, reduce_nested};
 use feedparser_rs::{
     MediaContent as CoreMediaContent, MediaCopyright as CoreMediaCopyright,
     MediaCredit as CoreMediaCredit, MediaRating as CoreMediaRating,
@@ -111,6 +112,10 @@ impl PyMediaThumbnail {
             .zip(self.values())
             .map(|(k, v)| (k.to_string(), v))
             .collect()
+    }
+
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<ReducedNested> {
+        reduce_nested::<Self>(py, &self.inner, None)
     }
 }
 
@@ -335,6 +340,10 @@ impl PyMediaContent {
             && self.inner.samplingrate == other.inner.samplingrate
             && self.inner.framerate == other.inner.framerate
     }
+
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<ReducedNested> {
+        reduce_nested::<Self>(py, &self.inner, None)
+    }
 }
 
 /// Represents a Media RSS credit (media:credit element).
@@ -415,6 +424,10 @@ impl PyMediaCredit {
             .map(|(k, v)| (k.to_string(), v))
             .collect()
     }
+
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<ReducedNested> {
+        reduce_nested::<Self>(py, &self.inner, None)
+    }
 }
 
 /// Represents a Media RSS copyright (media:copyright element).
@@ -478,6 +491,10 @@ impl PyMediaCopyright {
             .zip(self.values())
             .map(|(k, v)| (k.to_string(), v))
             .collect()
+    }
+
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<ReducedNested> {
+        reduce_nested::<Self>(py, &self.inner, None)
     }
 }
 
@@ -551,5 +568,9 @@ impl PyMediaRating {
             .zip(self.values())
             .map(|(k, v)| (k.to_string(), v))
             .collect()
+    }
+
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<ReducedNested> {
+        reduce_nested::<Self>(py, &self.inner, None)
     }
 }

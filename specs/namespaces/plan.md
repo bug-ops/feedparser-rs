@@ -16,9 +16,10 @@ related:
 ## 1. Architecture
 
 On item and entry children the format parsers claim their core elements and hand the rest to
-`dispatch_item_namespace` (`parser/item_ns.rs`, exhaustive over `ItemNamespace`). At feed level
-the format parsers recognize the tag (`is_*_tag` helpers in `parser/common.rs`) and delegate to a
-handler module in `namespace/`: `cc`, `content`, `dublin_core`, `georss`, `media_rss`,
+`dispatch_item_namespace` (`parser/item_ns.rs`). Feed and channel children go to
+`dispatch_feed_namespace` (`parser/feed_ns.rs`). Both are exhaustive over `ElementNamespace`, built
+by `classify` (`classify_nested` inside `media:*` and `itunes:category`), and delegate to a handler
+module in `namespace/`: `cc`, `content`, `dublin_core`, `georss`, `media_rss`,
 `slash`, `syndication`, `threading`. iTunes and Media RSS element handling for RSS 2.0 and Atom is
 shared in `parser/itunes.rs` and `parser/media.rs`.
 
@@ -38,4 +39,4 @@ Unit tests per handler and the integration files listed in [[namespaces/spec]].
 
 | Risk | Impact | Mitigation |
 |------|--------|------------|
-| Feed-level dispatch drifts apart (#723) | Support differs by format | Keep the FR-002 matrix current |
+| Feed and item dispatch drift apart | Support differs by level | Keep the FR-002 matrix and FR-012 current |

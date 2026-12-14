@@ -1,3 +1,4 @@
+use crate::pickle::{ReducedNested, reduce_nested};
 use feedparser_rs::namespace::georss::{GeoLocation as CoreGeoLocation, GeoType};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
@@ -82,6 +83,10 @@ impl PyGeoLocation {
 
     fn __eq__(&self, other: &Self) -> bool {
         self.inner == other.inner
+    }
+
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<ReducedNested> {
+        reduce_nested::<Self>(py, &self.inner, None)
     }
 }
 

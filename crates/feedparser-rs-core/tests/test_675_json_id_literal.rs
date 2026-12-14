@@ -21,6 +21,7 @@ fn number_ids_keep_the_literal_text_without_bozo() -> Result<()> {
         "-3",
         "12345678901234567890123",
         "9007199254740993.0",
+        "1e400",
     ] {
         let feed = feed_with_id(literal)?;
         assert!(!feed.bozo, "{literal}: {:?}", feed.bozo_exception);
@@ -43,7 +44,7 @@ fn string_id_is_unchanged_and_null_id_is_absent() -> Result<()> {
 
 #[test]
 fn non_scalar_and_out_of_range_ids_set_bozo() -> Result<()> {
-    for literal in ["true", "[1]", r#"{"a":1}"#, "[1e400]"] {
+    for literal in ["true", "[1]", r#"{"a":1}"#] {
         assert!(feed_with_id(literal)?.bozo, "{literal}");
     }
     Ok(())

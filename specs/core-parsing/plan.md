@@ -42,7 +42,8 @@ graph TD
 | Defect reporting | `XmlReader` (`parser/context.rs`) is the only way the XML parsers read events; it records unresolved entities, missing xhtml wrappers, over-deep text and recovered XML errors, and tracks element depth. Each parser applies them to `bozo` at the end (`report_defects`) | Skipped content and callers that only want the text cannot lose the signal |
 | Child elements in text | `read_prose` keeps all descendant text, `read_text` stops collecting at the first child end tag; both consume the whole element | Prose stays complete, structured values are not glued |
 | Sanitization | Post-parse pass | One place for all formats |
-| Item namespaces | Closed `ItemNamespace` enum and one dispatch in `parser/item_ns.rs` | Support cannot drift between formats (#714) |
+| Item namespaces | Closed `ElementNamespace` enum and one dispatch in `parser/item_ns.rs` | Support cannot drift between formats (#714) |
+| Feed namespaces | `dispatch_feed_namespace` (`parser/feed_ns.rs`), the feed-level mirror of the item dispatch, over one `ElementNamespace` enum | Formats cannot drift at feed level (#723) |
 | Recovery | Record bozo, skip to the closing tag | A broken field must not corrupt siblings |
 | Opening events | `open_tag(event)` yields the element and `ElementForm::{Start, Empty}` | No second destructure or `unreachable!()` |
 
@@ -51,7 +52,7 @@ graph TD
 ```
 crates/feedparser-rs-core/src/
   lib.rs  error.rs  limits.rs  options.rs
-  parser/{mod,detect,common,context,rss,rss10,atom,json,itunes,media,item_ns}.rs
+  parser/{mod,detect,common,context,rss,rss10,atom,json,itunes,media,item_ns,feed_ns}.rs
   http/error.rs
   parser/json/{project,extensions}.rs
   types/{mod,feed,entry,common,generics,podcast,thread,version}.rs

@@ -1,0 +1,153 @@
+---
+aliases:
+  - CI Tooling
+tags:
+  - sdd
+  - spec
+  - ci
+created: 2026-12-14
+status: permanent
+related:
+  - "[[constitution]]"
+  - "[[ci-tooling/plan]]"
+---
+
+# Feature: CI and Developer Tooling
+
+## 1. Overview
+
+One definition of the project checks, run by CI and by contributors: [mise](https://mise.jdx.dev)
+tasks with locked tool versions (`.config/mise/`), replacing cargo-make and `Makefile.toml` (#733).
+
+### Out of Scope
+
+Running `release.yml` and `fuzz.yml` through mise; managing Rust toolchains (rustup does).
+
+## 2. User Stories
+
+### US-001: Same checks locally and in CI
+
+AS A contributor I WANT the commands CI runs SO THAT a local pass predicts a CI pass.
+
+```
+GIVEN a clean checkout with rustup toolchains
+WHEN `mise trust && mise install --locked && mise run ci` runs
+THEN every CI check of the default environment runs
+```
+
+## 3. Functional Requirements
+
+### FR-001
+
+WHEN a non-Rust tool is needed THE SYSTEM SHALL take it from `.config/mise/config.toml` and its lock
+file: Node.js, pnpm, Python, uv, cargo-deny, cargo-nextest, gitleaks, cargo-llvm-cov and
+cargo-semver-checks. Lock files carry a SHA-256 checksum for every entry on four platforms.
+Python and Node.js matrix legs other than the default use one `config.<env>.toml` each (`py311` to
+`py314`, `py314t`, `py315t`, `node24`); free-threaded interpreters come from uv.
+
+**Priority**: must
+
+### FR-002
+
+WHEN a CI check of `ci.yml` runs THE SYSTEM SHALL run it through a mise task, and `mise run ci`
+SHALL run the checks sequentially. Listed exceptions: `dorny/paths-filter`, the codecov upload, the
+Windows Defender step, `Swatinem/rust-cache`, `dtolnay/rust-toolchain`; `release.yml`, `fuzz.yml`
+and the CodeQL, labeler and auto-merge workflows do not use mise tasks.
+
+**Priority**: must
+
+### FR-003
+
+WHEN `ci.yml` or `copilot-setup-steps.yml` installs mise THE SYSTEM SHALL pin the action by commit
+SHA, the mise version and the SHA-256 of the mise binary per runner, install only the job's tools
+with the lock files, and not auto-install tools while a task runs.
+
+**Priority**: must
+
+### FR-004
+
+WHEN Python test dependencies are installed THE SYSTEM SHALL install them from the hashed `uv.lock`
+(`dev` group, `uv ... --locked`) (#729).
+
+**Priority**: must
+
+### FR-005
+
+WHEN the Python tasks build the extension THE SYSTEM SHALL remove older wheels, build one wheel for
+the selected interpreter and install it with `--no-index`, so a published wheel of the same version
+cannot be tested instead.
+
+**Priority**: must
+
+### FR-006
+
+WHEN a change touches `.cargo/**`, `clippy.toml` or `.config/mise/**` THE SYSTEM SHALL run the CI
+test jobs (#734).
+
+**Priority**: must
+
+### FR-007
+
+WHEN a pull request touches `.github/workflows/release.yml`, or the workflow is dispatched by hand,
+THE SYSTEM SHALL run the release build jobs, free-threaded wheel legs included, and SHALL NOT run
+the crates.io, PyPI, npm or GitHub release jobs, which run only for a pushed `v*` tag (#731).
+
+**Priority**: must
+
+## 4. Non-Functional Requirements
+
+### NFR-SEC-001
+
+Tool integrity rests on the lock file checksums and the pinned mise binary hash. Post-quantum gap,
+tracked in #692: mise verifies tool provenance with classical (ECDSA) signatures, and its downloads
+and uv's free-threaded Python downloads use TLS with an unproven key exchange group.
+
+## 5. Data Model
+
+Tasks: `fmt`, `fmt:{rust,python,node,check}`, `lint:{clippy,doc,python,node}`, `secrets`, `deny`,
+`audit:node`, `test:{rust,doc,python,python:rust,node,node:rust}`, `build:{python,node}`,
+`check:node-generated`, `coverage:{rust,python,node}`, `msrv`, `semver`, `ci`.
+
+## 6. Edge Cases
+
+| Scenario | Behaviour |
+|----------|-----------|
+| A CI job's task needs a tool not in its `install_args` | The job fails |
+| Windows runner | Each `run` entry is one command without quotes (`cmd /c`) |
+| Release leg fails on a pull request | Release is not part of `ci-success`; the failure does not block the merge gate |
+
+## 7. Success Criteria
+
+| ID | Metric | Target |
+|----|--------|--------|
+| SC-001 | `mise install --locked && mise run ci` on a clean macOS or Linux checkout | passes |
+| SC-002 | CI on a `full-ci` pull request, Windows and free-threaded legs included | green |
+| SC-003 | Release build jobs before a tag | green |
+
+SC-001 to SC-003 were not verified when this spec was written: the tasks passed on a working tree,
+not a clean checkout, and no CI or release run of this change existed yet.
+
+## 8. Agent Boundaries
+
+### Always
+- Add a CI check as a mise task; after a tool change run `mise lock` for the default and every
+  environment.
+- On a mise bump update the version and the three binary hashes together.
+
+### Ask First
+- Adding a tool or a new CI exception to FR-002.
+
+### Never
+- Publish from a pull request or a manual dispatch.
+
+## 9. Known Discrepancies and Open Items
+
+- `.gitignore` misses build, coverage and secret-shaped files (#743).
+- Binding READMEs describe npm and unlocked pip for development (#744).
+- `lint:node` reports a biome warning and configuration drift (#745).
+- Coverage, benchmarks and helper targets of the former `Makefile.toml` without a task are run with
+  cargo directly.
+
+## See Also
+
+- [[MOC-specs]]

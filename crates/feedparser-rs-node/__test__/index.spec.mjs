@@ -354,6 +354,32 @@ describe('feedparser-rs', () => {
     });
   });
 
+  describe('plain text typing and URL blanking', () => {
+    it('should type text with angle brackets as plain and keep it verbatim', () => {
+      const feed = parse(`
+        <rss version="2.0"><channel><item>
+          <title>Vec&lt;T&gt; guide</title>
+        </item></channel></rss>
+      `);
+
+      assert.strictEqual(feed.entries[0].title, 'Vec<T> guide');
+      assert.strictEqual(feed.entries[0].titleDetail.type, 'text/plain');
+    });
+
+    it('should blank URLs with an unacceptable scheme', () => {
+      const feed = parse(`
+        <rss version="2.0"><channel>
+          <link>javascript:alert(1)</link>
+          <item><link>javascript:alert(2)</link></item>
+        </channel></rss>
+      `);
+
+      assert.ok(!feed.feed.link);
+      assert.ok(!feed.entries[0].link);
+      assert.ok(!JSON.stringify(feed).includes('javascript:'));
+    });
+  });
+
   describe('error handling', () => {
     it('should throw on null input', () => {
       assert.throws(() => {
@@ -547,11 +573,10 @@ describe('feedparser-rs', () => {
 
       const feed = parse(xml);
 
-      // CDATA content is extracted correctly, but titles are HTML-sanitized by
-      // default (#438), so the unrecognized <HTML> tag is stripped rather than
-      // preserved verbatim.
-      assert(feed.feed.title.includes('Title with'));
-      assert(!feed.feed.title.includes('<HTML>'));
+      // A lone tag without attributes is prose, not markup (#716), so the title
+      // is plain text and kept verbatim.
+      assert.strictEqual(feed.feed.title, 'Title with <HTML> in CDATA');
+      assert.strictEqual(feed.feed.titleDetail.type, 'text/plain');
     });
 
     it('should handle very long titles', () => {

@@ -154,8 +154,7 @@ loop {
    ```
 
 3. **Namespace Handling**: Extract iTunes, Dublin Core, Media RSS attributes
-   - Use `is_itunes_tag()`, `is_dc_tag()`, etc. helpers
-   - Delegate to namespace-specific parsers
+   - See [Namespace Detection](#namespace-detection)
 
 ### Atom Parser (`atom.rs`)
 
@@ -205,20 +204,21 @@ fn check_depth(current: usize, max: usize) -> Result<()> {
 
 ## Namespace Detection
 
-Use helpers from `parser/common.rs`:
+Never match a prefix by hand. Classify the element name with `parser/item_ns.rs::classify`, which resolves the prefix by the declarations in scope, and hand every element that is not core to the shared dispatch:
+
+- item and entry children: `item_ns::dispatch_item_namespace`
+- channel and feed children: `feed_ns::dispatch_feed_namespace`
+- children of `media:*` and `itunes:category`: `item_ns::classify_nested`
 
 ```rust
-if let Some(itunes_element) = is_itunes_tag(tag) {
-    // tag is b"itunes:author" or similar
-    let itunes = feed.feed.itunes.get_or_insert_with(ItunesFeedMeta::default);
-    // Process iTunes-specific field
-}
-
-if let Some(dc_element) = is_dc_tag(tag) {
-    // Dublin Core namespace
-    dublin_core::handle_feed_element(&dc_element, &text, &mut feed.feed);
+let namespace = classify(qname, ATOM_NAMESPACES, |prefix| reader.namespace_of(prefix));
+match core_name(qname, &namespace) {
+    "title" => { /* core element of the format */ }
+    _ => dispatch_feed_namespace(xml, base, namespace, element, feed, depth, form)?,
 }
 ```
+
+A new namespace element goes into the dispatch once, so all formats read it alike.
 
 ## Text Extraction Pattern
 

@@ -1,0 +1,191 @@
+# Non-Rust tools and the tasks CI runs; Rust stays on rustup (see CONTRIBUTING.md).
+# After changing a tool: `mise lock` here and for every environment (`MISE_ENV=<env> mise lock`).
+
+[tools]
+node = "22"
+pnpm = "10"
+python = "3.15"
+uv = "0.13"
+cargo-deny = "0.22"
+cargo-nextest = "0.9"
+gitleaks = "8.30"
+"aqua:taiki-e/cargo-llvm-cov" = "0.9"
+"github:obi1kenobi/cargo-semver-checks" = "0.52"
+
+[env]
+UV_PYTHON = "3.15"
+# Without this uv prefers its own downloaded interpreters over the mise one.
+UV_PYTHON_PREFERENCE = "only-system"
+
+# Formatting and lint
+
+[tasks.fmt]
+description = "Format Rust, Python and Node.js sources"
+run = [{ task = "fmt:rust" }, { task = "fmt:python" }, { task = "fmt:node" }]
+
+[tasks."fmt:rust"]
+description = "Format Rust sources with nightly rustfmt"
+run = "cargo +nightly fmt --all"
+
+[tasks."fmt:python"]
+description = "Format Python sources with ruff"
+dir = "{{config_root}}/crates/feedparser-rs-py"
+run = "uv run --locked --only-group dev ruff format ."
+
+[tasks."fmt:node"]
+description = "Format Node.js sources with biome"
+dir = "{{config_root}}/crates/feedparser-rs-node"
+run = ["pnpm install --frozen-lockfile", "pnpm run format"]
+
+[tasks."fmt:check"]
+description = "Check Rust formatting (CI: Lint (rustfmt))"
+run = "cargo +nightly fmt --all -- --check"
+
+[tasks."lint:clippy"]
+description = "Clippy over the whole workspace with warnings denied (CI: Lint (clippy + docs))"
+run = "cargo clippy --all-targets --all-features --workspace -- -D warnings"
+
+[tasks."lint:doc"]
+description = "Rustdoc with warnings denied (CI: Lint (clippy + docs))"
+env = { RUSTDOCFLAGS = "-D warnings" }
+run = "cargo doc --no-deps --all-features --workspace --exclude feedparser-rs-py"
+
+[tasks."lint:python"]
+description = "ruff lint and format check (CI: Lint Python (ruff))"
+dir = "{{config_root}}/crates/feedparser-rs-py"
+run = [
+  "uv run --locked --only-group dev ruff check .",
+  "uv run --locked --only-group dev ruff format --check .",
+]
+
+[tasks."lint:node"]
+description = "biome check (CI: Lint Node.js (biome))"
+dir = "{{config_root}}/crates/feedparser-rs-node"
+run = ["pnpm install --frozen-lockfile", "pnpm run lint"]
+
+# Security
+
+[tasks.secrets]
+description = "gitleaks over the whole git history (CI: Secret Scan (gitleaks))"
+run = "gitleaks git --config .gitleaks.toml --redact --verbose ."
+
+[tasks.deny]
+description = "cargo-deny on the root and fuzz workspaces (CI: Security Audit)"
+run = ["cargo deny check", "cargo deny --manifest-path fuzz/Cargo.toml check"]
+
+[tasks."audit:node"]
+description = "pnpm audit failing on high and critical vulnerabilities (CI: Security Audit)"
+dir = "{{config_root}}/crates/feedparser-rs-node"
+run = "pnpm audit --audit-level=high"
+
+# Rust
+
+[tasks."test:rust"]
+description = "nextest, excluding the Python crate (CI: Test Rust)"
+run = "cargo nextest run --all-features --no-fail-fast --workspace --exclude feedparser-rs-py"
+
+[tasks."test:doc"]
+description = "Rust doctests, excluding the Python crate (CI: Test Rust)"
+run = "cargo test --doc --all-features --workspace --exclude feedparser-rs-py"
+
+[tasks."coverage:rust"]
+description = "Rust coverage as lcov.info, needs the llvm-tools component (CI: Rust Code Coverage)"
+run = "cargo llvm-cov --all-features --workspace --exclude feedparser-rs-py --lcov --output-path lcov.info nextest"
+
+[tasks.msrv]
+description = "Type-check the workspace on the MSRV toolchain (CI: Check MSRV (1.100.0))"
+run = "cargo +1.100.0 check --all-features --all-targets --workspace"
+
+[tasks.semver]
+description = "Public API check against BASE_SHA, default origin/main; set RELEASE_TYPE=major for a breaking change (CI: Semver Checks)"
+shell = "bash -c"
+run = 'cargo semver-checks check-release -p feedparser-rs --baseline-rev "${BASE_SHA:-origin/main}" --release-type "${RELEASE_TYPE:-minor}"'
+
+# Python bindings
+
+# No quotes in `run` entries: cmd /c on Windows does not pass them through.
+# A stale wheel left in dist would win over the fresh one, and
+# the wheel is installed with --no-index, otherwise the published wheel of the same version wins.
+# Without -i only the abi3 wheel is built, which free-threaded interpreters cannot install.
+[tasks."build:python"]
+description = "Install the locked dev group, build a wheel and install it into the project venv"
+dir = "{{config_root}}/crates/feedparser-rs-py"
+run = [
+  "uv sync --locked --no-install-project",
+  "git clean -fdxq dist",
+  "uv run --no-sync maturin build --release --out dist -i python",
+  "uv pip install --reinstall --no-deps --no-index --find-links dist feedparser-rs",
+]
+
+[tasks."test:python"]
+description = "pytest against the built wheel (CI: Test Python)"
+depends = ["build:python"]
+dir = "{{config_root}}/crates/feedparser-rs-py"
+run = "uv run --no-sync pytest tests/ -v"
+
+[tasks."test:python:rust"]
+description = "Rust unit tests of the Python crate, linked against the mise Python (CI: Test Python (ubuntu-latest - Py3.15))"
+shell = "bash -c"
+run = '''
+set -e
+libdir="$(python -c 'import sys; print(sys.base_prefix)')/lib"
+PYO3_PYTHON="$(python -c 'import sys; print(sys.executable)')" \
+LD_LIBRARY_PATH="$libdir" DYLD_FALLBACK_LIBRARY_PATH="$libdir" \
+  cargo test -p feedparser-rs-py --lib
+'''
+
+[tasks."coverage:python"]
+description = "pytest with coverage.xml (CI: Python Code Coverage)"
+depends = ["build:python"]
+dir = "{{config_root}}/crates/feedparser-rs-py"
+run = "uv run --no-sync pytest tests/ --cov=feedparser_rs --cov-report=xml --cov-report=term"
+
+# Node.js bindings
+
+[tasks."build:node"]
+description = "Install Node.js dependencies and build the napi addon"
+dir = "{{config_root}}/crates/feedparser-rs-node"
+run = ["pnpm install --frozen-lockfile", "pnpm run build"]
+
+[tasks."test:node"]
+description = "Node.js binding tests (CI: Test Node.js)"
+depends = ["build:node"]
+dir = "{{config_root}}/crates/feedparser-rs-node"
+run = "pnpm test"
+
+[tasks."test:node:rust"]
+description = "Rust unit tests of the Node.js crate (CI: Test Node.js (ubuntu-latest - Node 22))"
+run = "cargo nextest run -p feedparser-rs-node --lib --all-features"
+
+[tasks."check:node-generated"]
+description = "Fail if the build changed index.js or index.d.ts; commit them after `mise run build:node` (CI: Test Node.js)"
+dir = "{{config_root}}/crates/feedparser-rs-node"
+run = "git diff --exit-code -- index.d.ts index.js"
+
+[tasks."coverage:node"]
+description = "Node.js binding tests with c8 coverage (CI: Node.js Code Coverage)"
+depends = ["build:node"]
+dir = "{{config_root}}/crates/feedparser-rs-node"
+run = "pnpm run test:coverage"
+
+[tasks.ci]
+description = "Run every CI check sequentially, so cargo and pnpm installs do not race"
+run = [
+  { task = "fmt:check" },
+  { task = "lint:clippy" },
+  { task = "lint:doc" },
+  { task = "lint:python" },
+  { task = "lint:node" },
+  { task = "secrets" },
+  { task = "deny" },
+  { task = "audit:node" },
+  { task = "test:rust" },
+  { task = "test:doc" },
+  { task = "test:python" },
+  { task = "test:python:rust" },
+  { task = "test:node" },
+  { task = "test:node:rust" },
+  { task = "check:node-generated" },
+  { task = "msrv" },
+  { task = "semver" },
+]

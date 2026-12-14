@@ -29,8 +29,8 @@ napi-rs `cdylib` (`src/lib.rs`, `src/error.rs`, `build.rs`); pnpm; Biome for lin
 
 ## 3. Testing Strategy
 
-`cargo make test-node`; `cargo nextest run -p feedparser-rs-node --lib --all-features`;
-`test-node-verify-generated` for drift.
+`mise run test:node`; `cargo nextest run -p feedparser-rs-node --lib --all-features`;
+`mise run check:node-generated` for drift.
 
 ## 4. Risks
 

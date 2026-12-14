@@ -683,4 +683,50 @@ mod tests {
             assert_eq!(classify(value), SchemeClass::Relative, "{value}");
         }
     }
+
+    #[test]
+    fn scrub_reaches_nested_url_fields() -> crate::error::Result<()> {
+        let feed = crate::parse(
+            br#"<rss version="2.0" xmlns:podcast="https://podcastindex.org/namespace/1.0" xmlns:thr="http://purl.org/syndication/thread/1.0">
+<channel>
+<podcast:follow url="javascript:f" platform="p"/>
+<item>
+<title xml:base="javascript:t/">t</title>
+<enclosure url="javascript:e" type="a/b" length="1"/>
+<thr:in-reply-to ref="r" href="javascript:r" source="javascript:s"/>
+<podcast:alternateEnclosure type="a/b"><podcast:source uri="javascript:a"/></podcast:alternateEnclosure>
+<podcast:value type="lightning" method="keysend">
+<podcast:valueTimeSplit startTime="1" duration="2"><podcast:remoteItem feedGuid="g" feedUrl="javascript:v"/></podcast:valueTimeSplit>
+</podcast:value>
+<podcast:socialInteract uri="javascript:u" accountUrl="javascript:c" protocol="p"/>
+<podcast:follow url="javascript:i" platform="p"/>
+</item>
+</channel></rss>"#,
+        )?;
+        let parsed = format!("{:?}{:?}", feed.feed, feed.entries);
+        assert!(!parsed.contains("javascript:"), "{parsed}");
+        let entry = &feed.entries[0];
+        assert_eq!(entry.in_reply_to.len(), 1);
+        assert!(entry.podcast.is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn scrub_blanks_the_construct_base_and_the_enclosure_url() {
+        let mut construct = TextConstruct {
+            value: "t".to_string(),
+            content_type: crate::types::TextType::Text,
+            language: None,
+            base: Some("javascript:b".to_string()),
+        };
+        text_construct(&mut construct);
+        assert!(construct.base.is_none_or(|base| base.is_empty()));
+
+        let mut media = Enclosure {
+            url: "javascript:e".into(),
+            ..Enclosure::default()
+        };
+        enclosure(&mut media);
+        assert!(media.url.is_empty());
+    }
 }

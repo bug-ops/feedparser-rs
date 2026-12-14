@@ -149,6 +149,12 @@ WHEN a `FeedParserDict`, `FeedMeta` or `Entry` is pickled, copied or deep-copied
 restore an equal object of the same type. The pickled state is readable only by the package version
 that wrote it (#707).
 
+The same holds for every nested result class the getters return (links, people, tags, content,
+media, iTunes, podcast and the others; 43 classes), through one restorer `_restore_nested` over a
+closed set of class kinds (#725). `Link`, `Person` and `Enclosure` carry their `json_extensions`
+dict only if it was built. An unknown kind, bad state or a dict given to a class without
+extensions raises `ValueError`.
+
 **Priority**: should
 
 ### FR-014
@@ -203,7 +209,7 @@ Wrapper classes mirroring the core types (`src/types/`).
 ## 7. Success Criteria
 
 `pytest` suite in `crates/feedparser-rs-py/tests/`, including `test_acceptance_str_input.py`, `test_acceptance_630_gil.py`, `test_acceptance_633_limits.py`, `test_acceptance_634_fetch_errors.py` and `test_acceptance_635_entry_image.py` and `test_674_json_extensions_identity.py`, `test_691_free_threaded.py`, `test_695_contains_iter.py`,
-`test_707_pickle.py`, `test_708_file_like.py` and `test_715_differential.py`, passes
+`test_707_pickle.py`, `test_725_nested_pickle.py`, `test_725_unregistered_pickle.py`, `test_708_file_like.py` and `test_715_differential.py`, passes
 in CI.
 
 ## 8. Agent Boundaries
@@ -221,13 +227,12 @@ in CI.
 
 - `parse_url` accepts no `limits`; use `parse_url_with_limits`.
 - List and `*_detail` getters build new objects on every access, so changes made through them are lost (#690).
-- The nested result classes (`Link`, `Person` and the others) cannot be pickled (#725).
-- The free-threaded release wheel legs have never run (#731).
 - `ParserLimits` is keyword-only: positional construction raises `TypeError`.
 - No stub file lists signatures. [NEEDS CLARIFICATION: the exact attribute set of each wrapper is
   not enumerated here; the source is authoritative.]
 - Release wheels built without `extension-module` were checked on macOS only; the release
-  workflow builds the manylinux and Windows wheels without testing them.
+  workflow builds the manylinux and Windows wheels without testing them. The release build jobs can
+  be run before a tag ([[ci-tooling/spec]] FR-007).
 
 ## See Also
 

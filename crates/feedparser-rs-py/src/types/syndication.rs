@@ -1,3 +1,4 @@
+use crate::pickle::{ReducedNested, reduce_nested};
 use feedparser_rs::SyndicationMeta as CoreSyndicationMeta;
 use pyo3::prelude::*;
 
@@ -47,5 +48,9 @@ impl PySyndicationMeta {
             self.inner.update_frequency.as_deref(),
             self.inner.update_base.as_deref()
         )
+    }
+
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<ReducedNested> {
+        reduce_nested::<Self>(py, &self.inner, None)
     }
 }

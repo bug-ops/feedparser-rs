@@ -107,7 +107,7 @@ for name, value in entry.items():
 
 ### Pickle and Copy
 
-Parse results, feeds and entries can be pickled and deep-copied:
+Parse results, feeds, entries and their nested objects, such as links or enclosures, can be pickled and deep-copied:
 
 ```python
 import copy
@@ -121,7 +121,7 @@ print(pickle.loads(pickle.dumps(d)).feed.title)  # T
 print(copy.deepcopy(d.feed).title)  # T
 ```
 
-The pickled state is readable only by the same `feedparser-rs` version that wrote it, so do not use it as long-term storage. As with any pickle, load only data you trust. Nested objects, such as links or enclosures, cannot be pickled on their own.
+The pickled state is readable only by the same `feedparser-rs` version that wrote it, so do not use it as long-term storage. As with any pickle, load only data you trust.
 
 ### Free-threaded Python
 

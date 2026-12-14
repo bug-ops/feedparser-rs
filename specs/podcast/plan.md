@@ -18,7 +18,7 @@ related:
 iTunes parsing for RSS 2.0 and Atom is shared in `parser/itunes.rs` (Media RSS in `parser/media.rs`).
 All Podcast 2.0 parsing is in `parser/rss.rs` (`parse_channel_podcast*`, `parse_item_podcast*`
 and element helpers); Atom and RSS 1.0 enter through `handle_channel_podcast` and
-`handle_item_podcast`, and tags are matched by `is_podcast_tag` in `parser/common.rs`; `parse_podcast_value_content` serves channel and item `value`. Promotion into common fields (author, image, `Entry.image`) runs after the feed or entry is read.
+`handle_item_podcast`, and elements are matched by namespace (`classify` in `parser/item_ns.rs`, then `ElementNamespace::Podcast`); `parse_podcast_value_content` serves channel and item `value`. Promotion into common fields (author, image, `Entry.image`) runs after the feed or entry is read.
 
 ## 2. Data Model
 

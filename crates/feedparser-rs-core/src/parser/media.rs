@@ -10,16 +10,17 @@ use quick_xml::events::{BytesStart, Event};
 use super::{
     common::{
         ElementForm, LimitedCollectionExt, build_media_content, build_media_thumbnail, check_depth,
-        collect_attributes, find_attribute, guessed_construct, is_media_tag, read_item_text,
+        collect_attributes, find_attribute, guessed_construct, keywords, push_tag, read_item_text,
         read_prose, read_text, skip_element,
     },
-    context::{EntryCtx, XmlCtx},
+    context::{EntryCtx, XmlCtx, XmlReader},
+    item_ns::{ElementNamespace, classify_nested},
 };
 use crate::{
     ParserLimits,
     error::Result,
     namespace::media_rss,
-    types::{Entry, FeedMeta, MediaCopyright, MediaCredit, TextConstruct, TextType},
+    types::{Entry, FeedMeta, MediaCopyright, MediaCredit, Tag, TextConstruct, TextType},
 };
 
 /// Parse one `media:*` element at item (RSS) or entry (Atom) level.
@@ -225,34 +226,18 @@ fn parse_media_group(ctx: &mut EntryCtx, entry: &mut Entry, depth: usize) -> Res
             Event::Start(e) => {
                 inner_depth += 1;
                 check_depth(inner_depth, ctx.xml.limits.max_nesting_depth)?;
-                let tag = e.name().as_ref().as_bytes().to_vec();
                 let (attrs, _) = collect_attributes(&e);
-                if let Some(media_element) = is_media_tag(&tag, ctx.namespaces) {
-                    parse_item_media(
-                        ctx,
-                        media_element,
-                        &attrs,
-                        entry,
-                        inner_depth,
-                        ElementForm::Start,
-                    )?;
+                if let Some(local) = media_local_name(&e, ctx.xml.reader, ctx.namespaces) {
+                    parse_item_media(ctx, &local, &attrs, entry, inner_depth, ElementForm::Start)?;
                 } else {
                     skip_element(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, inner_depth)?;
                 }
                 inner_depth = inner_depth.saturating_sub(1);
             }
             Event::Empty(e) => {
-                let tag = e.name().as_ref().as_bytes().to_vec();
                 let (attrs, _) = collect_attributes(&e);
-                if let Some(media_element) = is_media_tag(&tag, ctx.namespaces) {
-                    parse_item_media(
-                        ctx,
-                        media_element,
-                        &attrs,
-                        entry,
-                        inner_depth,
-                        ElementForm::Empty,
-                    )?;
+                if let Some(local) = media_local_name(&e, ctx.xml.reader, ctx.namespaces) {
+                    parse_item_media(ctx, &local, &attrs, entry, inner_depth, ElementForm::Empty)?;
                 }
             }
             Event::End(_) | Event::Eof => break,
@@ -274,12 +259,12 @@ fn parse_media_content_children(ctx: &mut EntryCtx, entry: &mut Entry, depth: us
             Event::Start(e) => {
                 inner_depth += 1;
                 check_depth(inner_depth, ctx.xml.limits.max_nesting_depth)?;
-                push_nested_thumbnail(&e, ctx.namespaces, ctx.xml.limits, entry);
+                push_nested_thumbnail(&e, ctx.xml.reader, ctx.namespaces, ctx.xml.limits, entry);
                 skip_element(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, inner_depth)?;
                 inner_depth = inner_depth.saturating_sub(1);
             }
             Event::Empty(e) => {
-                push_nested_thumbnail(&e, ctx.namespaces, ctx.xml.limits, entry);
+                push_nested_thumbnail(&e, ctx.xml.reader, ctx.namespaces, ctx.xml.limits, entry);
             }
             Event::End(_) | Event::Eof => break,
             _ => {}
@@ -288,14 +273,27 @@ fn parse_media_content_children(ctx: &mut EntryCtx, entry: &mut Entry, depth: us
     Ok(())
 }
 
+/// The local name of `element` when it belongs to Media RSS.
+fn media_local_name(
+    element: &BytesStart<'_>,
+    reader: &XmlReader<'_>,
+    namespaces: &HashMap<String, String>,
+) -> Option<String> {
+    match classify_nested(element.name().as_ref(), reader, namespaces) {
+        ElementNamespace::Media(local) => Some(local.to_owned()),
+        _ => None,
+    }
+}
+
 /// Adds `element` to `entry.media_thumbnail` when it is a `media:thumbnail` with a URL.
 fn push_nested_thumbnail(
     element: &BytesStart<'_>,
+    reader: &XmlReader<'_>,
     namespaces: &HashMap<String, String>,
     limits: &ParserLimits,
     entry: &mut Entry,
 ) {
-    if is_media_tag(element.name().as_ref().as_bytes(), namespaces) != Some("thumbnail") {
+    if media_local_name(element, reader, namespaces).as_deref() != Some("thumbnail") {
         return;
     }
     let (attrs, _) = collect_attributes(element);
@@ -339,6 +337,11 @@ pub(super) fn parse_feed_media(
                 let scheme = find_attribute(attrs, b"scheme").map(str::to_owned);
                 let text = read_text(xml.reader, xml.buf, xml.limits);
                 media_rss::handle_feed_element(media_element, scheme.as_deref(), &text, feed);
+                if media_element == "keywords" {
+                    for term in keywords(&text) {
+                        push_tag(&mut feed.tags, Tag::new(term), xml.limits.max_tags);
+                    }
+                }
             }
         }
         _ => {

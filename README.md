@@ -274,24 +274,24 @@ feedparser-rs = { version = "0.8", default-features = false }
 
 Building and linting the whole workspace needs a Python 3.11+ interpreter, because it includes the PyO3 bindings. See the [Contributing Guide](CONTRIBUTING.md) for setup, lint policy, and fuzzing.
 
+Tasks and non-Rust tool versions are managed by [mise](https://mise.jdx.dev); Rust toolchains come from rustup.
+
 ```bash
-# Install cargo-make
-cargo install cargo-make
+# Install the locked tools
+mise trust
+mise install --locked
 
-# Run all checks (format, lint, test)
-cargo make ci-all
-
-# Run tests with coverage
-cargo make coverage
+# Run all CI checks
+mise run ci
 
 # Run benchmarks
-cargo make bench
+cargo bench -p feedparser-rs
 ```
 
 See all available tasks:
 
 ```bash
-cargo make --list-all-steps
+mise tasks ls
 ```
 
 ## Benchmarks
@@ -314,7 +314,7 @@ Format detection: **128 ns** (near-instant)
 | Parse 200 KB RSS | 0.94 ms | 85 ms | **90x** |
 
 > [!TIP]
-> Run your own benchmarks with `cargo bench` or compare against Python with `cargo make bench-compare`.
+> Run your own benchmarks with `cargo bench` or time Python feedparser on the same fixtures with `mise exec -- uv run --no-project --with-requirements benchmarks/python/requirements.txt python benchmarks/python/bench_feedparser.py`.
 
 ## MSRV Policy
 

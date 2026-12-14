@@ -1,0 +1,5 @@
+[tools]
+python = "3.11"
+
+[env]
+UV_PYTHON = "3.11"

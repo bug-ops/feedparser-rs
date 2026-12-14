@@ -30,8 +30,7 @@ Fixes # <!-- issue number, if applicable -->
 
 <!-- Describe how you tested these changes -->
 
-- [ ] Ran `cargo make test` (all tests pass)
-- [ ] Ran `cargo make lint` (no warnings)
+- [ ] Ran `mise run ci` (all checks pass)
 - [ ] Added new tests for the changes
 - [ ] Tested manually with: <!-- describe manual testing -->
 
