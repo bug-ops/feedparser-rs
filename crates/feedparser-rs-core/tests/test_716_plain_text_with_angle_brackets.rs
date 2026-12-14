@@ -64,7 +64,6 @@ cases! { assert_plain:
     typing_closed_known_name_u_is_plain => "Box<U> guide",
     typing_closed_known_name_a_is_plain => "use Option<A> here",
     typing_closed_known_name_p_is_plain => "Pin<P>",
-    typing_bare_line_break_is_plain => "Line<br>x",
     typing_closed_known_generic_fn_is_plain => "Fn<A>",
     typing_closed_known_generic_map_is_plain => "List<Map>",
     typing_closed_known_generic_data_is_plain => "Result<Data>",
@@ -72,6 +71,12 @@ cases! { assert_plain:
 
 cases! { assert_html:
     typing_bold_element_is_html => "<b>x</b>",
+    typing_bare_line_break_is_html => "Line<br>x",
+    typing_self_closed_line_break_is_html => "a<br/>b",
+    typing_uppercase_line_break_is_html => "a<BR>b",
+    typing_thematic_break_is_html => "a<hr>b",
+    typing_word_break_opportunity_is_html => "a<Wbr>b",
+    typing_unclosed_lowercase_paragraphs_are_html => "<p>a<p>b",
     typing_script_element_is_html => "<script>alert(1)</script>",
     typing_event_handler_is_html => "x <img src=x onerror=alert(1)>",
     typing_attribute_on_unknown_name_is_html => "<t a=1>",
