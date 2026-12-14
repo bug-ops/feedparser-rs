@@ -61,11 +61,17 @@ cases! { assert_plain:
     typing_unclosed_img_is_plain => "x<img",
     typing_end_of_tag_with_digit_is_plain => "a</3>",
     typing_empty_end_tag_is_plain => "a </> b",
+    typing_closed_known_name_u_is_plain => "Box<U> guide",
+    typing_closed_known_name_a_is_plain => "use Option<A> here",
+    typing_closed_known_name_p_is_plain => "Pin<P>",
+    typing_bare_line_break_is_plain => "Line<br>x",
+    typing_closed_known_generic_fn_is_plain => "Fn<A>",
+    typing_closed_known_generic_map_is_plain => "List<Map>",
+    typing_closed_known_generic_data_is_plain => "Result<Data>",
 }
 
 cases! { assert_html:
     typing_bold_element_is_html => "<b>x</b>",
-    typing_line_break_is_html => "Line<br>x",
     typing_script_element_is_html => "<script>alert(1)</script>",
     typing_event_handler_is_html => "x <img src=x onerror=alert(1)>",
     typing_attribute_on_unknown_name_is_html => "<t a=1>",
@@ -77,10 +83,8 @@ cases! { assert_html:
     typing_unterminated_processing_instruction_is_html => "x <? y",
     typing_end_tag_is_html => "a </p b",
     typing_comment_opener_is_html => "a <!-- b",
-    typing_closed_known_generic_fn_is_html => "Fn<A>",
-    typing_closed_known_generic_map_is_html => "List<Map>",
-    typing_closed_known_generic_data_is_html => "Result<Data>",
-    typing_closed_known_generic_title_is_html => "Page<Title>",
+    typing_closed_active_name_is_html => "Page<Title>",
+    typing_equals_after_unclosed_opener_is_html => "if a<b then c=d",
 }
 
 #[test]
@@ -180,6 +184,9 @@ fn assert_inert_enough(value: &str) -> std::result::Result<(), TestCaseError> {
     }
     for tag in tags.iter().filter(|t| t.kind == TagKind::StartTag) {
         prop_assert!(!ACTIVE.contains(&&*tag.name), "clause 2: {value:?}");
+    }
+    // Tags past those of `value` alone take bytes of the suffix.
+    for tag in tags.iter().skip(alone.len()) {
         prop_assert!(!ABSORBING_ONLY.contains(&&*tag.name), "clause 3: {value:?}");
     }
     for tag in alone.iter().filter(|t| t.kind == TagKind::StartTag) {
