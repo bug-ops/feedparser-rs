@@ -181,6 +181,8 @@ mod limits;
 pub mod namespace;
 mod options;
 mod parser;
+#[cfg(test)]
+mod test_oracle;
 
 /// Type definitions for feed data structures
 ///

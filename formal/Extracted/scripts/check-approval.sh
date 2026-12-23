@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Checks that the L3 statements (Spec/) are the ones a human approved. Needs no Lean.
 # Usage: check-approval.sh [--base REF] | --digest
-#   --base    approvals/ must only have grown since the merge base of REF and HEAD
-#             (default origin/main)
+#   --base    approvals/ must only have grown since the merge base of REF and HEAD (default
+#             origin/main). When that merge base is HEAD itself (push or workflow_dispatch on the
+#             base branch), the first parent of HEAD is used instead.
 #   --digest  print the digest of the statements and exit
 # This script never writes an approval.
 set -euo pipefail
@@ -19,6 +20,13 @@ if command -v sha256sum >/dev/null; then
 else
   sha=(shasum -a 256)
 fi
+
+# A symlink would be compiled or read, yet skipped by the digest or retargeted without a diff.
+for entry in Spec approvals; do
+  [[ -e $pkg/$entry || -L $pkg/$entry ]] || continue
+  irregular=$(find "$pkg/$entry" ! -type f ! -type d)
+  [[ -z $irregular ]] || die "not a regular file: $irregular"
+done
 
 digest() {
   (cd "$pkg" && find Spec -type f -name '*.lean' | LC_ALL=C sort | while IFS= read -r path; do
@@ -37,6 +45,9 @@ while (($#)); do
 done
 
 merge_base=$(git -C "$pkg" merge-base "$base" HEAD) || die "no merge base with $base (shallow clone?)"
+if [[ $merge_base == $(git -C "$pkg" rev-parse HEAD) ]]; then
+  merge_base=$(git -C "$pkg" rev-parse --verify --quiet 'HEAD^1') || die "HEAD has no parent (shallow clone?)"
+fi
 changed=$(git -C "$pkg" diff --no-renames --name-only --diff-filter=a "$merge_base" -- approvals)
 [[ -z $changed ]] || die "approval records are immutable, but these changed: $changed"
 

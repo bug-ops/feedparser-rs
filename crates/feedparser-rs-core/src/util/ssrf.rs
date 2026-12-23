@@ -507,7 +507,70 @@ fn validate_domain(domain: &str) -> Result<(), SsrfRejection> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_oracle::Oracle;
+    use serde_json::json;
     use std::net::Ipv4Addr;
+    use std::num::NonZero;
+
+    /// Every variant, to read the oracle's variant names.
+    const V4_BLOCKS: [V4Block; 15] = [
+        V4Block::Private,
+        V4Block::Loopback,
+        V4Block::LinkLocal,
+        V4Block::Broadcast,
+        V4Block::Documentation,
+        V4Block::Multicast,
+        V4Block::Reserved,
+        V4Block::IetfProtocol,
+        V4Block::SixToFourRelay,
+        V4Block::Benchmarking,
+        V4Block::SharedAddress,
+        V4Block::As112,
+        V4Block::Amt,
+        V4Block::As112Direct,
+        V4Block::ThisNetwork,
+    ];
+
+    /// Compares all 2^24 addresses of `octet.0.0.0/8` with the oracle's runs.
+    fn compare_v4_octet(oracle: &mut Oracle, octet: u32) {
+        let runs = oracle.call("v4_runs", &json!({ "octet": octet }));
+        let mut next = u64::from(octet) << 24;
+        for run in runs.as_array().expect("runs") {
+            let length = run[0].as_u64().expect("run length");
+            let expected = run[1].as_str().map(|name| {
+                *V4_BLOCKS
+                    .iter()
+                    .find(|block| format!("{block:?}") == name)
+                    .unwrap_or_else(|| panic!("unknown block {name}"))
+            });
+            for ip in next..next + length {
+                let ip = u32::try_from(ip).expect("an IPv4 address");
+                assert_eq!(classify_v4(ip), expected, "{}", Ipv4Addr::from_bits(ip));
+            }
+            next += length;
+        }
+        assert_eq!(
+            next,
+            u64::from(octet + 1) << 24,
+            "runs of {octet} are short"
+        );
+    }
+
+    #[test]
+    #[ignore = "all of IPv4 against the Lean oracle; run by formal.yml with --release"]
+    fn classify_v4_agrees_with_the_model_on_every_address() {
+        let workers = std::thread::available_parallelism().map_or(1, NonZero::get);
+        std::thread::scope(|scope| {
+            for first in (0..256).take(workers) {
+                scope.spawn(move || {
+                    let mut oracle = Oracle::spawn();
+                    for octet in (first..256).step_by(workers) {
+                        compare_v4_octet(&mut oracle, octet);
+                    }
+                });
+            }
+        });
+    }
 
     #[test]
     fn test_validate_url_public_ok() {

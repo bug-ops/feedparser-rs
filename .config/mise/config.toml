@@ -11,6 +11,10 @@ cargo-nextest = "0.9"
 gitleaks = "8.30"
 "aqua:taiki-e/cargo-llvm-cov" = "0.9"
 "github:obi1kenobi/cargo-semver-checks" = "0.52"
+# Formal proofs of the SSRF classifier (formal/, see CONTRIBUTING.md). The Lean release must
+# equal formal/lean-toolchain; fast-yaml reads the trace for the proof gate.
+"github:leanprover/lean4" = "4.36.0"
+"github:bug-ops/fast-yaml" = "0.8.0"
 
 [env]
 UV_PYTHON = "3.15"
@@ -77,6 +81,41 @@ run = ["cargo deny check", "cargo deny --manifest-path fuzz/Cargo.toml check"]
 description = "pnpm audit failing on high and critical vulnerabilities (CI: Security Audit)"
 dir = "{{config_root}}/crates/feedparser-rs-node"
 run = "pnpm audit --audit-level=high"
+
+# Formal proofs
+
+[tasks.formal]
+description = "Proofs, differential tests and proof gate of formal/ (CI: Formal *)"
+run = [{ task = "formal:build" }, { task = "formal:diff" }, { task = "formal:gate" }]
+
+[tasks."formal:build"]
+description = "Build the Lean model, the proofs and the oracle"
+dir = "{{config_root}}/formal"
+shell = "bash -c"
+run = '''
+set -e
+grep -qx "leanprover/lean4:v$(lean --short-version)" lean-toolchain
+lake build --wfail
+'''
+
+[tasks."formal:diff"]
+description = "Compare the Rust code with the Lean oracle; PROPTEST_CASES sets the case count"
+depends = ["formal:build"]
+shell = "bash -c"
+run = '''
+set -e
+cargo test --locked -p feedparser-rs-formal-tests --test oracle_diff -- --ignored
+cargo test --locked -p feedparser-rs --all-features --lib -- --ignored filter_safe_addrs_agrees
+'''
+
+[tasks."formal:gate"]
+description = "Check the proofs against the approved statements (the lean-verify gate of bug-ops/pjs)"
+shell = "bash -c"
+run = '''
+set -e
+gate=$(bash formal/fetch-gate.sh)
+bash "$gate/check-gate.sh" --formal-dir formal
+'''
 
 # Rust
 

@@ -218,6 +218,24 @@ Test feeds are located in `tests/fixtures/`. When adding support for new feed qu
 
 The `Semver Checks` CI job runs `cargo-semver-checks` on `feedparser-rs` against the pull request's base commit. Without the `breaking-change` label the pull request may add API but must not break it. A pull request that breaks the public API needs the `breaking-change` label, a `!` in the commit type (for example `fix!:`) and a `**Breaking**` entry in `CHANGELOG.md`. The job runs when the core crate, the CI configuration or the root manifests change.
 
+## Formal Proofs
+
+`formal/` holds a Lean 4 model of the SSRF classifier, host check and resolver filter, proofs against the IANA special-purpose registries, and an oracle that the Rust code is compared with. CI runs it when the classifier, the resolver or `formal/` changes.
+
+```bash
+mise run formal        # build, differential tests and proof gate
+mise run formal:diff   # differential tests only; PROPTEST_CASES sets the case count
+```
+
+The theorem statements in `formal/Ssrf/Spec/`, the model and `formal/Extracted/Spec/` are approved by a maintainer; a change to them needs a new approval record. `formal/Extracted/` proves that the Rust functions extracted with Charon and Aeneas equal the model. After a change to `classify_v4` or `classify_v6`, regenerate the extraction:
+
+```bash
+formal/Extracted/scripts/fetch-tools.sh      # once
+formal/Extracted/scripts/extract.sh --update
+cd formal/Extracted && lake exe cache get    # about 7 GB of Mathlib
+scripts/check-axioms.sh
+```
+
 ## Fuzzing
 
 The `fuzz/` crate holds [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) targets. It is outside the workspace and needs a nightly toolchain:
