@@ -370,7 +370,7 @@ fn test_id_follows_the_source_id_not_the_body() {
 #[test]
 fn test_show_document_members_and_plain_text() {
     let feed = rss(
-        "<item><guid>k</guid><title>T</title><description>&lt;p&gt;a&lt;/p&gt;\
+        "<item><guid isPermaLink=\"false\">k</guid><title>T</title><description>&lt;p&gt;a&lt;/p&gt;\
          &lt;p&gt;b &amp;amp; c&lt;/p&gt;</description></item>",
     );
     let doc = show(&feed, &first_id(&feed), &[]).ok();
