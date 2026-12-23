@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Specification of a planned `fprs` command line tool and agent skill (#761)
 - Python 3.15 support; wheels use the stable ABI (`abi3`), one per platform (#693)
 - Property tests for parser invariants and a secret scanning CI job (#693)
 - Python: `in`, iteration, `len`, `keys()`, `values()` and `items()` on parse results, feeds and entries (#695, #732)
