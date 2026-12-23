@@ -168,6 +168,8 @@
 //! - [`compat`] - Python feedparser API compatibility layer
 //! - [`http`] - HTTP client for fetching feeds (requires `http` feature)
 
+#[cfg(all(test, feature = "http"))]
+mod acceptance_760;
 /// Compatibility utilities for Python feedparser API
 pub mod compat;
 mod error;

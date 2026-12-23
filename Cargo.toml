@@ -1,6 +1,8 @@
 [workspace]
 members = [
+    "crates/feedparser-rs-cli",
     "crates/feedparser-rs-core",
+    "crates/feedparser-rs-formal-tests",
     "crates/feedparser-rs-node",
     "crates/feedparser-rs-py",
 ]

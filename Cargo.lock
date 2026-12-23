@@ -653,6 +653,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "feedparser-rs-cli"
+version = "0.8.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
+name = "feedparser-rs-formal-tests"
+version = "0.8.0"
+dependencies = [
+ "feedparser-rs",
+ "proptest",
+ "serde_json",
+ "url",
+]
+
+[[package]]
 name = "feedparser-rs-node"
 version = "0.8.0"
 dependencies = [

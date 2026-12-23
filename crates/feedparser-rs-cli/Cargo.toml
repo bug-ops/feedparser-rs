@@ -1,0 +1,20 @@
+[package]
+name = "feedparser-rs-cli"
+description = "Command line feed reader built on feedparser-rs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+keywords.workspace = true
+categories.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "fprs"
+path = "src/main.rs"
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true
