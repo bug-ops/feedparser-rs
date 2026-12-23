@@ -16,7 +16,8 @@ status: moc
 > `harden-decoding-and-lints`, `feed-correctness-and-limits`, `feed-text-and-language-fixes`,
 > `text-limits-and-release-ci`, `values-limits-ci`, `parity-fetch-errors-and-packaging`, `npm-glibc-floor-and-parser-fixes` `rss10-bozo-itunes-parity`, `parser-recovery-json-bindings`, `parser-recovery-json-python`,
 > `plain-text-parity` and `parser-parity-ci-mise` (unreleased) changes applied. Where a spec and the code disagree,
-> the code wins and the discrepancy is recorded in the spec.
+> the code wins and the discrepancy is recorded in the spec. Packages under
+> "Planned capabilities" are the exception: they describe code that does not exist yet.
 
 ## Foundation
 
@@ -36,6 +37,14 @@ status: moc
 | Python bindings | [[python-bindings/spec\|spec]] | [[python-bindings/plan\|plan]] | [[python-bindings/tasks\|tasks]] | #690 |
 | Node.js bindings | [[node-bindings/spec\|spec]] | [[node-bindings/plan\|plan]] | [[node-bindings/tasks\|tasks]] | #745 |
 | CI and developer tooling | [[ci-tooling/spec\|spec]] | [[ci-tooling/plan\|plan]] | [[ci-tooling/tasks\|tasks]] | #743, #744, #745 |
+
+## Planned capabilities
+
+Not implemented: these packages describe target behaviour, not the code.
+
+| Capability | Spec | Plan | Tasks | Status | Open issues |
+|------------|------|------|-------|--------|-------------|
+| Command line tool `fprs` and agent skill | [[cli/spec\|spec]] | [[cli/plan\|plan]] | [[cli/tasks\|tasks]] | planned, no task started | #759 |
 
 Project-wide open issues: #692 (post-quantum risk), #711 (fuzz seed corpora), #713 (Dependabot
 auto-merge).

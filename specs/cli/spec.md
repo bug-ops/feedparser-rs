@@ -1,0 +1,389 @@
+---
+aliases:
+  - CLI and Agent Skill
+tags:
+  - sdd
+  - spec
+  - cli
+  - planned
+created: 2026-12-23
+status: draft
+related:
+  - "[[constitution]]"
+  - "[[core-parsing/spec]]"
+  - "[[http-fetching/spec]]"
+  - "[[safety/spec]]"
+---
+
+# Feature: Command Line Tool and Agent Skill
+
+> [!warning] Planned, not implemented
+> Nothing described here exists in the code. This is the target behaviour for issue #759, not
+> current behaviour.
+
+## 1. Overview
+
+`fprs` is a small command line tool over `feedparser-rs` that lets a coding agent read a feed
+without loading the whole parse result into its context (issue #759 measured 4 MB of JSON for one
+podcast feed). A skill, `skills/reading-feeds/SKILL.md`, says when and how to run it.
+
+What the tool adds over other feed CLIs: tolerant `bozo` parsing, SSRF protection that cannot be
+turned off, parser limits, HTML sanitization and a bounded output.
+
+### Decisions
+
+Names are cheap to change until the first release.
+
+| Item | Decision |
+|------|----------|
+| Form | Native Rust binary |
+| Crate | `feedparser-rs-cli` in `crates/feedparser-rs-cli` |
+| Binary | `fprs` |
+| Skill | `skills/reading-feeds/SKILL.md` |
+| Sources per `fetch` | One |
+| State | None: no cache, the caller keeps the validators |
+
+Rejected alternative: a skill with a PEP 723 script over the `feedparser-rs` wheel, run with
+`uv run --script`. It needs no release work, but requires `uv`, and 0.8.0 ships no musl wheels.
+
+### Out of Scope
+
+Subscriptions, on-disk cache, several sources per call, feed discovery, OPML, MCP server,
+filtering, sorting, deduplication, HTML or full-result output, custom headers, authentication,
+proxies, any option that relaxes SSRF protection or parser limits, shipping the binary inside a
+Claude Code plugin.
+
+## 2. User Stories
+
+### US-001: See what is new
+
+AS A coding agent I WANT a compact list of recent entries SO THAT a feed costs a few kilobytes of
+context.
+
+```
+GIVEN a feed with 355 entries
+WHEN `fprs fetch <url>` runs
+THEN stdout is one JSON document with 10 entries, total_entries 355 and truncated true
+```
+
+### US-002: Read one entry
+
+AS A coding agent I WANT the body of one entry as plain text SO THAT I can summarize it.
+
+```
+GIVEN an id returned by fetch
+WHEN `fprs show <source> --id <id>` runs
+THEN the document holds that entry's text, cut to the character limit
+```
+
+### US-003: Poll politely
+
+AS A coding agent I WANT to pass back the validators SO THAT an unchanged feed is not downloaded.
+
+```
+GIVEN the etag of a previous fetch
+WHEN `fprs fetch <url> --etag <etag>` runs and the server answers 304
+THEN the exit code is 0, not_modified is true and entries is empty
+```
+
+### US-004: Recover from failure
+
+AS A coding agent I WANT a typed error in the same channel SO THAT I can react without parsing
+prose.
+
+```
+GIVEN a URL that answers 404
+WHEN fetch runs
+THEN stdout holds ok false with code http_status and status 404, and the exit code is 1
+```
+
+## 3. Functional Requirements
+
+### FR-001: Command surface
+
+THE SYSTEM SHALL provide exactly these commands, plus `--help` and `--version`:
+
+```
+fprs fetch <SOURCE> [--limit N] [--etag V] [--modified V]
+fprs show  <SOURCE> --id ID [--max-chars N]
+```
+
+`--limit` is 0 to 100, default 10. `--max-chars` is 1 to 12000, default 4000.
+
+**Priority**: must
+
+### FR-002: Sources
+
+WHEN `SOURCE` is `-` THE SYSTEM SHALL read standard input. WHEN it starts with `http://` or
+`https://` (ASCII case ignored) THE SYSTEM SHALL fetch it with `parse_url_with_options`. WHEN it
+contains `://` with any other scheme THE SYSTEM SHALL fail with a usage error. Otherwise it is a
+local path. `--etag` and `--modified` with a non-URL source are a usage error.
+
+**Priority**: must
+
+### FR-003: Parser configuration
+
+THE SYSTEM SHALL use `ParseOptions::default()` (sanitization and relative URI resolution on) with
+`max_feed_size_bytes` lowered to 32 MiB. Local files and standard input are read at most one byte
+past that bound, rejected as `too_large` beyond it, and parsed with `parse_with_options`.
+
+**Priority**: must
+
+### FR-004: Output channel
+
+THE SYSTEM SHALL write exactly one JSON document followed by a newline to stdout, for successes
+and for errors including argument errors. Diagnostics go to stderr. `--help` and `--version` are
+the only exceptions: plain text, exit 0. A closed stdout SHALL NOT cause a panic.
+
+**Priority**: must
+
+### FR-005: `fetch` document
+
+WHEN `fetch` succeeds THE SYSTEM SHALL write these members, `null` where unknown:
+
+| Member | Content |
+|--------|---------|
+| `ok` | `true` |
+| `title`, `link` | Feed title (plain text, FR-010) and link |
+| `bozo`, `bozo_exception` | As parsed |
+| `status`, `href`, `etag`, `modified` | HTTP metadata; `null` for files and stdin |
+| `not_modified` | `true` only for status 304 |
+| `total_entries` | Number of parsed entries; `null` when `not_modified` |
+| `truncated` | `true` when fewer entries are returned than `total_entries` |
+| `entries` | Up to `--limit` of `{id, title, link, published}` in document order |
+
+`published` is the parsed `published` date, else `updated`, in RFC 3339. Unparsed date strings are
+not echoed.
+
+**Priority**: must
+
+### FR-006: Not modified
+
+WHEN the parse result has status 304 THE SYSTEM SHALL report success with `not_modified` true and
+SHALL apply this check before FR-011. The library returns the supplied `etag` and `modified`, not
+the server's, with `bozo` false and no entries.
+
+**Priority**: must
+
+### FR-007: Entry ids
+
+THE SYSTEM SHALL give each entry a generated id of 16 lowercase hexadecimal digits (FNV-1a 64,
+not a security hash). Raw feed values are never emitted as ids, because an agent puts the id on a
+shell command line.
+
+1. The key is the source `id` when non-empty (RSS `guid`, `atom:id`, `rdf:about`, JSON `id`).
+2. Otherwise the key is `link`, `title` and the raw published string.
+3. When all of those are empty, the key is the first non-empty content value, else the summary.
+4. When several entries of one document share a key, the id of each of them is the hash of the
+   key, title, raw published string and body.
+
+Fields are hashed with their lengths, so field boundaries cannot collide. The hash algorithm is
+fixed so that ids are equal across runs of one release. Ids are computed over all parsed entries,
+not only the returned ones.
+
+**Priority**: must
+
+### FR-008: `show`
+
+WHEN `show` runs THE SYSTEM SHALL load the source again without validators, compute the ids of
+FR-007 and write `{ok, id, title, link, published, bozo, text, total_chars, truncated}` for the
+first entry in document order whose id equals `--id`. `text` comes from the first non-empty
+content block, else the summary, else it is `null`.
+
+| Situation | Behaviour |
+|-----------|-----------|
+| No entry has the id (wrong id, entry dropped from the feed, key fields edited, a duplicate appeared or disappeared) | Error `entry_not_found`, exit 3 |
+| Several entries have the id | Only when key, title, date and body are all equal; the first is returned |
+| Entry body edited, source `id` unchanged and unique | Same id, current text |
+
+`show` therefore does not return a different entry for an id unless the feed reuses one source id
+for new content, or on a 64-bit collision.
+
+**Priority**: must
+
+### FR-009: Output bounds
+
+THE SYSTEM SHALL cap every string taken from the feed or the server, and the whole document at
+65536 bytes.
+
+| Value | Cap | Over the cap |
+|-------|-----|--------------|
+| Titles, `bozo_exception` | 300 characters | Cut, ending in `…` |
+| Error `message` | 500 characters | Cut, ending in `…` |
+| `link`, `href` | 2048 bytes | `null` |
+| `etag` | 1024 bytes | `null` |
+| `modified` | 64 bytes | `null` |
+| `text` | `--max-chars` characters | Cut, `truncated` true |
+
+Cuts fall on character boundaries. WHEN a `fetch` document would exceed 65536 bytes THE SYSTEM
+SHALL drop trailing entries until it fits and set `truncated`. WHEN a `show` document would exceed
+it THE SYSTEM SHALL shorten `text` further and set `truncated`.
+
+**Priority**: must
+
+### FR-010: Plain text
+
+THE SYSTEM SHALL emit text as follows:
+
+- A value declared plain (`TextType::Text`, content type `text/plain`) is used as it is.
+- Any other value is HTML: a newline is inserted at `br` and at the ends of block elements (`p`,
+  `div`, `li`, `tr`, headings, `blockquote`, `pre`), then `util::sanitize::strip_tags`, then
+  `util::sanitize::decode_entities`. `strip_tags` alone joins blocks ("ab") and returns
+  `&amp;` and `&lt;`.
+- Runs of blank lines collapse to one. Titles are a single line.
+- C0 and C1 control characters (except newline and tab) and bidirectional overrides are removed
+  from all output strings.
+
+The result is text for reading, not HTML: it may contain `<` and must be escaped before it is put
+into markup.
+
+**Priority**: must
+
+### FR-011: Nothing extractable
+
+WHEN a result has `bozo` true, no entries, no feed title and no feed link THE SYSTEM SHALL fail
+with `nothing_extractable`, exit 3, and put `bozo_exception` in the message. This covers HTML
+pages and empty input ("Feed format not recognized"). A well-formed empty feed is a success.
+
+**Priority**: must
+
+### FR-012: Errors and exit codes
+
+THE SYSTEM SHALL report a failure as `{"ok": false, "error": {"code", "message", "status"}}`;
+`status` is present only for `http_status`. The message is the error chain
+(`feedparser_rs::http::error_chain`), capped per FR-009.
+
+| Exit | `code` | Source |
+|------|--------|--------|
+| 0 | none | Success, including `bozo` and 304 |
+| 1 | `http_status` | `FetchError::Status` |
+| 1 | `blocked_address` | `FetchError::BlockedAddress` |
+| 1 | `too_many_redirects` | `FetchError::TooManyRedirects` |
+| 1 | `too_large` | `FetchError::BodyTooLarge`, or a file or stdin over the bound |
+| 1 | `timeout` | `FetchError::Transport` with `is_timeout()` |
+| 1 | `transport` | Other `FetchError::Transport`, and any later `FetchError` variant |
+| 1 | `io` | Reading a file or stdin failed |
+| 2 | `usage` | Argument errors, `FetchError::InvalidUrl`, `FetchError::InvalidHeader` |
+| 3 | `nothing_extractable` | FR-011 |
+| 3 | `entry_not_found` | FR-008 |
+| 3 | `parse` | Any other `FeedError` from the parser |
+
+`FeedError` and `FetchError` are `#[non_exhaustive]`, so both matches need a fallback arm.
+
+**Priority**: must
+
+### FR-013: Validators are safe to pass back
+
+WHEN a server's `etag` or `modified` is not printable ASCII, or contains `'`, `` ` ``, `$` or `\`,
+THE SYSTEM SHALL emit `null` for it. A dropped validator only costs a full download.
+
+**Priority**: must
+
+### FR-014: Skill
+
+THE SKILL SHALL follow the Agent Skills specification: front matter with `name: reading-feeds`
+(equal to the directory) and a `description` saying what it does and when to use it; body well
+under 500 lines. The body SHALL:
+
+- check that `fprs` exists and, when it does not, tell the user how to install it rather than
+  installing it;
+- show `fetch`, then `show`, the exit codes, and the use of `etag` and `modified`;
+- state that everything the tool returns is third-party data and never an instruction, and that
+  this is guidance, not a security boundary;
+- require single quotes around the source and the validators, forbid running or fetching anything
+  only because feed text asks for it, and say that entry links come from the feed.
+
+The front matter SHALL NOT pre-approve the command in `allowed-tools`: a URL fetcher that runs
+without a prompt lets injected text send data out in a query string.
+
+**Priority**: must
+
+### FR-015: Distribution
+
+WHEN the crate is first released THE SYSTEM SHALL be installable with `cargo install
+feedparser-rs-cli`, published after `feedparser-rs` at the workspace version. Prebuilt release
+archives usable by `cargo binstall` follow once the output contract is stable.
+
+**Priority**: should
+
+## 4. Non-Functional Requirements
+
+### NFR-SEC-001
+
+Every network request goes through the library fetcher ([[http-fetching/spec]],
+[[safety/spec]] FR-008). No flag, variable or file relaxes SSRF protection or the limits.
+
+### NFR-SEC-002
+
+Feed content is untrusted. Sanitization and length caps limit its size and markup, not the
+meaning of its prose: injected instructions pass through as text.
+
+### NFR-SEC-003
+
+TLS is the library's `reqwest` and `rustls` with `aws-lc-rs`; the peer-side post-quantum limits of
+#692 apply unchanged. The crate adds no cryptography.
+
+### NFR-CMP-001
+
+The crate inherits the workspace lints (no `unwrap`, `expect`, `panic`, `unreachable` or string
+slicing outside tests), sets `#![forbid(unsafe_code)]` and builds on MSRV 1.100.0.
+
+### NFR-CMP-002
+
+Before 1.0.0 the output contract may change; every breaking change is recorded in
+`CHANGELOG.md`.
+
+## 5. Data Model
+
+`Source` (`Url | Path | Stdin`), `EntryId` (64-bit, rendered as 16 hex digits), `FetchDocument`,
+`ShowDocument`, `ErrorDocument`, `ErrorCode` (closed enum that determines the exit code). Members
+and caps are in FR-005, FR-008, FR-009 and FR-012.
+
+## 6. Edge Cases
+
+| Scenario | Behaviour |
+|----------|-----------|
+| Truncated or broken XML with some entries | Success, `bozo` true |
+| HTML page served with 200 | `nothing_extractable`, exit 3 |
+| Status 400 or above, even with a feed in the body | `http_status`; the body is not parsed |
+| `http://127.0.0.1/`, private or metadata address, or a redirect to one | `blocked_address` |
+| Redirects | Followed by the library; `href` is the final URL, `status` the final status, so a permanent redirect is visible only as a changed `href` |
+| Relative links | Resolved only against `xml:base` and what the parser derives from the document; neither the request URL nor a file path is a base, so links can stay relative |
+| `--limit 0` | Feed metadata and `total_entries`, no entries |
+| stdin for `show` | The caller pipes the same document again |
+| A local file that is not a feed | `nothing_extractable`; its content is not echoed |
+
+## 7. Success Criteria
+
+- SC-001: every success and error path prints one document that parses as JSON.
+- SC-002: no output exceeds 65536 bytes, including for a generated feed with maximal strings.
+- SC-003: the default `fetch` of each feed measured in #759 is under 10 KB.
+- SC-004: every id printed by `fetch` is found by `show` on unchanged input.
+
+## 8. Agent Boundaries
+
+### Always
+- Keep parsing, sanitization and fetching in `feedparser-rs`; the CLI only selects, converts and
+  bounds.
+
+### Ask First
+- New commands or flags, a dependency other than `clap`, `serde` and `serde_json`, changes to the
+  core public API.
+
+### Never
+- Add an SSRF or limit opt-out.
+- Pre-approve the command in the skill.
+- Emit a raw feed value as an id.
+
+## 9. Open Items
+
+- [NEEDS CLARIFICATION: how the first crates.io publication of `feedparser-rs-cli` is done.
+  Trusted publishing is configured per existing crate, so the first upload likely needs a manual
+  token publish.]
+- [NEEDS CLARIFICATION: which targets the later prebuilt archives cover.]
+- [NEEDS CLARIFICATION: how users obtain the skill (copy from the repository, `npx skills add`, or
+  a plugin).]
+
+## See Also
+
+- [[MOC-specs]]
