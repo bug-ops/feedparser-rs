@@ -1,0 +1,198 @@
+//! Feed values as text for reading: markup removed, control characters dropped, lengths capped.
+
+use feedparser_rs::util::sanitize::{decode_entities, strip_tags};
+use feedparser_rs::{Entry, TextConstruct, TextType};
+
+/// Whether a value is shown as it is or has markup to remove.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Markup {
+    Plain,
+    Html,
+}
+
+impl From<TextType> for Markup {
+    fn from(kind: TextType) -> Self {
+        match kind {
+            TextType::Text => Self::Plain,
+            TextType::Html | TextType::Xhtml => Self::Html,
+        }
+    }
+}
+
+/// The body of an entry: the first non-empty content value, else the summary.
+pub fn body(entry: &Entry) -> Option<(&str, Markup)> {
+    let content = entry
+        .content
+        .iter()
+        .find(|content| !content.value.is_empty())
+        .map(|content| {
+            let plain = content
+                .content_type
+                .as_ref()
+                .is_some_and(|mime| mime.as_str().eq_ignore_ascii_case("text/plain"));
+            let markup = if plain { Markup::Plain } else { Markup::Html };
+            (content.value.as_str(), markup)
+        });
+    content.or_else(|| {
+        let summary = entry.summary.as_deref().filter(|value| !value.is_empty())?;
+        let markup = entry
+            .summary_detail
+            .as_ref()
+            .map_or(Markup::Html, |detail| detail.content_type.into());
+        Some((summary, markup))
+    })
+}
+
+/// Drops control characters other than newline and tab, and bidirectional overrides.
+pub fn clean(value: &str) -> String {
+    value
+        .chars()
+        .filter(|&c| {
+            (!c.is_control() || c == '\n' || c == '\t')
+                && !matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        })
+        .collect()
+}
+
+/// Whether the tag `<...>` ends a line: `br`, or the end of a block element.
+fn breaks_line(tag: &str) -> bool {
+    let inner = tag.trim_start_matches('<').trim_end_matches('>');
+    let (closing, inner) = inner
+        .strip_prefix('/')
+        .map_or((false, inner), |rest| (true, rest));
+    let name = inner
+        .split(|c: char| c.is_ascii_whitespace() || c == '/')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    name == "br"
+        || (closing
+            && matches!(
+                name.as_str(),
+                "p" | "div"
+                    | "li"
+                    | "tr"
+                    | "h1"
+                    | "h2"
+                    | "h3"
+                    | "h4"
+                    | "h5"
+                    | "h6"
+                    | "blockquote"
+                    | "pre"
+            ))
+}
+
+/// Adds a newline after every tag that ends a line, which `strip_tags` would otherwise lose.
+fn with_line_breaks(html: &str) -> String {
+    let mut out = String::with_capacity(html.len());
+    for chunk in html.split_inclusive('>') {
+        out.push_str(chunk);
+        let tag = chunk.rfind('<').and_then(|start| chunk.get(start..));
+        if chunk.ends_with('>') && tag.is_some_and(breaks_line) {
+            out.push('\n');
+        }
+    }
+    out
+}
+
+/// Trims line ends and collapses runs of blank lines, with none at either end.
+fn collapse_blank_lines(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut blank = false;
+    for line in text.lines().map(str::trim_end) {
+        if line.is_empty() {
+            blank = !out.is_empty();
+            continue;
+        }
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        if blank {
+            out.push('\n');
+            blank = false;
+        }
+        out.push_str(line);
+    }
+    out
+}
+
+/// `value` as text. The result may contain `<`: it is for reading, not for markup.
+pub fn plain_text(value: &str, markup: Markup) -> String {
+    let text = match markup {
+        Markup::Plain => value.to_string(),
+        Markup::Html => decode_entities(&strip_tags(&with_line_breaks(value))),
+    };
+    collapse_blank_lines(&clean(&text))
+}
+
+/// A title as one line, `None` when nothing is left.
+pub fn title_line(value: Option<&str>, detail: Option<&TextConstruct>) -> Option<String> {
+    let markup = detail.map_or(Markup::Html, |detail| detail.content_type.into());
+    let text = plain_text(value?, markup);
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!line.is_empty()).then_some(line)
+}
+
+/// `value` cut to `max_chars` characters, the last of them `…` when something was cut.
+pub fn cut(value: String, max_chars: usize) -> String {
+    if value.chars().nth(max_chars).is_none() {
+        return value;
+    }
+    let mut cut: String = value.chars().take(max_chars.saturating_sub(1)).collect();
+    cut.push('…');
+    cut
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn blocks_become_lines_and_entities_are_decoded() {
+        let html = "<p>a</p><p>b &amp; c</p>";
+        assert_eq!(plain_text(html, Markup::Html), "a\nb & c");
+        assert_eq!(plain_text("a<br>b<BR/>c", Markup::Html), "a\nb\nc");
+        assert_eq!(plain_text("<b>a</b><i>b</i>", Markup::Html), "ab");
+        assert_eq!(
+            plain_text("<ul>\n<li>x</li>\n\n\n<li>y</li>\n</ul>", Markup::Html),
+            "x\n\ny"
+        );
+    }
+
+    #[test]
+    fn plain_values_are_kept_as_written() {
+        let value = "<b>x</b> &amp;";
+        assert_eq!(plain_text(value, Markup::Plain), value);
+    }
+
+    #[test]
+    fn control_and_override_characters_are_dropped() {
+        assert_eq!(clean("a\u{1b}[31m\u{9b}b\u{202e}c\r\n\td"), "a[31mbc\n\td");
+    }
+
+    #[test]
+    fn a_title_is_one_line() {
+        assert_eq!(
+            title_line(Some("<p>a</p><p>b</p>"), None),
+            Some("a b".to_string())
+        );
+        assert_eq!(title_line(Some("<br>"), None), None);
+        assert_eq!(title_line(None, None), None);
+    }
+
+    #[test]
+    fn cuts_fall_on_character_boundaries() {
+        assert_eq!(cut("éé".to_string(), 2), "éé");
+        assert_eq!(cut("ééé".to_string(), 2), "é…");
+    }
+
+    #[test]
+    fn content_comes_before_the_summary() {
+        let mut entry = Entry::default();
+        entry.summary = Some("summary".to_string());
+        assert_eq!(body(&entry), Some(("summary", Markup::Html)));
+        entry.content = vec![feedparser_rs::Content::plain("content")];
+        assert_eq!(body(&entry), Some(("content", Markup::Plain)));
+    }
+}

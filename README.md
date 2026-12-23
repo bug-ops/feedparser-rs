@@ -22,6 +22,7 @@ High-performance RSS/Atom/JSON Feed parser written in Rust, with Python and Node
 - **Security** -- DoS protection via `ParserLimits` (including per-collection limits), SSRF protection, input size validation, bounded HTTP response bodies
 - **Multi-language bindings** -- Native Python (PyO3) and Node.js (napi-rs) bindings
 - **feedparser drop-in** -- Dict-style access, field aliases, same API patterns as Python feedparser
+- **Command line tool** -- `fprs` prints feeds as bounded JSON for coding agents, with an [agent skill](skills/reading-feeds/SKILL.md)
 
 ## Supported Formats
 
@@ -88,6 +89,15 @@ pnpm add feedparser-rs
 
 > [!NOTE]
 > Requires Node.js 18 or later.
+
+### Command line
+
+```bash
+cargo install feedparser-rs-cli
+fprs fetch 'https://example.com/feed.xml'
+```
+
+See [`feedparser-rs-cli`](crates/feedparser-rs-cli) for the commands and the JSON they print.
 
 ## Usage
 
@@ -267,6 +277,7 @@ feedparser-rs = { version = "0.8", default-features = false }
 | Crate | Description | Package |
 |-------|-------------|---------|
 | [`feedparser-rs`](crates/feedparser-rs-core) | Core Rust parser | [crates.io](https://crates.io/crates/feedparser-rs) |
+| [`feedparser-rs-cli`](crates/feedparser-rs-cli) | `fprs` command line tool | [crates.io](https://crates.io/crates/feedparser-rs-cli) |
 | [`feedparser-rs-node`](crates/feedparser-rs-node) | Node.js bindings | [npm](https://www.npmjs.com/package/feedparser-rs) |
 | [`feedparser-rs-py`](crates/feedparser-rs-py) | Python bindings | [PyPI](https://pypi.org/project/feedparser-rs) |
 

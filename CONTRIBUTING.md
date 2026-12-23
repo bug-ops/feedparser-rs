@@ -301,6 +301,7 @@ Include:
 ```
 feedparser-rs/
 ├── crates/
+│   ├── feedparser-rs-cli/     # fprs command line tool
 │   ├── feedparser-rs-core/    # Core Rust parser
 │   ├── feedparser-rs-node/    # Node.js bindings (napi-rs)
 │   └── feedparser-rs-py/      # Python bindings (PyO3)
@@ -328,7 +329,7 @@ Releases are automated via GitHub Actions. Maintainers tag releases following [S
 
 Before 1.0.0, a breaking change bumps the MINOR version. For a release:
 
-1. Bump the version in every manifest (workspace `Cargo.toml`, `crates/feedparser-rs-node/package.json`, `crates/feedparser-rs-py/pyproject.toml`) and refresh the lockfiles.
+1. Bump the version in every manifest (workspace `Cargo.toml`, including the `feedparser-rs` entry of `[workspace.dependencies]`, `crates/feedparser-rs-node/package.json`, `crates/feedparser-rs-py/pyproject.toml`) and refresh the lockfiles.
 2. Move the `[Unreleased]` entries of `CHANGELOG.md` under the new version.
 3. Regenerate the Node.js bindings and commit the diff, because `index.js` embeds the version and the `test-node-verify-generated` CI job fails otherwise:
 

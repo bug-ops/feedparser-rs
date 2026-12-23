@@ -35,9 +35,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: stable
-      - run: cargo build --release --all-features -p feedparser-rs
-      - run: cargo test --release -p feedparser-rs
-      - run: cargo package -p feedparser-rs
+      - run: cargo build --release --all-features -p feedparser-rs -p feedparser-rs-cli
+      - run: cargo test --release -p feedparser-rs -p feedparser-rs-cli
+      # In one command: the CLI is packaged against the core version that is not published yet.
+      - run: cargo package -p feedparser-rs -p feedparser-rs-cli
 
   crates-publish:
     name: "Crates: Publish"
@@ -61,7 +62,8 @@ jobs:
       - name: Authenticate with crates.io
         uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
         id: auth
-      - name: Publish to crates.io
+      # Publishes every publishable workspace member in dependency order: the core, then the CLI.
+      - name: Publish feedparser-rs and feedparser-rs-cli to crates.io
         uses: katyo/publish-crates@02cc2f1ad653fb25c7d1ff9eb590a8a50d06186b # v2
         with:
           path: crates/feedparser-rs-core

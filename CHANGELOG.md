@@ -9,7 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Specification of a planned `fprs` command line tool and agent skill (#761)
+- `fprs` command line tool (crate `feedparser-rs-cli`) and the `reading-feeds` agent skill (#759)
+- Specification of the `fprs` command line tool and agent skill (#761)
 - Lean 4 proofs of the SSRF classifier and resolver filter (`formal/`), checked in CI (#748)
 - Python 3.15 support; wheels use the stable ABI (`abi3`), one per platform (#693)
 - Property tests for parser invariants and a secret scanning CI job (#693)

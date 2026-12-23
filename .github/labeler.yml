@@ -11,6 +11,13 @@
       - '!crates/feedparser-rs-core/tests/**'
       - '!crates/feedparser-rs-core/benches/**'
 
+'component: cli':
+  - changed-files:
+    - any-glob-to-any-file:
+      - 'crates/feedparser-rs-cli/**/*'
+      - '!crates/feedparser-rs-cli/tests/**'
+      - 'skills/**'
+
 'component: python':
   - changed-files:
     - any-glob-to-any-file:

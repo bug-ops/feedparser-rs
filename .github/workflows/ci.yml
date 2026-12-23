@@ -79,6 +79,7 @@ jobs:
           filters: |
             rust-core:
               - 'crates/feedparser-rs-core/**'
+              - 'crates/feedparser-rs-cli/**'
               - 'tests/fixtures/**'
               - 'Cargo.toml'
               - 'Cargo.lock'

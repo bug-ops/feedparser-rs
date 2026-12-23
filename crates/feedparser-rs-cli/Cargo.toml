@@ -8,12 +8,16 @@ license.workspace = true
 keywords.workspace = true
 categories.workspace = true
 repository.workspace = true
+readme = "README.md"
 
 [[bin]]
 name = "fprs"
 path = "src/main.rs"
 
-[dev-dependencies]
+[dependencies]
+clap.workspace = true
+feedparser-rs.workspace = true
+serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 
 [lints]
