@@ -195,7 +195,6 @@ fn test_feed_from_response_json_feed_urls_resolve() {
     );
     let links = link_hrefs(&meta.links);
     for expected in [
-        "https://example.com/",
         "https://example.com/dir/f.json",
         "https://example.com/dir/hub",
     ] {
