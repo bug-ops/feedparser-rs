@@ -1,0 +1,10 @@
+event: formal_model_drafted
+id: evt-2026-12-23T22-20-40Z-formal_model_drafted
+created: "2026-12-23T22:20:40Z"
+package: Ssrf
+commit: "14a7e63f59df5e69365d5a8a36be185067531449"
+dirty: true
+produced_by: sdd-orchestrator
+requirements: [FR-018, FR-019, FR-020]
+oracle_ops: [classify_v4, classify_v6, v4_runs, host, resolve, registry]
+statements_sha256: d282404dc30596a878042426bda8fb5f589cbdd44d638c55526eba5417a223c4

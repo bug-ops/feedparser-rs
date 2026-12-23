@@ -1,0 +1,7 @@
+# The only source of the extraction toolchain versions; read by scripts/fetch-tools.sh.
+# The Aeneas archive carries the matching Charon and the Aeneas Lean library.
+aeneas_tag = "nightly-2026.12.14-b89ab1e"
+aeneas_commit = "b89ab1eb38812ae8d668fae9974bbb92ca3eb37f"
+sha256_linux_x86_64 = "c7f37e5b603cc3c8051f91eb0f2a2a52fc3980d58c838622ea7bc2ef25108061"
+sha256_macos_aarch64 = "4010869075a5644a9ef77c7d7833d8f9bf2e06b79eca74fd56bd24731d98dc85"
+rust_toolchain = "nightly-2026-11-25"
