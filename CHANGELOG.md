@@ -85,6 +85,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- 6to4 addresses (`2002::/16`) are judged by their embedded IPv4 address (#748)
 - Update `serde_json` to 1.0.157 (RUSTSEC-2026-0649, RUSTSEC-2026-0650, RUSTSEC-2026-0659) and `rustls` to 0.23.48 (#693)
 - Sanitizing text with many `&` or U+0080-U+00BF characters is no longer quadratic (#684, #732)
 - Update `ammonia` to 4.2.6, so `cite` attributes no longer keep `javascript:` and `data:` URLs (#709, #732)
