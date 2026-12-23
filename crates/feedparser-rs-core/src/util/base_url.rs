@@ -166,6 +166,25 @@ pub fn combine_bases(parent_base: Option<&str>, child_base: Option<&str>) -> Opt
 /// Every relative URL and text construct under a base carries a copy of it.
 const MAX_BASE_URL_LEN: usize = 512;
 
+/// The base of a fetched document: `Content-Location` if it resolves to a safe URL, else
+/// the final URL, as in Python feedparser (RFC 3986 section 5.1).
+///
+/// An over-long base loses its query and fragment, which no reference resolution needs.
+#[cfg(feature = "http")]
+pub(crate) fn document_base(final_url: &str, content_location: Option<&str>) -> Option<String> {
+    let base = content_location
+        .map(|location| resolve_url(location, Some(final_url)))
+        .filter(|url| is_safe_url(url))
+        .or_else(|| is_safe_url(final_url).then(|| final_url.to_string()))?;
+    if base.len() <= MAX_BASE_URL_LEN {
+        return Some(base);
+    }
+    let mut url = Url::parse(&base).ok()?;
+    url.set_query(None);
+    url.set_fragment(None);
+    Some(String::from(url)).filter(|shortened| shortened.len() <= MAX_BASE_URL_LEN)
+}
+
 /// Context for tracking base URLs during parsing
 ///
 /// This struct maintains the current base URL context and provides
@@ -343,6 +362,13 @@ impl BaseUrlContext {
         }
     }
 
+    /// [`Self::resolve_safe`] for a non-empty relative reference only, for fields whose
+    /// absolute URLs are stored as written.
+    pub(crate) fn resolve_reference(&self, href: &str) -> Option<String> {
+        (!href.trim().is_empty() && classify(href) == SchemeClass::Relative)
+            .then(|| self.resolve_safe(href))
+    }
+
     /// Creates a child context inheriting this context's base
     #[must_use]
     pub fn child(&self) -> Self {
@@ -371,6 +397,34 @@ impl BaseUrlContext {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "http")]
+    #[test]
+    fn test_document_base_without_a_safe_url_is_none() {
+        assert_eq!(document_base("http://127.0.0.1/feed", Some("/a/")), None);
+        assert_eq!(
+            document_base("http://127.0.0.1/feed", Some("https://example.com/a/")),
+            Some("https://example.com/a/".to_string())
+        );
+    }
+
+    #[cfg(feature = "http")]
+    #[test]
+    fn test_document_base_too_long_even_without_query_is_none() {
+        let url = format!("https://example.com/{}", "a".repeat(MAX_BASE_URL_LEN));
+        assert_eq!(document_base(&url, None), None);
+    }
+
+    #[test]
+    fn test_resolve_reference_joins_relative_references_only() {
+        let ctx = BaseUrlContext::with_base("https://example.com/dir/");
+        assert_eq!(
+            ctx.resolve_reference("a").as_deref(),
+            Some("https://example.com/dir/a")
+        );
+        assert_eq!(ctx.resolve_reference("HTTPS://Other.example"), None);
+        assert_eq!(ctx.resolve_reference("  "), None);
+    }
 
     #[test]
     fn test_resolve_absolute_url() {

@@ -216,6 +216,9 @@ pub use types::{
 pub use namespace::syndication::{SyndicationMeta, UpdatePeriod};
 
 #[cfg(feature = "http")]
+use util::base_url::BaseUrlContext;
+
+#[cfg(feature = "http")]
 pub use http::{FeedHttpClient, FeedHttpResponse};
 #[cfg(feature = "http")]
 pub use util::ssrf::SsrfRejection;
@@ -419,8 +422,16 @@ fn fetch_and_parse(
 /// Parses a successful response and carries its HTTP metadata into the feed.
 #[cfg(feature = "http")]
 fn feed_from_response(response: FeedHttpResponse, options: &ParseOptions) -> Result<ParsedFeed> {
-    let mut feed =
-        parser::parse_with_content_type(&response.body, response.content_type.as_deref(), options)?;
+    let content_location = response.headers.get("content-location");
+    let base = util::base_url::document_base(&response.url, content_location.map(String::as_str))
+        .map_or_else(BaseUrlContext::new, BaseUrlContext::with_base)
+        .with_resolve(options.resolve_relative_uris);
+    let mut feed = parser::parse_with_base(
+        &response.body,
+        response.content_type.as_deref(),
+        options,
+        &base,
+    )?;
 
     feed.status = Some(response.status);
     feed.href = Some(response.url);

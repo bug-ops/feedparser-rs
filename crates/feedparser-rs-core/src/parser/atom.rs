@@ -106,11 +106,16 @@ pub fn parse_atom10_with_limits(data: &[u8], limits: ParserLimits) -> Result<Par
             limits,
             ..ParseOptions::default()
         },
+        &BaseUrlContext::new(),
     )
 }
 
 /// Parse Atom with custom limits and relative URI resolution control
-pub fn parse_atom10_with_options(data: &[u8], options: &ParseOptions) -> Result<ParsedFeed> {
+pub fn parse_atom10_with_options(
+    data: &[u8],
+    options: &ParseOptions,
+    base: &BaseUrlContext,
+) -> Result<ParsedFeed> {
     let limits = options.limits;
     limits
         .check_feed_size(data.len())
@@ -124,7 +129,7 @@ pub fn parse_atom10_with_options(data: &[u8], options: &ParseOptions) -> Result<
         barrier: None,
     };
     Ok(parse_with_implied_ends(scope, |implied| {
-        parse_atom10_pass(data, options, implied)
+        parse_atom10_pass(data, options, base, implied)
     }))
 }
 
@@ -132,6 +137,7 @@ pub fn parse_atom10_with_options(data: &[u8], options: &ParseOptions) -> Result<
 fn parse_atom10_pass<'a>(
     data: &'a [u8],
     options: &ParseOptions,
+    base: &BaseUrlContext,
     implied: Option<ImpliedEnds<'a>>,
 ) -> (ParsedFeed, Option<Resync>) {
     let limits = &options.limits;
@@ -142,7 +148,7 @@ fn parse_atom10_pass<'a>(
         .reserve(entry_capacity_hint(data.len(), limits));
     let mut buf = Vec::with_capacity(EVENT_BUFFER_CAPACITY);
     let mut depth: usize = 1;
-    let mut base_ctx = BaseUrlContext::new().with_resolve(options.resolve_relative_uris);
+    let mut base_ctx = base.clone();
     let mut found_feed_element = false;
 
     loop {

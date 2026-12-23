@@ -4,6 +4,9 @@
 
 mod extensions;
 mod project;
+mod resolve;
+
+pub(super) use resolve::resolve_urls;
 
 use crate::{
     ParserLimits,

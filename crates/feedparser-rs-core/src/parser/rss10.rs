@@ -100,11 +100,16 @@ pub fn parse_rss10_with_limits(data: &[u8], limits: ParserLimits) -> Result<Pars
             limits,
             ..ParseOptions::default()
         },
+        &BaseUrlContext::new(),
     )
 }
 
 /// Parse RSS 1.0 with custom parser limits and relative URI resolution control
-pub fn parse_rss10_with_options(data: &[u8], options: &ParseOptions) -> Result<ParsedFeed> {
+pub fn parse_rss10_with_options(
+    data: &[u8],
+    options: &ParseOptions,
+    base: &BaseUrlContext,
+) -> Result<ParsedFeed> {
     let limits = options.limits;
     limits
         .check_feed_size(data.len())
@@ -118,7 +123,7 @@ pub fn parse_rss10_with_options(data: &[u8], options: &ParseOptions) -> Result<P
         barrier: Some("channel"),
     };
     Ok(parse_with_implied_ends(scope, |implied| {
-        parse_rss10_pass(data, options, implied)
+        parse_rss10_pass(data, options, base, implied)
     }))
 }
 
@@ -132,6 +137,7 @@ const ITEM_NAMESPACES: &[&str] = &[
 fn parse_rss10_pass<'a>(
     data: &'a [u8],
     options: &ParseOptions,
+    base: &BaseUrlContext,
     implied: Option<ImpliedEnds<'a>>,
 ) -> (ParsedFeed, Option<Resync>) {
     let limits = &options.limits;
@@ -148,7 +154,7 @@ fn parse_rss10_pass<'a>(
             buf: &mut buf,
             limits,
         },
-        base: BaseUrlContext::new().with_resolve(options.resolve_relative_uris),
+        base: base.clone(),
         lang: None,
     };
 
@@ -420,7 +426,7 @@ fn parse_channel(
                             buf: &mut buf,
                             limits,
                         };
-                        parse_channel_standard(&mut xml, text, feed);
+                        parse_channel_standard(&mut xml, base, text, feed);
                     }
                     "items" => {
                         // RSS 1.0 has an <items> element containing rdf:Seq with rdf:li references
@@ -492,7 +498,12 @@ impl ChannelText {
 /// Parse a standard RSS 1.0 channel element.
 ///
 /// An empty element leaves an earlier value in place.
-fn parse_channel_standard(ctx: &mut XmlCtx, element: ChannelText, feed: &mut ParsedFeed) {
+fn parse_channel_standard(
+    ctx: &mut XmlCtx,
+    base: &BaseUrlContext,
+    element: ChannelText,
+    feed: &mut ParsedFeed,
+) {
     let guessed = |prose: Prose| {
         let (value, content_type) = prose.typed_guessed();
         TextConstruct {
@@ -512,8 +523,9 @@ fn parse_channel_standard(ctx: &mut XmlCtx, element: ChannelText, feed: &mut Par
         ChannelText::Link => {
             let text = read_text(ctx.reader, ctx.buf, ctx.limits);
             if !text.is_empty() && classify_url(&text) != SchemeClass::Unacceptable {
+                let href = base.resolve_reference(&text).unwrap_or(text);
                 feed.feed
-                    .set_alternate_link(text, ctx.limits.max_links_per_feed);
+                    .set_alternate_link(href, ctx.limits.max_links_per_feed);
             }
         }
         ChannelText::Description => {

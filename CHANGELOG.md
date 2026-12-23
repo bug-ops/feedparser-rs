@@ -59,6 +59,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Relative links of a fetched feed resolve against `Content-Location` or the final URL; RSS 2.0 reads `xml:base` on `rss`, `channel` and `item`, also for byte input (#760)
 - Items after unclosed elements are extracted, including RSS 1.0 items in an unclosed `channel` (#693)
 - A truncated document keeps its last partial item (#693)
 - A bare ampersand in an attribute value sets `bozo` and keeps the element (#693)
