@@ -8,8 +8,9 @@
 //!
 //! Requires the 'http' feature (enabled by default)
 //!
-//! Run with:
+//! Run with a feed URL, or without an argument to run the demo:
 //! ```bash
+//! cargo run --example parse_url -- https://example.com/feed.xml
 //! cargo run --example parse_url
 //! ```
 
@@ -17,6 +18,13 @@ use feedparser_rs::parse_url;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("=== Feed Parser Example: HTTP Fetching ===\n");
+
+    if let Some(url) = std::env::args_os().nth(1) {
+        let url = url
+            .into_string()
+            .map_err(|_| "the URL is not valid UTF-8")?;
+        return fetch_and_print(&url);
+    }
 
     // Example 1: Simple URL fetch
     simple_fetch_example()?;
@@ -35,8 +43,13 @@ fn simple_fetch_example() -> Result<(), Box<dyn std::error::Error>> {
 
     // Use a real public RSS feed
     // BBC News RSS feed is reliable and publicly available
-    let url = "https://feeds.bbci.co.uk/news/rss.xml";
+    fetch_and_print("https://feeds.bbci.co.uk/news/rss.xml").inspect_err(|_| {
+        eprintln!("\nNote: This example requires internet connectivity.");
+        eprintln!("If you're offline, try the parse_file example instead.");
+    })
+}
 
+fn fetch_and_print(url: &str) -> Result<(), Box<dyn std::error::Error>> {
     println!("Fetching feed from: {url}");
     println!("Please wait...\n");
 
@@ -103,8 +116,6 @@ fn simple_fetch_example() -> Result<(), Box<dyn std::error::Error>> {
         }
         Err(e) => {
             eprintln!("Error fetching feed: {e}");
-            eprintln!("\nNote: This example requires internet connectivity.");
-            eprintln!("If you're offline, try the parse_file example instead.");
             return Err(e.into());
         }
     }
