@@ -401,7 +401,9 @@ description parses in under 1 second in a release build at default limits.
 
 ## 9. Known Discrepancies and Open Items
 
-- FR-019 to FR-021 are formalized in `formal/` (Lean model, statements, `trace.yaml`).
+- FR-019 to FR-021 are formalized in `formal/` (Lean model, statements, proofs, `trace.yaml`);
+  `formal/Extracted/` adds the L3 proof that `classify_v4` and `classify_v6`, extracted with Charon
+  and Aeneas, equal the model.
 - The cost pre-flight adds 27 to 35 percent per parse on HTML with `&` or U+00A0 (65 to 80 percent
   per sanitize call), above the 15 percent gate; accepted, the result is still faster than before
   (#720).

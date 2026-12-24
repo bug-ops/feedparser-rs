@@ -102,7 +102,9 @@ Old:
 New:
 
 ~~~text
-FR-019 to FR-021 are formalized in `formal/` (Lean model, statements, `trace.yaml`).
+FR-019 to FR-021 are formalized in `formal/` (Lean model, statements, proofs, `trace.yaml`);
+  `formal/Extracted/` adds the L3 proof that `classify_v4` and `classify_v6`, extracted with Charon
+  and Aeneas, equal the model.
 ~~~
 
 ## Deviations
