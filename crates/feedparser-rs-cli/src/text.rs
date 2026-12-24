@@ -117,6 +117,9 @@ const BREAKOUT: &[&str] = &[
 
 const FONT_STYLES: &[&str] = &["color", "face", "size"];
 
+/// The [`RAW_TEXT`] elements that hold markup in `svg` and `math`.
+const MARKUP_IN_FOREIGN: &[&str] = &["script", "style"];
+
 /// A root of content that is not HTML.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Foreign {
@@ -353,6 +356,8 @@ struct Blocks {
     region: Option<Region>,
     /// Whether an `svg` or `math` without an end tag was read, so `<style/>` may be whole.
     unended_foreign: bool,
+    /// The [`MARKUP_IN_FOREIGN`] elements found to have no end tag further on.
+    unended: [bool; MARKUP_IN_FOREIGN.len()],
     last_svg_end: Option<usize>,
     last_math_end: Option<usize>,
 }
@@ -363,6 +368,7 @@ impl Blocks {
             open: [0; DROPPED_BLOCKS.len()],
             region: None,
             unended_foreign: false,
+            unended: [false; MARKUP_IN_FOREIGN.len()],
             last_svg_end: rfind_end_tag(value, Foreign::Svg.name()),
             last_math_end: rfind_end_tag(value, Foreign::Math.name()),
         }
@@ -370,7 +376,25 @@ impl Blocks {
 
     /// Whether an element `name` may be one of an unended `svg` or `math`, not raw text.
     fn may_hold_markup(&self, name: &str) -> bool {
-        self.unended_foreign && is_one_of(name, &["script", "style"])
+        self.unended_foreign && is_one_of(name, MARKUP_IN_FOREIGN)
+    }
+
+    /// Where the end tag of the raw text element `name` starts in `rest`, a suffix of the value
+    /// that only gets shorter from call to call. A search that may be repeated and finds none is
+    /// not made again, which keeps the walk linear.
+    fn find_content_end(&mut self, rest: &str, name: &str) -> Option<usize> {
+        let index = MARKUP_IN_FOREIGN
+            .iter()
+            .position(|other| name.eq_ignore_ascii_case(other));
+        let unended = index.and_then(|index| self.unended.get_mut(index));
+        if unended.as_deref() == Some(&true) {
+            return None;
+        }
+        let end = find_end_tag(rest, name);
+        if let Some(unended) = unended {
+            *unended = end.is_none();
+        }
+        end
     }
 
     /// The action for the tag that starts at `at`.
@@ -488,7 +512,7 @@ fn blocks_to_divs(value: &mut String) {
             Action::SkipContent => {
                 let end = value
                     .get(at..)
-                    .and_then(|rest| find_end_tag(rest, tag.name));
+                    .and_then(|rest| blocks.find_content_end(rest, tag.name));
                 match end {
                     Some(end) => at += end,
                     // In `svg` it is not raw text, so the end tags after it still count.
@@ -787,6 +811,15 @@ mod tests {
                 format!("<div>a<svg><{name}>b</div> tail")
             );
         }
+    }
+
+    #[test]
+    fn a_missing_end_tag_is_searched_for_once() {
+        let value = format!("<svg></x>{}", "<style><script>".repeat(20_000));
+        let start = std::time::Instant::now();
+        assert_eq!(renamed_blocks(&value), value);
+        let elapsed = start.elapsed();
+        assert!(elapsed < std::time::Duration::from_secs(5), "{elapsed:?}");
     }
 
     #[test]
