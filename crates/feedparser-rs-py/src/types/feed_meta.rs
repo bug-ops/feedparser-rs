@@ -28,10 +28,20 @@ pub struct PyFeedMeta {
     details: TextDetails,
     people: PeopleAndLinks,
     generator_detail: Cached<Option<Py<PyGenerator>>>,
+    image: Cached<Option<Py<PyImage>>>,
+    r#where: Cached<Option<Py<PyDict>>>,
+    media_rating: Cached<Option<Py<PyDict>>>,
 }
 
 /// Arguments of `_restore_feed`.
-type ReduceArgs = (Vec<u8>, Py<PyDict>, PeopleAndLinksState);
+type ReduceArgs = (Vec<u8>, Py<PyDict>, PeopleAndLinksState, ChildrenState);
+
+/// Pickle state of the other children that can carry edits.
+type ChildrenState = (
+    Option<Option<Py<PyImage>>>,
+    Option<Option<Py<PyDict>>>,
+    Option<Option<Py<PyDict>>>,
+);
 
 impl Clone for PyFeedMeta {
     fn clone(&self) -> Self {
@@ -41,6 +51,9 @@ impl Clone for PyFeedMeta {
             details: self.details.clone(),
             people: self.people.clone(),
             generator_detail: self.generator_detail.clone(),
+            image: self.image.clone(),
+            r#where: self.r#where.clone(),
+            media_rating: self.media_rating.clone(),
         })
     }
 }
@@ -59,7 +72,28 @@ impl PyFeedMeta {
             details: TextDetails::default(),
             people: PeopleAndLinks::default(),
             generator_detail: Cached::new(),
+            image: Cached::new(),
+            r#where: Cached::new(),
+            media_rating: Cached::new(),
         })
+    }
+
+    /// Builds every child that is handed out as the same object, so a shallow copy shares them.
+    fn build_children(&self, py: Python<'_>) -> PyResult<()> {
+        self.title_detail(py)?;
+        self.subtitle_detail(py)?;
+        self.summary_detail(py)?;
+        self.rights_detail(py)?;
+        self.links(py)?;
+        self.authors(py)?;
+        self.contributors(py)?;
+        self.author_detail(py)?;
+        self.publisher_detail(py)?;
+        self.generator_detail(py)?;
+        self.image(py)?;
+        self.where_field(py)?;
+        self.media_rating(py)?;
+        Ok(())
     }
 
     /// Value behind a deprecated name: the first target that is not `None`.
@@ -102,7 +136,7 @@ impl PyFeedMeta {
             K::RightsDetail => self.rights_detail(py)?.into_py_any(py),
             K::Generator => self.generator().into_py_any(py),
             K::GeneratorDetail => self.generator_detail(py)?.into_py_any(py),
-            K::Image => self.image().into_py_any(py),
+            K::Image => self.image(py)?.into_py_any(py),
             K::Icon => self.icon().into_py_any(py),
             K::Logo => self.logo().into_py_any(py),
             K::Tags => self.tags().into_py_any(py),
@@ -120,7 +154,7 @@ impl PyFeedMeta {
             K::NextUrl => self.next_url().into_py_any(py),
             K::MediaThumbnail => self.media_thumbnail().into_py_any(py),
             K::MediaContent => self.media_content().into_py_any(py),
-            K::MediaRating => self.media_rating(py),
+            K::MediaRating => self.media_rating(py)?.into_py_any(py),
             K::MediaKeywords => self.media_keywords().into_py_any(py),
             K::Cloud => self.cloud().into_py_any(py),
             K::TextInput => self.textinput().into_py_any(py),
@@ -309,11 +343,9 @@ impl PyFeedMeta {
     }
 
     #[getter]
-    fn image(&self) -> Option<PyImage> {
-        self.inner
-            .image
-            .as_ref()
-            .map(|i| PyImage::from_core(i.clone()))
+    fn image(&self, py: Python<'_>) -> PyResult<Option<Py<PyImage>>> {
+        self.image
+            .optional(py, self.inner.image.as_ref(), PyImage::from_core)
     }
 
     #[getter]
@@ -396,12 +428,9 @@ impl PyFeedMeta {
 
     #[getter]
     #[pyo3(name = "where")]
-    fn where_field(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
-        self.inner
-            .r#where
-            .as_deref()
-            .map(|g| geo_location_to_py_dict(py, g))
-            .transpose()
+    fn where_field(&self, py: Python<'_>) -> PyResult<Option<Py<PyDict>>> {
+        self.r#where
+            .dict(py, self.inner.r#where.as_deref(), geo_location_to_py_dict)
     }
 
     #[getter]
@@ -438,11 +467,12 @@ impl PyFeedMeta {
     }
 
     #[getter]
-    fn media_rating(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        self.inner
-            .media_rating
-            .as_ref()
-            .map_or_else(|| Ok(py.None()), |r| media_rating_to_py_dict(py, r))
+    fn media_rating(&self, py: Python<'_>) -> PyResult<Option<Py<PyDict>>> {
+        self.media_rating.dict(
+            py,
+            self.inner.media_rating.as_ref(),
+            media_rating_to_py_dict,
+        )
     }
 
     #[getter]
@@ -529,8 +559,19 @@ impl PyFeedMeta {
                 encode(&self.inner)?,
                 self.json_extensions.clone_ref(py),
                 self.people.state(py),
+                (
+                    self.image.materialized(py),
+                    self.r#where.materialized(py),
+                    self.media_rating.materialized(py),
+                ),
             ),
         ))
+    }
+
+    /// `copy.copy`: the copy shares every child, whichever getters ran before.
+    fn __copy__(&self, py: Python<'_>) -> PyResult<Self> {
+        self.build_children(py)?;
+        Ok(self.clone())
     }
 
     fn __repr__(&self) -> String {
@@ -597,12 +638,17 @@ pub fn restore_feed(
     state: &[u8],
     json_extensions: Py<PyDict>,
     people: PeopleAndLinksState,
+    children: ChildrenState,
 ) -> PyResult<PyFeedMeta> {
+    let (image, geo, media_rating) = children;
     Ok(PyFeedMeta {
         inner: decode(state)?,
         json_extensions,
         details: TextDetails::default(),
         people: PeopleAndLinks::restored(py, people),
         generator_detail: Cached::new(),
+        image: Cached::restored(py, image),
+        r#where: Cached::restored(py, geo),
+        media_rating: Cached::restored(py, media_rating),
     })
 }

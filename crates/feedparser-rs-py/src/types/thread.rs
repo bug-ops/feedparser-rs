@@ -2,6 +2,23 @@ use crate::pickle::{ReducedNested, reduce_nested};
 use feedparser_rs::InReplyTo as CoreInReplyTo;
 use pyo3::exceptions::PyKeyError;
 use pyo3::prelude::*;
+use pyo3::types::PyDict;
+
+/// The `thr_in-reply-to` form of a reply: a dict of the attributes that are present.
+pub(super) fn in_reply_to_py_dict(py: Python<'_>, reply: &CoreInReplyTo) -> PyResult<Py<PyDict>> {
+    let dict = PyDict::new(py);
+    for (name, value) in [
+        ("ref", reply.ref_.as_deref()),
+        ("href", reply.href.as_deref()),
+        ("type", reply.type_.as_deref()),
+        ("source", reply.source.as_deref()),
+    ] {
+        if let Some(value) = value {
+            dict.set_item(name, value)?;
+        }
+    }
+    Ok(dict.unbind())
+}
 
 /// Atom Threading Extensions in-reply-to reference.
 ///

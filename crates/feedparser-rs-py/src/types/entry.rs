@@ -21,7 +21,7 @@ use super::media::{
     PyMediaContent, PyMediaCopyright, PyMediaCredit, PyMediaRating, PyMediaThumbnail,
 };
 use super::podcast::{PyItunesEntryMeta, PyPodcastEntryMeta, PyPodcastPerson, PyPodcastTranscript};
-use super::thread::PyInReplyTo;
+use super::thread::{PyInReplyTo, in_reply_to_py_dict};
 
 #[pyclass(name = "Entry", module = "feedparser_rs", from_py_object)]
 pub struct PyEntry {
@@ -30,14 +30,23 @@ pub struct PyEntry {
     details: TextDetails,
     people: PeopleAndLinks,
     enclosures: Cached<Vec<Py<PyEnclosure>>>,
+    source: Cached<Option<Py<PySource>>>,
+    image: Cached<Option<Py<PyImage>>>,
+    r#where: Cached<Option<Py<PyDict>>>,
+    first_reply: Cached<Option<Py<PyDict>>>,
+    media_rating: Cached<Option<Py<PyMediaRating>>>,
 }
 
 /// Arguments of `_restore_entry`.
-type ReduceArgs = (
-    Vec<u8>,
-    Py<PyDict>,
-    PeopleAndLinksState,
+type ReduceArgs = (Vec<u8>, Py<PyDict>, PeopleAndLinksState, ChildrenState);
+
+/// Pickle state of the other children that can carry edits.
+type ChildrenState = (
     Option<Vec<Py<PyEnclosure>>>,
+    Option<Option<Py<PySource>>>,
+    Option<Option<Py<PyImage>>>,
+    Option<Option<Py<PyDict>>>,
+    Option<Option<Py<PyDict>>>,
 );
 
 impl Clone for PyEntry {
@@ -48,6 +57,11 @@ impl Clone for PyEntry {
             details: self.details.clone(),
             people: self.people.clone(),
             enclosures: self.enclosures.clone(),
+            source: self.source.clone(),
+            image: self.image.clone(),
+            r#where: self.r#where.clone(),
+            first_reply: self.first_reply.clone(),
+            media_rating: self.media_rating.clone(),
         })
     }
 }
@@ -66,6 +80,11 @@ impl PyEntry {
             details: TextDetails::default(),
             people: PeopleAndLinks::default(),
             enclosures: Cached::new(),
+            source: Cached::new(),
+            image: Cached::new(),
+            r#where: Cached::new(),
+            first_reply: Cached::new(),
+            media_rating: Cached::new(),
         })
     }
 
@@ -112,9 +131,9 @@ impl PyEntry {
             K::Tags => self.tags().into_py_any(py),
             K::Enclosures => self.enclosures(py)?.into_py_any(py),
             K::Comments => self.comments().into_py_any(py),
-            K::Source => self.source().into_py_any(py),
+            K::Source => self.source(py)?.into_py_any(py),
             K::Itunes => self.itunes().into_py_any(py),
-            K::Image => self.image().into_py_any(py),
+            K::Image => self.image(py)?.into_py_any(py),
             K::PodcastTranscripts => self.podcast_transcripts().into_py_any(py),
             K::PodcastPersons => self.podcast_persons().into_py_any(py),
             K::License => self.license().into_py_any(py),
@@ -133,7 +152,7 @@ impl PyEntry {
             K::MediaContent => self.media_content().into_py_any(py),
             K::MediaCredit => self.media_credit().into_py_any(py),
             K::MediaCopyright => self.media_copyright().into_py_any(py),
-            K::MediaRating => self.media_rating().into_py_any(py),
+            K::MediaRating => self.media_rating(py)?.into_py_any(py),
             K::MediaKeywords => self.media_keywords().into_py_any(py),
             K::MediaDescription => self.media_description().into_py_any(py),
             K::MediaTitle => self.media_title().into_py_any(py),
@@ -154,29 +173,36 @@ impl PyEntry {
             K::ItunesTitle => itunes.and_then(|i| i.title.as_deref()).into_py_any(py),
             K::GeoLat => self.geo_lat().into_py_any(py),
             K::GeoLong => self.geo_long().into_py_any(py),
-            K::ThrInReplyToFirst => self.first_in_reply_to(py),
+            K::ThrInReplyToFirst => self.first_in_reply_to(py)?.into_py_any(py),
             K::Language => self.language().into_py_any(py),
             K::ExternalUrl => self.external_url().into_py_any(py),
         }
     }
 
     /// `thr_in-reply-to` (hyphenated) is the Python feedparser form: the first reply as a dict.
-    fn first_in_reply_to(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        let Some(first) = self.inner.in_reply_to.first() else {
-            return Ok(py.None());
-        };
-        let dict = PyDict::new(py);
-        for (name, value) in [
-            ("ref", first.ref_.as_deref()),
-            ("href", first.href.as_deref()),
-            ("type", first.type_.as_deref()),
-            ("source", first.source.as_deref()),
-        ] {
-            if let Some(value) = value {
-                dict.set_item(name, value)?;
-            }
-        }
-        Ok(dict.into_any().unbind())
+    fn first_in_reply_to(&self, py: Python<'_>) -> PyResult<Option<Py<PyDict>>> {
+        self.first_reply
+            .dict(py, self.inner.in_reply_to.first(), in_reply_to_py_dict)
+    }
+
+    /// Builds every child that is handed out as the same object, so a shallow copy shares them.
+    fn build_children(&self, py: Python<'_>) -> PyResult<()> {
+        self.title_detail(py)?;
+        self.subtitle_detail(py)?;
+        self.summary_detail(py)?;
+        self.rights_detail(py)?;
+        self.links(py)?;
+        self.authors(py)?;
+        self.contributors(py)?;
+        self.author_detail(py)?;
+        self.publisher_detail(py)?;
+        self.enclosures(py)?;
+        self.source(py)?;
+        self.image(py)?;
+        self.where_field(py)?;
+        self.first_in_reply_to(py)?;
+        self.media_rating(py)?;
+        Ok(())
     }
 }
 
@@ -353,16 +379,15 @@ impl PyEntry {
     }
 
     #[getter]
-    fn source(&self) -> Option<PySource> {
-        self.inner
-            .source
-            .as_ref()
-            .map(|s| PySource::from_core(s.clone()))
+    fn source(&self, py: Python<'_>) -> PyResult<Option<Py<PySource>>> {
+        self.source
+            .optional(py, self.inner.source.as_ref(), PySource::from_core)
     }
 
     #[getter]
-    fn image(&self) -> Option<PyImage> {
-        self.inner.image.clone().map(PyImage::from_core)
+    fn image(&self, py: Python<'_>) -> PyResult<Option<Py<PyImage>>> {
+        self.image
+            .optional(py, self.inner.image.as_ref(), PyImage::from_core)
     }
 
     #[getter]
@@ -412,12 +437,9 @@ impl PyEntry {
 
     #[getter]
     #[pyo3(name = "where")]
-    fn where_field(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
-        self.inner
-            .r#where
-            .as_deref()
-            .map(|g| geo_location_to_py_dict(py, g))
-            .transpose()
+    fn where_field(&self, py: Python<'_>) -> PyResult<Option<Py<PyDict>>> {
+        self.r#where
+            .dict(py, self.inner.r#where.as_deref(), geo_location_to_py_dict)
     }
 
     #[getter]
@@ -540,11 +562,12 @@ impl PyEntry {
     }
 
     #[getter]
-    fn media_rating(&self) -> Option<PyMediaRating> {
-        self.inner
-            .media_rating
-            .as_ref()
-            .map(|r| PyMediaRating::from_core(r.clone()))
+    fn media_rating(&self, py: Python<'_>) -> PyResult<Option<Py<PyMediaRating>>> {
+        self.media_rating.optional(
+            py,
+            self.inner.media_rating.as_ref(),
+            PyMediaRating::from_core,
+        )
     }
 
     #[getter]
@@ -635,9 +658,21 @@ impl PyEntry {
                 encode(&self.inner)?,
                 self.json_extensions.clone_ref(py),
                 self.people.state(py),
-                self.enclosures.materialized(py),
+                (
+                    self.enclosures.materialized(py),
+                    self.source.materialized(py),
+                    self.image.materialized(py),
+                    self.r#where.materialized(py),
+                    self.first_reply.materialized(py),
+                ),
             ),
         ))
+    }
+
+    /// `copy.copy`: the copy shares every child, whichever getters ran before.
+    fn __copy__(&self, py: Python<'_>) -> PyResult<Self> {
+        self.build_children(py)?;
+        Ok(self.clone())
     }
 
     fn __repr__(&self) -> String {
@@ -703,14 +738,20 @@ pub fn restore_entry(
     state: &[u8],
     json_extensions: Py<PyDict>,
     people: PeopleAndLinksState,
-    enclosures: Option<Vec<Py<PyEnclosure>>>,
+    children: ChildrenState,
 ) -> PyResult<PyEntry> {
+    let (enclosures, source, image, geo, first_reply) = children;
     Ok(PyEntry {
         inner: decode(state)?,
         json_extensions,
         details: TextDetails::default(),
         people: PeopleAndLinks::restored(py, people),
         enclosures: Cached::restored(py, enclosures),
+        source: Cached::restored(py, source),
+        image: Cached::restored(py, image),
+        r#where: Cached::restored(py, geo),
+        first_reply: Cached::restored(py, first_reply),
+        media_rating: Cached::new(),
     })
 }
 

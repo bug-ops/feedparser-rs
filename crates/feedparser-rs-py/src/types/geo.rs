@@ -95,7 +95,7 @@ impl PyGeoLocation {
 pub(super) fn geo_location_to_py_dict(
     py: Python<'_>,
     geo: &CoreGeoLocation,
-) -> PyResult<Py<PyAny>> {
+) -> PyResult<Py<PyDict>> {
     let dict = PyDict::new(py);
     let type_str = match geo.geo_type {
         GeoType::Point => "Point",
@@ -119,5 +119,5 @@ pub(super) fn geo_location_to_py_dict(
             .collect();
         dict.set_item("coordinates", coords)?;
     }
-    Ok(dict.into_any().unbind())
+    Ok(dict.unbind())
 }

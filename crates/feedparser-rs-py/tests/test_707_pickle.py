@@ -21,6 +21,12 @@ JSON = (
 )
 
 
+DICTS = b"""<rss version="2.0" xmlns:georss="http://www.georss.org/georss"
+ xmlns:media="http://search.yahoo.com/mrss/" xmlns:thr="http://purl.org/syndication/thread/1.0">
+<channel><title>T</title><georss:point>1 2</georss:point><media:rating>adult</media:rating>
+<item><georss:point>3 4</georss:point><thr:in-reply-to ref="urn:x"/></item></channel></rss>"""
+
+
 def normalize(value):
     if value is None or isinstance(value, (bool, int, float, str, bytes)):
         return value
@@ -76,3 +82,20 @@ def test_round_trip_keeps_url_fetch_fields(round_trip):
     assert (clone.status, clone.href, clone.etag, clone.modified) == fetch
     assert clone.headers == headers
     assert clone["status"] == 301
+
+
+@pytest.mark.parametrize("round_trip", ROUND_TRIPS)
+@pytest.mark.parametrize(
+    ("owner", "name"),
+    [
+        ("feed", "where"),
+        ("feed", "media_rating"),
+        ("entry", "where"),
+        ("entry", "thr_in-reply-to"),
+    ],
+)
+def test_round_trip_keeps_an_edit_of_a_dict_child(owner, name, round_trip):
+    result = feedparser_rs.parse(DICTS)
+    parent = result.feed if owner == "feed" else result.entries[0]
+    parent[name]["kept"] = 1
+    assert round_trip(parent)[name]["kept"] == 1

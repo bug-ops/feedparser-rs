@@ -12,6 +12,9 @@ use crate::types::{common, geo, media, podcast, syndication, thread};
 /// the `json_extensions` dict.
 pub type ReducedNested = (Py<PyAny>, (String, Vec<u8>, Option<Py<PyDict>>));
 
+/// Restorer, then its arguments: encoded core value and, if they were built, the links.
+pub type ReducedLinked = (Py<PyAny>, (Vec<u8>, Option<Vec<Py<common::PyLink>>>));
+
 /// A result class that other result objects hand out.
 pub trait Nested {
     /// Name that leads back to this class on unpickling.
@@ -78,11 +81,9 @@ nested_classes! {
     Link => common::PyLink, extensions;
     Person => common::PyPerson, extensions;
     Tag => common::PyTag;
-    Image => common::PyImage;
     Enclosure => common::PyEnclosure, extensions;
     Content => common::PyContent;
     Generator => common::PyGenerator;
-    Source => common::PySource;
     Cloud => common::PyCloud;
     TextInput => common::PyTextInput;
     GeoLocation => geo::PyGeoLocation;
@@ -131,6 +132,16 @@ pub fn reduce_nested<T: Nested>(
     ))
 }
 
+/// The `__reduce__` result of an object that hands out its own links.
+pub fn reduce_linked(
+    py: Python<'_>,
+    restore: &str,
+    core: &impl serde::Serialize,
+    links: Option<Vec<Py<common::PyLink>>>,
+) -> PyResult<ReducedLinked> {
+    Ok((restorer(py, restore)?, (encode(core)?, links)))
+}
+
 /// Rebuilds a nested object from the state written by its `__reduce__`.
 #[pyfunction]
 #[pyo3(name = "_restore_nested")]
@@ -153,6 +164,8 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     )?)?;
     m.add_function(wrap_pyfunction!(crate::types::feed_meta::restore_feed, m)?)?;
     m.add_function(wrap_pyfunction!(crate::types::entry::restore_entry, m)?)?;
+    m.add_function(wrap_pyfunction!(common::restore_source, m)?)?;
+    m.add_function(wrap_pyfunction!(common::restore_image, m)?)?;
     m.add_function(wrap_pyfunction!(restore_nested, m)?)
 }
 
