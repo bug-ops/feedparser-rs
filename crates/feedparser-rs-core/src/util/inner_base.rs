@@ -93,8 +93,7 @@ pub(super) fn resolve<'a>(markup: &'a str, base: Option<&str>, budget: &UrlBudge
     let outer = base.map_or_else(BaseUrlContext::new, BaseUrlContext::with_base);
     let mut elements = OpenElements::default();
     let mut out = Splice::new(markup);
-    let mut tags = Tags::new(markup);
-    while let Some(tag) = tags.next() {
+    for tag in Tags::new(markup) {
         let TagKind::Start { self_closing } = tag.kind else {
             elements.close(tag.name);
             continue;
@@ -106,7 +105,6 @@ pub(super) fn resolve<'a>(markup: &'a str, base: Option<&str>, budget: &UrlBudge
         if !self_closing && !contains_name_ci(VOID_ELEMENTS, tag.name.as_bytes()) {
             elements.open(tag.name, own);
         }
-        tags.skip_raw_text(tag.name);
     }
     out.finish()
 }

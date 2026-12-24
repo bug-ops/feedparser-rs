@@ -2,9 +2,10 @@
 //! rewrite markup before ammonia parses it.
 //!
 //! Comments, declarations and quoted attribute values hold no tags. Reading stops at a construct
-//! the value leaves unclosed. Whether the content of an element is raw text depends on where the
-//! element stands, so the caller says so with [`Tags::skip_raw_text`].
+//! the value leaves unclosed. The content of an element such as `style` is raw text, and passed
+//! over, in HTML but not in `svg` and `math`, which [`ForeignContent`] follows.
 
+use super::foreign_content::ForeignContent;
 use std::borrow::Cow;
 use std::ops::Range;
 
@@ -144,16 +145,31 @@ impl<'a> Step<'a> {
 pub(super) struct Tags<'a> {
     source: &'a str,
     at: usize,
+    foreign: ForeignContent,
 }
 
 impl<'a> Tags<'a> {
-    pub(super) const fn new(source: &'a str) -> Self {
-        Self { source, at: 0 }
+    pub(super) fn new(source: &'a str) -> Self {
+        Self {
+            source,
+            at: 0,
+            foreign: ForeignContent::default(),
+        }
     }
 
-    /// Passes over the content of the element `name`, whose start tag was just read, if the HTML
-    /// parser reads it as text.
-    pub(super) fn skip_raw_text(&mut self, name: &str) {
+    /// Whether the last tag read leaves an `svg` or `math` element open.
+    pub(super) const fn in_foreign(&self) -> bool {
+        self.foreign.is_open()
+    }
+
+    /// Closes `svg` and `math`, for a caller that knows an end tag to close something around them.
+    pub(super) fn leave_foreign(&mut self) {
+        self.foreign.leave();
+    }
+
+    /// Passes over the content of the element `name`, whose start tag was just read in HTML, if
+    /// the parser reads it as text.
+    fn skip_raw_text(&mut self, name: &str) {
         if !RAW_TEXT_ELEMENTS
             .iter()
             .any(|element| element.eq_ignore_ascii_case(name))
@@ -244,6 +260,14 @@ impl<'a> Iterator for Tags<'a> {
                 return None;
             };
             self.at = next;
+            match tag.kind {
+                TagKind::Start { self_closing } => {
+                    if !self.foreign.start_tag(&tag, self_closing) {
+                        self.skip_raw_text(tag.name);
+                    }
+                }
+                TagKind::End => self.foreign.end_tag(tag.name),
+            }
             return Some(tag);
         }
     }
@@ -390,15 +414,33 @@ mod tests {
 
     #[test]
     fn raw_text_is_skipped_up_to_its_own_end_tag() {
-        let mut tags = Tags::new("<TextArea><a></textareas></textarea ><b>");
-        let first = tags.next();
-        assert_eq!(first.map(|t| t.name), Some("TextArea"));
-        tags.skip_raw_text("TextArea");
         assert_eq!(
-            tags.map(|t| (t.name, t.kind == TagKind::End))
-                .collect::<Vec<_>>(),
-            [("textarea", true), ("b", false)]
+            names("<TextArea><a></textareas></textarea ><b>"),
+            ["TextArea", "/textarea", "b"]
         );
+        assert_eq!(names("<style/><a></style>"), ["style/", "/style"]);
+    }
+
+    #[test]
+    fn raw_text_is_markup_in_svg_and_math_but_not_where_they_hold_html() {
+        for (source, found) in [
+            ("<svg><style><a>", &["svg", "style", "a"][..]),
+            ("<svg><title><a>", &["svg", "title", "a"]),
+            ("<svg><desc><style><a>", &["svg", "desc", "style"]),
+            ("<math><mi><style><a>", &["math", "mi", "style"]),
+            ("<svg><p><style><a>", &["svg", "p", "style"]),
+            ("<svg></svg><style><a>", &["svg", "/svg", "style"]),
+            (
+                "<math><annotation-xml><style><a>",
+                &["math", "annotation-xml", "style", "a"],
+            ),
+            (
+                "<math><annotation-xml encoding='text/HTML'><style><a>",
+                &["math", "annotation-xml", "style"],
+            ),
+        ] {
+            assert_eq!(names(source), found, "{source:?}");
+        }
     }
 
     #[test]

@@ -234,48 +234,19 @@ const DROPPED_NAMES: &[&str] = &[
 /// them would show what is hidden there.
 const HTML_HOLDERS: [&str; 7] = ["annotation-xml", "desc", "mi", "mn", "mo", "ms", "mtext"];
 
-/// The element that opens foreign content.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Root {
-    Svg,
-    Math,
-}
-
-impl Root {
-    const fn of(name: &str) -> Option<Self> {
-        if name.eq_ignore_ascii_case("svg") {
-            Some(Self::Svg)
-        } else if name.eq_ignore_ascii_case("math") {
-            Some(Self::Math)
-        } else {
-            None
-        }
-    }
-}
-
-/// A `svg` or `math` element that is still open.
-#[derive(Debug)]
-struct Region {
-    root: Root,
-    /// Open elements named like the root, itself included.
-    depth: usize,
-    /// Holder elements opened inside, which keep their name, by index in [`HTML_HOLDERS`].
-    holders: [usize; HTML_HOLDERS.len()],
-}
-
-/// Decides tag by tag what is renamed.
+/// Decides tag by tag what is renamed. In `svg` and `math` the holders keep their name.
 #[derive(Debug, Default)]
 struct Renamer {
-    region: Option<Region>,
+    /// Holder elements opened in `svg` or `math`, by index in [`HTML_HOLDERS`].
+    kept: [usize; HTML_HOLDERS.len()],
     /// Renamed holder elements still open, by index in [`HTML_HOLDERS`].
     renamed: [usize; HTML_HOLDERS.len()],
 }
 
 impl Renamer {
-    fn renames(&mut self, tag: &Tag<'_>) -> bool {
-        if let Some(root) = Root::of(tag.name) {
-            self.foreign(root, tag.kind);
-            return false;
+    fn renames(&mut self, tag: &Tag<'_>, tags: &mut Tags<'_>) -> bool {
+        if !tags.in_foreign() {
+            self.kept = [0; HTML_HOLDERS.len()];
         }
         if !is_dropped(tag.name) {
             return false;
@@ -283,67 +254,31 @@ impl Renamer {
         HTML_HOLDERS
             .iter()
             .position(|holder| holder.eq_ignore_ascii_case(tag.name))
-            .is_none_or(|holder| self.renames_holder(holder, tag.kind))
-    }
-
-    fn foreign(&mut self, root: Root, kind: TagKind) {
-        match (kind, &mut self.region) {
-            (
-                TagKind::Start {
-                    self_closing: false,
-                },
-                None,
-            ) => {
-                self.region = Some(Region {
-                    root,
-                    depth: 1,
-                    holders: [0; HTML_HOLDERS.len()],
-                });
-            }
-            (
-                TagKind::Start {
-                    self_closing: false,
-                },
-                Some(region),
-            ) if region.root == root => region.depth += 1,
-            (TagKind::End, Some(region)) if region.root == root => {
-                region.depth -= 1;
-                if region.depth == 0 {
-                    self.region = None;
-                }
-            }
-            _ => {}
-        }
+            .is_none_or(|holder| self.renames_holder(holder, tag.kind, tags))
     }
 
     /// An end tag is renamed only if it closes a renamed start tag; the original element would
-    /// otherwise stay open. One that closes it from inside a region ends the region with it.
-    fn renames_holder(&mut self, holder: usize, kind: TagKind) -> bool {
-        match (kind, &mut self.region) {
-            (TagKind::Start { self_closing }, Some(region)) => {
-                region.holders[holder] += usize::from(!self_closing);
+    /// otherwise stay open. One that closes it from inside `svg` or `math` ends them with it.
+    fn renames_holder(&mut self, holder: usize, kind: TagKind, tags: &mut Tags<'_>) -> bool {
+        match kind {
+            TagKind::Start { self_closing } if tags.in_foreign() => {
+                self.kept[holder] += usize::from(!self_closing);
                 false
             }
-            (TagKind::Start { .. }, None) => {
+            TagKind::Start { .. } => {
                 self.renamed[holder] += 1;
                 true
             }
-            (TagKind::End, region) => {
-                if let Some(open) = region
-                    .as_mut()
-                    .map(|region| &mut region.holders[holder])
-                    .filter(|open| **open > 0)
-                {
-                    *open -= 1;
-                    return false;
-                }
-                if self.renamed[holder] == 0 {
-                    return false;
-                }
+            TagKind::End if self.kept[holder] > 0 => {
+                self.kept[holder] -= 1;
+                false
+            }
+            TagKind::End if self.renamed[holder] > 0 => {
                 self.renamed[holder] -= 1;
-                self.region = None;
+                tags.leave_foreign();
                 true
             }
+            TagKind::End => false,
         }
     }
 }
@@ -364,14 +299,8 @@ pub(super) fn rename(markup: &str) -> Cow<'_, str> {
     let mut splice = Splice::new(markup);
     let mut tags = Tags::new(markup);
     while let Some(tag) = tags.next() {
-        if renamer.renames(&tag) {
+        if renamer.renames(&tag, &mut tags) {
             splice.replace(tag.name_at..tag.name_at, "x-");
-        }
-        // In `svg` and `math` a self-closed element is complete.
-        if let TagKind::Start { self_closing } = tag.kind
-            && !(self_closing && renamer.region.is_some())
-        {
-            tags.skip_raw_text(tag.name);
         }
     }
     splice.finish()

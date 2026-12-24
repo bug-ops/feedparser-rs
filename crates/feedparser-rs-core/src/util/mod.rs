@@ -5,6 +5,7 @@
 pub mod base_url;
 pub mod date;
 pub mod encoding;
+mod foreign_content;
 mod foreign_names;
 mod html_cost;
 mod html_tags;

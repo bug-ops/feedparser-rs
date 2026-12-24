@@ -66,7 +66,8 @@ const RAW_TEXT: &[&str] = &[
     "xmp",
 ];
 
-/// Elements whose start or end tag makes the HTML parser leave `svg` and `math`.
+/// Elements whose start tag makes the HTML parser leave `svg` and `math`, as that of a `font`
+/// with a [`FONT_STYLES`] attribute does.
 const BREAKOUT: &[&str] = &[
     "b",
     "big",
@@ -81,7 +82,6 @@ const BREAKOUT: &[&str] = &[
     "dt",
     "em",
     "embed",
-    "font",
     "h1",
     "h2",
     "h3",
@@ -114,6 +114,8 @@ const BREAKOUT: &[&str] = &[
     "ul",
     "var",
 ];
+
+const FONT_STYLES: &[&str] = &["color", "face", "size"];
 
 /// A root of content that is not HTML.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -186,6 +188,21 @@ struct Tag<'a> {
     closing: bool,
     name: &'a str,
     self_closing: bool,
+    /// Whether an attribute is one of [`FONT_STYLES`].
+    font_styled: bool,
+}
+
+impl Tag<'_> {
+    /// Whether the HTML parser leaves `svg` and `math` at this tag.
+    fn leaves_foreign(self) -> bool {
+        if self.closing {
+            is_one_of(self.name, &["br", "p"])
+        } else if self.name.eq_ignore_ascii_case("font") {
+            self.font_styled
+        } else {
+            is_one_of(self.name, BREAKOUT)
+        }
+    }
 }
 
 const fn is_name_end(c: char) -> bool {
@@ -238,19 +255,30 @@ fn read_tag(markup: &str, closing: bool) -> Option<(Tag<'_>, usize)> {
     let start = 1 + usize::from(closing);
     let rest = markup.get(start..)?;
     let name = rest.get(..rest.find(is_name_end)?)?;
-    let tag = |self_closing, len| {
-        let tag = Tag {
-            closing,
-            name,
-            self_closing,
-        };
-        Some((tag, len))
-    };
     let mut at = start + name.len();
     // Only after an attribute name does `=` start a value.
     let mut named = false;
+    let mut name_start = None;
+    let mut font_styled = false;
     loop {
-        match *markup.as_bytes().get(at)? {
+        let byte = *markup.as_bytes().get(at)?;
+        if byte.is_ascii_whitespace() || matches!(byte, b'/' | b'>') || (byte == b'=' && named) {
+            if let Some(from) = name_start.take() {
+                font_styled |= is_one_of(markup.get(from..at)?, FONT_STYLES);
+            }
+        } else {
+            name_start.get_or_insert(at);
+        }
+        let tag = |self_closing, len| {
+            let tag = Tag {
+                closing,
+                name,
+                self_closing,
+                font_styled,
+            };
+            Some((tag, len))
+        };
+        match byte {
             b'>' => return tag(false, at + 1),
             b'/' if markup.as_bytes().get(at + 1) == Some(&b'>') => return tag(true, at + 2),
             b'/' => named = false,
@@ -360,7 +388,7 @@ impl Blocks {
                 region.integration += 1;
             }
         } else if region.integration == 0 {
-            if is_one_of(tag.name, BREAKOUT) {
+            if tag.leaves_foreign() {
                 self.region = None;
                 return self.html(tag, at);
             }
@@ -749,6 +777,31 @@ mod tests {
             renamed_blocks("</nav><main></nav></main></main>"),
             "</nav><div></nav></div></main>"
         );
+    }
+
+    #[test]
+    fn only_some_tags_leave_foreign_content() {
+        for tag in [
+            "</b>",
+            "</div>",
+            "<font>",
+            "<font id=color>",
+            "<font a='size'>",
+            "</font color=red>",
+        ] {
+            let html = format!("<svg>{tag}<nav></nav></svg>");
+            assert_eq!(renamed_blocks(&html), html);
+        }
+        for tag in [
+            "</p>",
+            "</BR>",
+            "<font color=red>",
+            "<font id=x FACE = 'y'>",
+            "<font/size>",
+        ] {
+            let html = format!("<svg>{tag}<nav></nav></svg>");
+            assert!(renamed_blocks(&html).contains("<div></div>"), "{html:?}");
+        }
     }
 
     #[test]

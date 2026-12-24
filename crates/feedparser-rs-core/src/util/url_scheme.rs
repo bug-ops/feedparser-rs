@@ -75,6 +75,7 @@ pub fn classify(url: &str) -> SchemeClass {
     SchemeClass::Relative
 }
 
+/// Whether `url` has a scheme that is not on the allow-list, so it must not be kept.
 pub fn is_unacceptable(url: &str) -> bool {
     classify(url) == SchemeClass::Unacceptable
 }
