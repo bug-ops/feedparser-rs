@@ -71,3 +71,26 @@ fn an_inner_base_applies_after_a_self_closed_raw_text_element_in_svg() -> Result
     }
     Ok(())
 }
+
+/// `</div>` closes the `svg`, which tags alone do not tell, so the text element that follows is
+/// taken for markup of the `svg`.
+#[test]
+fn the_prefix_does_not_show_in_text_after_an_svg_closed_unseen() {
+    for element in ["textarea", "title", "xmp", "noembed", "iframe"] {
+        let input = format!("<div><svg></div><{element}><set></{element}>z");
+        let out = sanitize_html(&input);
+        assert!(!out.contains("x-"), "{input:?}: {out:?}");
+    }
+    // An element left open keeps its names, so it must not take the end tags with it.
+    assert_keeps("<int>a<svg><textarea>b</int> tail", "tail");
+}
+
+#[test]
+fn a_tag_that_ends_svg_inside_a_text_element_of_it_is_still_followed() {
+    for element in ["textarea", "xmp", "iframe"] {
+        for end in ["<p>", "</p>", "</svg>"] {
+            let input = format!("<svg><{element}>{end}</{element}><desc>rest");
+            assert_keeps(&input, "rest");
+        }
+    }
+}

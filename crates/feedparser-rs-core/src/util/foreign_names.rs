@@ -251,10 +251,13 @@ impl Renamer {
         if !is_dropped(tag.name) {
             return false;
         }
-        HTML_HOLDERS
+        let holder = HTML_HOLDERS
             .iter()
-            .position(|holder| holder.eq_ignore_ascii_case(tag.name))
-            .is_none_or(|holder| self.renames_holder(holder, tag.kind, tags))
+            .position(|holder| holder.eq_ignore_ascii_case(tag.name));
+        match holder {
+            Some(holder) => self.renames_holder(holder, tag.kind, tags),
+            None => !tags.may_be_text(),
+        }
     }
 
     /// An end tag is renamed only if it closes a renamed start tag; the original element would

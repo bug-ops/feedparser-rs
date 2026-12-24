@@ -23,6 +23,12 @@ const RAW_TEXT_ELEMENTS: &[&str] = &[
     "xmp",
 ];
 
+/// The raw text elements whose text stays in sanitized output, unlike that of `script` and
+/// `style`, and which an end tag ends, unlike `plaintext`.
+const SHOWN_TEXT_ELEMENTS: [&str; 7] = [
+    "iframe", "noembed", "noframes", "noscript", "textarea", "title", "xmp",
+];
+
 /// Which tag of an element this is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum TagKind {
@@ -146,6 +152,11 @@ pub(super) struct Tags<'a> {
     source: &'a str,
     at: usize,
     foreign: ForeignContent,
+    /// The [`SHOWN_TEXT_ELEMENTS`] found to have no end tag further on, so that each is searched
+    /// for to the end of the value only once.
+    unended: [bool; SHOWN_TEXT_ELEMENTS.len()],
+    /// Where the last closed text element found in `svg` or `math` ends.
+    text_end: usize,
 }
 
 impl<'a> Tags<'a> {
@@ -154,12 +165,20 @@ impl<'a> Tags<'a> {
             source,
             at: 0,
             foreign: ForeignContent::default(),
+            unended: [false; SHOWN_TEXT_ELEMENTS.len()],
+            text_end: 0,
         }
     }
 
     /// Whether the last tag read leaves an `svg` or `math` element open.
     pub(super) const fn in_foreign(&self) -> bool {
         self.foreign.is_open()
+    }
+
+    /// Whether the last tag read may be text to the parser: it stands in a closed text element
+    /// of an `svg` or `math` that is still taken to be open.
+    pub(super) const fn may_be_text(&self) -> bool {
+        self.at <= self.text_end && self.in_foreign()
     }
 
     /// Closes `svg` and `math`, for a caller that knows an end tag to close something around them.
@@ -176,9 +195,42 @@ impl<'a> Tags<'a> {
         {
             return;
         }
+        // Nothing ends `plaintext`.
+        let end = if name.eq_ignore_ascii_case("plaintext") {
+            None
+        } else {
+            self.find_end_tag(name)
+        };
+        self.at = end.unwrap_or(self.source.len());
+    }
+
+    /// In `svg` and `math` such an element holds markup. An end tag such as `</div>` may have
+    /// left them unseen though, so where a closed one ends is remembered.
+    fn mark_closed_text(&mut self, name: &str) {
+        // Not searching again inside one keeps this linear.
+        if self.at < self.text_end {
+            return;
+        }
+        let Some(element) = SHOWN_TEXT_ELEMENTS
+            .iter()
+            .position(|element| element.eq_ignore_ascii_case(name))
+        else {
+            return;
+        };
+        if self.unended[element] {
+            return;
+        }
+        match self.find_end_tag(name) {
+            Some(end) => self.text_end = end,
+            None => self.unended[element] = true,
+        }
+    }
+
+    /// Offset of the next end tag of the element `name`.
+    fn find_end_tag(&self, name: &str) -> Option<usize> {
         let bytes = self.source.as_bytes();
-        let end_tag = |at: &usize| {
-            let rest = &bytes[*at..];
+        (self.at..bytes.len()).find(|&at| {
+            let rest = &bytes[at..];
             rest.starts_with(b"</")
                 && rest
                     .get(2..2 + name.len())
@@ -186,13 +238,7 @@ impl<'a> Tags<'a> {
                 && rest
                     .get(2 + name.len())
                     .is_some_and(|&b| b.is_ascii_whitespace() || matches!(b, b'/' | b'>'))
-        };
-        // Nothing ends `plaintext`.
-        self.at = if name.eq_ignore_ascii_case("plaintext") {
-            bytes.len()
-        } else {
-            (self.at..bytes.len()).find(end_tag).unwrap_or(bytes.len())
-        };
+        })
     }
 
     /// Reads the tag whose name starts at `name_at`, returning it with the offset behind it.
@@ -264,6 +310,8 @@ impl<'a> Iterator for Tags<'a> {
                 TagKind::Start { self_closing } => {
                     if !self.foreign.start_tag(&tag, self_closing) {
                         self.skip_raw_text(tag.name);
+                    } else if !self_closing {
+                        self.mark_closed_text(tag.name);
                     }
                 }
                 TagKind::End => self.foreign.end_tag(tag.name),
@@ -419,6 +467,25 @@ mod tests {
             ["TextArea", "/textarea", "b"]
         );
         assert_eq!(names("<style/><a></style>"), ["style/", "/style"]);
+    }
+
+    #[test]
+    fn closed_text_elements_of_svg_may_be_text_until_it_ends() {
+        let may_be_text = |source| {
+            let mut tags = Tags::new(source);
+            std::iter::from_fn(|| tags.next().map(|tag| (tag.name, tags.may_be_text())))
+                .filter_map(|(name, text)| text.then_some(name))
+                .filter(|&name| name != "textarea")
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(may_be_text("<svg><textarea><a></textarea><b>"), ["a"]);
+        assert_eq!(may_be_text("<svg><textarea><a><p><b></textarea>"), ["a"]);
+        assert!(may_be_text("<svg><textarea><a>").is_empty());
+        // Searching for each end tag once keeps this linear.
+        let open = format!("<svg>{}", "<textarea>".repeat(100_000));
+        assert!(may_be_text(&open).is_empty());
+        let closed = format!("{open}</textarea>");
+        assert!(may_be_text(&closed).is_empty());
     }
 
     #[test]

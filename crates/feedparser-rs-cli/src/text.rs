@@ -368,6 +368,11 @@ impl Blocks {
         }
     }
 
+    /// Whether an element `name` may be one of an unended `svg` or `math`, not raw text.
+    fn may_hold_markup(&self, name: &str) -> bool {
+        self.unended_foreign && is_one_of(name, &["script", "style"])
+    }
+
     /// The action for the tag that starts at `at`.
     fn action(&mut self, tag: Tag<'_>, at: usize) -> Action {
         let Some(mut region) = self.region else {
@@ -437,8 +442,7 @@ impl Blocks {
             }
             return Action::Keep;
         }
-        let whole =
-            tag.self_closing && self.unended_foreign && is_one_of(tag.name, &["script", "style"]);
+        let whole = tag.self_closing && self.may_hold_markup(tag.name);
         if !whole && is_one_of(tag.name, RAW_TEXT) {
             Action::SkipContent
         } else {
@@ -485,8 +489,12 @@ fn blocks_to_divs(value: &mut String) {
                 let end = value
                     .get(at..)
                     .and_then(|rest| find_end_tag(rest, tag.name));
-                let Some(end) = end else { break };
-                at += end;
+                match end {
+                    Some(end) => at += end,
+                    // In `svg` it is not raw text, so the end tags after it still count.
+                    None if blocks.may_hold_markup(tag.name) => {}
+                    None => break,
+                }
             }
         }
     }
@@ -768,6 +776,16 @@ mod tests {
     fn nothing_is_renamed_after_markup_without_an_end() {
         for prefix in ["</i><!-- ", "</i><a title='", "</i><script>"] {
             assert!(!renames_after(prefix), "{prefix:?}");
+        }
+    }
+
+    #[test]
+    fn an_unended_style_in_an_unended_svg_hides_no_end_tag() {
+        for name in ["style", "script"] {
+            assert_eq!(
+                renamed_blocks(&format!("<article>a<svg><{name}>b</article> tail")),
+                format!("<div>a<svg><{name}>b</div> tail")
+            );
         }
     }
 
