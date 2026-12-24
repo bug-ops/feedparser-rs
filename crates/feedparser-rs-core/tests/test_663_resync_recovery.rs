@@ -1,8 +1,12 @@
 //! #663: an unclosed unknown element or a broken markup declaration keeps the later items.
 
-use std::time::{Duration, Instant};
+#[path = "common/thread_time.rs"]
+mod thread_time;
+
+use std::time::Duration;
 
 use feedparser_rs::{ParsedFeed, ParserLimits, Result, parse, parse_with_limits};
+use thread_time::thread_time;
 
 fn titles(feed: &ParsedFeed) -> Vec<&str> {
     feed.entries
@@ -179,10 +183,10 @@ fn repeated_unclosed_markup_terminates_quickly() -> Result<()> {
     let mut xml =
         br#"<rss version="2.0"><channel><title>T</title><item><title>A</title></item>"#.to_vec();
     xml.extend(b"<![CDATA[".repeat(100_000));
-    let started = Instant::now();
-    let feed = parse(&xml)?;
+    let (parsed, elapsed) = thread_time(|| parse(&xml));
+    let feed = parsed?;
     assert!(feed.bozo);
-    assert!(started.elapsed() < Duration::from_secs(5));
+    assert!(elapsed < Duration::from_secs(5), "{elapsed:?}");
     assert_eq!(titles(&feed), ["A"]);
     Ok(())
 }

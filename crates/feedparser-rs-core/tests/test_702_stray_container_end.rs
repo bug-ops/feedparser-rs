@@ -1,6 +1,12 @@
 //! #702: a stray container end tag does not drop the items that follow.
 
+#[path = "common/thread_time.rs"]
+mod thread_time;
+
+use std::time::Duration;
+
 use feedparser_rs::{Result, parse};
+use thread_time::thread_time;
 
 fn titles(xml: &str) -> Result<(bool, Vec<String>)> {
     let feed = parse(xml.as_bytes())?;
@@ -39,10 +45,10 @@ fn parse_stray_feed_end_tag_keeps_later_entries() -> Result<()> {
 
 #[test]
 fn parse_many_stray_end_tags_keep_later_items() -> Result<()> {
-    let start = std::time::Instant::now();
-    let (bozo, found) = titles(&rss(&"</channel>".repeat(10_000)))?;
-    assert_eq!((bozo, found), (true, vec!["A".into(), "B".into()]));
-    assert!(start.elapsed() < std::time::Duration::from_secs(5));
+    let xml = rss(&"</channel>".repeat(10_000));
+    let (parsed, elapsed) = thread_time(|| titles(&xml));
+    assert_eq!(parsed?, (true, vec!["A".into(), "B".into()]));
+    assert!(elapsed < Duration::from_secs(5), "{elapsed:?}");
     Ok(())
 }
 

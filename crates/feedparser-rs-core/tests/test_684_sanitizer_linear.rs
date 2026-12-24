@@ -4,7 +4,7 @@
 #[path = "common/linear.rs"]
 mod linear;
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use feedparser_rs::util::sanitize::{sanitize_html, strip_tags};
 use feedparser_rs::{ParseOptions, ParserLimits, parse, parse_with_limits, parse_with_options};
@@ -62,9 +62,8 @@ fn quadratic(input: &str) {
     let cost = Duration::from_nanos(len.saturating_mul(len));
     let mut spent = Duration::ZERO;
     while spent < cost {
-        spent += thread_time(|| {
-            std::hint::black_box((0..1_000).sum::<u64>());
-        });
+        let (_, step) = thread_time(|| std::hint::black_box((0..1_000).sum::<u64>()));
+        spent += step;
     }
 }
 
@@ -78,7 +77,8 @@ fn assert_linear_rejects_quadratic_time() {
 #[test]
 fn thread_time_ignores_time_off_the_cpu() {
     let pause = Duration::from_millis(200);
-    assert!(thread_time(|| std::thread::sleep(pause)) < pause / 2);
+    let ((), spent) = thread_time(|| std::thread::sleep(pause));
+    assert!(spent < pause / 2);
 }
 
 /// `prefix` followed by `m` copies of 100 ampersands and `separator`.
@@ -261,11 +261,8 @@ fn assert_document_parses_within(count: usize, html: &str, limit: Duration) {
     let mut limits = ParserLimits::default();
     limits.max_entries = count;
     limits.max_feed_size_bytes = xml.len();
-    let start = Instant::now();
-    assert!(
-        parse_with_limits(xml.as_bytes(), limits).is_ok_and(|feed| feed.entries.len() == count)
-    );
-    let elapsed = start.elapsed();
+    let (parsed, elapsed) = thread_time(|| parse_with_limits(xml.as_bytes(), limits));
+    assert!(parsed.is_ok_and(|feed| feed.entries.len() == count));
     assert!(elapsed < limit, "{elapsed:?}");
 }
 
