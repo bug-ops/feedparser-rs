@@ -2,15 +2,21 @@
 //!
 //! A feed is untrusted input, so a `javascript:` or `data:` value must not reach a consumer
 //! that renders it as a link. [`scrub_feed_urls`] is the single enforcement point and takes
-//! every result type apart without `..`, so a new field has to be classified to compile.
+//! every result struct apart without `..`, nested ones with no link-valued field included, so a
+//! new field has to be classified to compile. A field that holds a result struct is bound by
+//! name, never `_`. `scheme` and `srs_name` are identifiers, not links.
 
+use crate::namespace::georss::GeoLocation;
+use crate::namespace::syndication::SyndicationMeta;
 use crate::types::{
-    Cloud, Content, Enclosure, Entry, FeedMeta, Generator, Image, InReplyTo, ItunesEntryMeta,
-    ItunesFeedMeta, Link, MediaContent, MediaCopyright, MediaThumbnail, ParsedFeed, Person,
-    PodcastAlternateEnclosure, PodcastAlternateEnclosureSource, PodcastChapters, PodcastChat,
-    PodcastEntryMeta, PodcastFollow, PodcastFunding, PodcastLocation, PodcastMeta, PodcastPerson,
-    PodcastRemoteItem, PodcastSocialInteract, PodcastTranscript, PodcastValue,
-    PodcastValueTimeSplit, Source, TextConstruct, TextInput, Url,
+    Cloud, Content, Enclosure, Entry, FeedMeta, Generator, Image, InReplyTo, ItunesCategory,
+    ItunesEntryMeta, ItunesFeedMeta, ItunesOwner, Link, MediaContent, MediaCopyright, MediaCredit,
+    MediaRating, MediaThumbnail, ParsedFeed, Person, PodcastAlternateEnclosure,
+    PodcastAlternateEnclosureSource, PodcastChapters, PodcastChat, PodcastEntryMeta, PodcastFollow,
+    PodcastFunding, PodcastIntegrity, PodcastLocation, PodcastMeta, PodcastPerson,
+    PodcastRemoteItem, PodcastSocialInteract, PodcastSoundbite, PodcastTranscript, PodcastTxt,
+    PodcastUpdateFrequency, PodcastValue, PodcastValueRecipient, PodcastValueTimeSplit, Source,
+    Tag, TextConstruct, TextInput, Url,
 };
 
 /// Python feedparser's `ACCEPTABLE_URI_SCHEMES`, plus `tel`.
@@ -157,7 +163,7 @@ fn feed_meta(meta: &mut FeedMeta) {
         image: feed_image,
         icon,
         logo,
-        tags: _,
+        tags,
         id: _,
         ttl: _,
         docs,
@@ -167,14 +173,14 @@ fn feed_meta(meta: &mut FeedMeta) {
         dc_publisher: _,
         dc_rights: _,
         license,
-        syndication: _,
-        r#where: _,
+        syndication,
+        r#where,
         geo_lat: _,
         geo_long: _,
         next_url,
         media_thumbnail,
         media_content,
-        media_rating: _,
+        media_rating,
         media_keywords: _,
         cloud:
             None
@@ -209,6 +215,13 @@ fn feed_meta(meta: &mut FeedMeta) {
     each(media_thumbnail, thumbnail);
     each(media_content, media);
     optionally(textinput.as_mut(), text_input);
+    tags.iter().for_each(inert_tag);
+    syndication
+        .as_deref()
+        .into_iter()
+        .for_each(inert_syndication);
+    r#where.as_deref().into_iter().for_each(inert_geo);
+    media_rating.iter().for_each(inert_rating);
 }
 
 fn entry(entry: &mut Entry) {
@@ -238,7 +251,7 @@ fn entry(entry: &mut Entry) {
         contributors,
         publisher: _,
         publisher_detail,
-        tags: _,
+        tags,
         enclosures,
         comments,
         source,
@@ -250,16 +263,16 @@ fn entry(entry: &mut Entry) {
         dc_rights: _,
         media_thumbnail,
         media_content,
-        media_credit: _,
+        media_credit,
         media_copyright,
-        media_rating: _,
+        media_rating,
         media_keywords: _,
         media_description: _,
         media_title: _,
         podcast_transcripts,
         podcast_persons,
         podcast,
-        r#where: _,
+        r#where,
         geo_lat: _,
         geo_long: _,
         license,
@@ -297,6 +310,10 @@ fn entry(entry: &mut Entry) {
     each(podcast_persons, podcast_person);
     optionally(podcast.as_deref_mut(), podcast_entry);
     each(in_reply_to, reply);
+    tags.iter().for_each(inert_tag);
+    media_credit.iter().for_each(inert_credit);
+    media_rating.iter().for_each(inert_rating);
+    r#where.as_deref().into_iter().for_each(inert_geo);
 }
 
 fn text_construct(construct: &mut TextConstruct) {
@@ -463,8 +480,8 @@ fn reply(reply: &mut InReplyTo) {
 fn itunes_feed(itunes: &mut ItunesFeedMeta) {
     let ItunesFeedMeta {
         author: _,
-        owner: _,
-        categories: _,
+        owner,
+        categories,
         explicit: _,
         image,
         keywords: _,
@@ -477,6 +494,8 @@ fn itunes_feed(itunes: &mut ItunesFeedMeta) {
     } = itunes;
     optional_url(image);
     optional_url(new_feed_url);
+    owner.iter().for_each(inert_owner);
+    categories.iter().for_each(inert_category);
 }
 
 fn itunes_entry(itunes: &mut ItunesEntryMeta) {
@@ -513,8 +532,8 @@ fn podcast_meta(podcast: &mut PodcastMeta) {
                 osm: _,
             }),
         podroll,
-        txt: _,
-        update_frequency: _,
+        txt,
+        update_frequency,
         follow,
         chat,
         podping_uses_podping: _,
@@ -526,9 +545,11 @@ fn podcast_meta(podcast: &mut PodcastMeta) {
     each(podroll, remote_item);
     each(follow, scrub_follow);
     chat.iter().for_each(inert_chat);
+    txt.iter().for_each(inert_txt);
+    update_frequency.iter().for_each(inert_frequency);
 }
 
-/// Holds no URL; taken apart so that a new field has to be classified.
+// `inert_*`: types with no link-valued field, taken apart so that a new field has to be classified.
 const fn inert_chat(chat: &PodcastChat) {
     let PodcastChat {
         server: _,
@@ -538,11 +559,103 @@ const fn inert_chat(chat: &PodcastChat) {
     } = chat;
 }
 
+const fn inert_tag(tag: &Tag) {
+    let Tag {
+        term: _,
+        scheme: _,
+        label: _,
+    } = tag;
+}
+
+const fn inert_credit(credit: &MediaCredit) {
+    let MediaCredit {
+        role: _,
+        scheme: _,
+        content: _,
+    } = credit;
+}
+
+const fn inert_rating(rating: &MediaRating) {
+    let MediaRating {
+        scheme: _,
+        content: _,
+    } = rating;
+}
+
+const fn inert_syndication(syndication: &SyndicationMeta) {
+    let SyndicationMeta {
+        update_period: _,
+        update_frequency: _,
+        update_base: _,
+    } = syndication;
+}
+
+const fn inert_geo(geo: &GeoLocation) {
+    let GeoLocation {
+        geo_type: _,
+        coordinates: _,
+        srs_name: _,
+        elev: _,
+        feature_type_tag: _,
+        feature_name: _,
+        relationship_tag: _,
+    } = geo;
+}
+
+const fn inert_owner(owner: &ItunesOwner) {
+    let ItunesOwner { name: _, email: _ } = owner;
+}
+
+const fn inert_category(category: &ItunesCategory) {
+    let ItunesCategory {
+        text: _,
+        subcategory: _,
+    } = category;
+}
+
+const fn inert_recipient(recipient: &PodcastValueRecipient) {
+    let PodcastValueRecipient {
+        name: _,
+        type_: _,
+        address: _,
+        split: _,
+        fee: _,
+    } = recipient;
+}
+
+const fn inert_soundbite(soundbite: &PodcastSoundbite) {
+    let PodcastSoundbite {
+        start_time: _,
+        duration: _,
+        title: _,
+    } = soundbite;
+}
+
+const fn inert_txt(txt: &PodcastTxt) {
+    let PodcastTxt {
+        purpose: _,
+        value: _,
+    } = txt;
+}
+
+const fn inert_frequency(frequency: &PodcastUpdateFrequency) {
+    let PodcastUpdateFrequency {
+        rrule: _,
+        complete: _,
+        dtstart: _,
+        label: _,
+    } = frequency;
+}
+
+const fn inert_integrity(integrity: &PodcastIntegrity) {
+    let PodcastIntegrity { type_: _, value: _ } = integrity;
+}
+
 fn podcast_entry(podcast: &mut PodcastEntryMeta) {
     let PodcastEntryMeta {
         transcript: transcripts,
         chapters,
-        soundbite: _,
+        soundbite,
         persons,
         medium: _,
         season: _,
@@ -557,7 +670,7 @@ fn podcast_entry(podcast: &mut PodcastEntryMeta) {
                 osm: _,
             }),
         social_interact,
-        txt: _,
+        txt,
         follow,
         chat,
     } = podcast;
@@ -569,6 +682,8 @@ fn podcast_entry(podcast: &mut PodcastEntryMeta) {
     each(social_interact, social);
     each(follow, scrub_follow);
     chat.iter().for_each(inert_chat);
+    soundbite.iter().for_each(inert_soundbite);
+    txt.iter().for_each(inert_txt);
 }
 
 fn transcript(transcript: &mut PodcastTranscript) {
@@ -621,9 +736,10 @@ fn alternate_enclosure(enclosure: &mut PodcastAlternateEnclosure) {
         codecs: _,
         default: _,
         sources,
-        integrity: _,
+        integrity,
     } = enclosure;
     each(sources, enclosure_source);
+    integrity.iter().for_each(inert_integrity);
 }
 
 fn enclosure_source(source: &mut PodcastAlternateEnclosureSource) {
@@ -639,10 +755,11 @@ fn podcast_value(value: &mut PodcastValue) {
         type_: _,
         method: _,
         suggested: _,
-        recipients: _,
+        recipients,
         time_splits,
     } = value;
     each(time_splits, time_split);
+    recipients.iter().for_each(inert_recipient);
 }
 
 fn time_split(split: &mut PodcastValueTimeSplit) {
@@ -651,10 +768,11 @@ fn time_split(split: &mut PodcastValueTimeSplit) {
         duration: _,
         remote_start_time: _,
         remote_percentage: _,
-        recipients: _,
+        recipients,
         remote_item: item,
     } = split;
     optionally(item.as_mut(), remote_item);
+    recipients.iter().for_each(inert_recipient);
 }
 
 fn remote_item(item: &mut PodcastRemoteItem) {

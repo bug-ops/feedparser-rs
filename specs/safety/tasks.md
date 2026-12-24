@@ -72,6 +72,10 @@ related:
 - [x] T035: Escape lookalike markup instead of stripping it (FR-017) (#739)
 - [x] T036: Bound the URLs resolved inside one value (FR-018) (#768)
 
+## URL scrub exhaustiveness
+
+- [x] T037: Take every nested result struct apart in the URL scrub and document that `Url` construction does not validate (FR-009) (#722)
+
 ## See Also
 
 - [[MOC-specs]]
