@@ -468,6 +468,32 @@ pub fn read_prose_with(
     limits: &ParserLimits,
     cdata: CData,
 ) -> Prose {
+    read_prose_in(reader, buf, limits, cdata, XhtmlWrapper::Disabled).0
+}
+
+/// [`read_prose`] for a value declared XHTML that keeps its wrapper `<div>`, whose
+/// `xml:base` [`XhtmlContent::base_within`] applies.
+pub fn read_wrapped_prose(
+    reader: &mut XmlReader<'_>,
+    buf: &mut Vec<u8>,
+    limits: &ParserLimits,
+) -> XhtmlContent {
+    let (prose, wrapper_base) =
+        read_prose_in(reader, buf, limits, CData::Markup, XhtmlWrapper::Pending);
+    XhtmlContent {
+        value: prose.into_string(),
+        wrapper_base,
+    }
+}
+
+/// Reads a prose element and the `xml:base` of the `wrapper` it is to look for.
+fn read_prose_in(
+    reader: &mut XmlReader<'_>,
+    buf: &mut Vec<u8>,
+    limits: &ParserLimits,
+    cdata: CData,
+    wrapper: XhtmlWrapper,
+) -> (Prose, Option<String>) {
     let mut text = String::with_capacity(TEXT_BUFFER_CAPACITY);
     let mut prefix = MarkupPrefix::default();
     loop {
@@ -482,17 +508,25 @@ pub fn read_prose_with(
                 if prefix.cut {
                     reader.record_text_truncated(limits.max_text_length);
                 }
-                let mut scan = XhtmlScan::new(XhtmlWrapper::Disabled, cdata);
+                // Text ahead of the first child leaves no wrapper to find.
+                let wrapper = if text.trim().is_empty() {
+                    wrapper
+                } else {
+                    XhtmlWrapper::Disabled
+                };
+                let mut scan = XhtmlScan::new(wrapper, cdata);
+                scan.keeps_wrapper = true;
                 scan.start_with(prefix.markup.as_deref().unwrap_or(&text), prefix.cut);
                 scan.step(reader, child, limits);
-                let value = scan.read_rest(reader, buf, limits).value;
-                return Prose::Markup(value.replace('\0', ""));
+                let content = scan.read_rest(reader, buf, limits);
+                let prose = Prose::Markup(content.value.replace('\0', ""));
+                return (prose, content.wrapper_base);
             }
             Event::End(_) | Event::Eof => break,
             _ => {}
         }
     }
-    Prose::Text(text.trim().replace('\0', ""))
+    (Prose::Text(text.trim().replace('\0', "")), None)
 }
 
 /// The text ahead of the first child as it reads inside markup, where references stay
@@ -1121,6 +1155,8 @@ struct XhtmlScan {
     cut: bool,
     writer: quick_xml::Writer<Vec<u8>>,
     wrapper: XhtmlWrapper,
+    /// Whether the wrapper stays in the value and may be absent.
+    keeps_wrapper: bool,
     /// The `xml:base` of the wrapper.
     wrapper_base: Option<String>,
     depth: usize,
@@ -1135,6 +1171,7 @@ impl XhtmlScan {
             cdata,
             writer: quick_xml::Writer::new(Vec::with_capacity(TEXT_BUFFER_CAPACITY)),
             wrapper,
+            keeps_wrapper: false,
             wrapper_base: None,
             depth: 0,
             open_voids: Vec::new(),
@@ -1175,7 +1212,11 @@ impl XhtmlScan {
             value: finish_xhtml(
                 reader,
                 self.writer.into_inner(),
-                &self.wrapper,
+                if self.keeps_wrapper {
+                    &XhtmlWrapper::Disabled
+                } else {
+                    &self.wrapper
+                },
                 limits.max_text_length,
                 self.cut,
             ),
@@ -1232,11 +1273,12 @@ impl XhtmlScan {
     }
 
     fn write(&mut self, reader: &mut XmlReader<'_>, event: Event<'_>, max_len: usize) {
-        let kept = self
-            .writer
-            .get_ref()
-            .len()
-            .saturating_sub(self.wrapper.content_start());
+        let stripped = if self.keeps_wrapper {
+            0
+        } else {
+            self.wrapper.content_start()
+        };
+        let kept = self.writer.get_ref().len().saturating_sub(stripped);
         let event = match (event, self.cdata) {
             (Event::CData(data), CData::Markup) => {
                 Event::Text(BytesText::from_escaped(data.into_inner()))
@@ -1911,6 +1953,27 @@ pub(super) fn advance_past_start(reader: &mut XmlReader<'_>, buf: &mut Vec<u8>) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_image_cut_off_by_end_of_input_keeps_what_was_read() -> Result<()> {
+        let image = "<image><url>http://a.example/i.png</url><title>logo</title>";
+        let rss = format!(r#"<rss version="2.0"><channel>{image}"#);
+        let rdf = format!(
+            r#"<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+            xmlns="http://purl.org/rss/1.0/">{image}"#
+        );
+        for xml in [rss, rdf] {
+            let feed = crate::parse(xml.as_bytes())?;
+            assert!(feed.bozo, "{xml}");
+            let read = feed.feed.image.as_ref();
+            assert_eq!(
+                read.map(|i| (i.url.as_str(), i.title.as_deref())),
+                Some(("http://a.example/i.png", Some("logo"))),
+                "{xml}"
+            );
+        }
+        Ok(())
+    }
     use std::assert_matches;
 
     #[test]

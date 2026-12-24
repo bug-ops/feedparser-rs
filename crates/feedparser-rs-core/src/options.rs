@@ -41,7 +41,9 @@ pub struct ParseOptions {
     ///
     /// URLs inside HTML values are resolved by the sanitizer, so they stay as written when
     /// [`Self::sanitize_html`] is off; the base is then on the value's `*_detail` or content
-    /// block. Inside HTML, these stay as written too:
+    /// block. A value with neither, such as `dc_rights`, an iTunes, Media RSS, image, text
+    /// input or Atom `source` text, does not expose its base. Inside HTML, these stay as
+    /// written too:
     ///
     /// - fragment-only references such as `#fn1`, which would otherwise copy the query of the
     ///   base into the value;

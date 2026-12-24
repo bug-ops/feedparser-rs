@@ -377,6 +377,32 @@ mod tests {
     }
 
     #[test]
+    fn plain_titles_and_summaries_keep_their_block_tags() {
+        let value = "<section>a</section>";
+        let mut entry = Entry::default();
+        entry.title = Some(value.to_string());
+        entry.title_detail = Some(TextConstruct::text(value));
+        entry.summary = Some(value.to_string());
+        entry.summary_detail = Some(TextConstruct::text(value));
+        let mut feed = ParsedFeed::new();
+        feed.feed.title = Some(value.to_string());
+        feed.feed.title_detail = Some(TextConstruct::text(value));
+        feed.entries.push(entry);
+
+        keep_block_boundaries(&mut feed);
+
+        let entry = &feed.entries[0];
+        for (value_kept, detail) in [
+            (&feed.feed.title, &feed.feed.title_detail),
+            (&entry.title, &entry.title_detail),
+            (&entry.summary, &entry.summary_detail),
+        ] {
+            assert_eq!(value_kept.as_deref(), Some(value));
+            assert_eq!(detail.as_ref().map(|d| d.value.as_str()), Some(value));
+        }
+    }
+
+    #[test]
     fn plain_values_are_kept_as_written() {
         let value = "<b>x</b> &amp;";
         assert_eq!(plain_text(value, Markup::Plain), value);
