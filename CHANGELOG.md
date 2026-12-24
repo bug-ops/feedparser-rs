@@ -21,7 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A differential test against Python feedparser over a fixture corpus (#715, #732)
 - Python: nested result objects (links, authors, tags, content, media, iTunes, podcast and others) can be pickled and copied (#725, #746)
 - Feed-level `media:keywords` are added to `feed.tags` (#726, #746)
-- Dates in basic ISO 8601 (`20210906`), ordinal (`2021-249`) and `Sept` forms are parsed (#705, #PR)
+- Dates in basic ISO 8601 (`20210906`), ordinal (`2021-249`) and `Sept` forms are parsed (#705, #767)
 
 ### Changed
 
@@ -50,10 +50,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Channel and feed level namespace elements are read alike in RSS 2.0, RSS 1.0 and Atom; a Creative Commons license also adds a `rel="license"` link (#723, #746)
 - cargo-make is replaced by mise tasks with locked tool versions, shared by CI and contributors (#733, #746)
 - Release build jobs run on pull requests touching `release.yml` and on manual dispatch; publishing stays tag-only (#731, #746)
-- XML well-formedness checks are faster, cutting parse time by about 12% (#747, #PR)
-- A conventional namespace prefix rebound to an unknown namespace is now also read inside `media:*` and `itunes:category`, as elsewhere (#741, #PR)
-- Python: link, author, enclosure and `*_detail` objects are built once per parent, so edits persist (#690, #PR)
-- Binding READMEs, fuzz seeds, ignore rules and Node lint configuration are brought in line with the current tooling (#711, #743, #744, #745, #PR)
+- XML well-formedness checks are faster, cutting parse time by about 12% (#747, #767)
+- A conventional namespace prefix rebound to an unknown namespace is now also read inside `media:*` and `itunes:category`, as elsewhere (#741, #767)
+- Python: link, author, enclosure and `*_detail` objects are built once per parent, so edits persist (#690, #767)
+- Binding READMEs, fuzz seeds, ignore rules and Node lint configuration are brought in line with the current tooling (#711, #743, #744, #745, #767)
 
 ### Fixed
 
@@ -81,7 +81,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Namespace prefixes declared on `media:*` and `itunes:category` children are resolved (#724, #746)
 - A never-closed element before the root no longer hides the feed (#719, #746)
 - CI runs the test jobs for changes to `.cargo/` and `clippy.toml` (#734, #746)
-- Items that each leave an element open are recovered past the nesting depth limit, up to 4096 open elements (#686, #PR)
+- Items that each leave an element open are recovered past the nesting depth limit, up to 4096 open elements (#686, #767)
 
 ### Security
 
@@ -90,9 +90,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Update `ammonia` to 4.2.6, so `cite` attributes no longer keep `javascript:` and `data:` URLs (#709, #732)
 - Update `serde` to 1.0.228 and `pin-project-lite` to replace yanked releases, and refresh the fuzz lockfile (#689, #710, #732)
 - Python test dependencies in CI install from the hashed `uv.lock` (#729, #746)
-- Update `ammonia` to 4.2.7 (RUSTSEC-2026-0716) (#PR)
-- The sanitizer bounds the markup it generates from a single field; fields over the budget are returned as escaped text (#PR)
-- Dependabot auto-merge also requires the pull request author and head repository to match (#713, #PR)
+- Update `ammonia` to 4.2.7 (RUSTSEC-2026-0716) (#767)
+- The sanitizer bounds the markup it generates from a single field; fields over the budget are returned as escaped text (#767)
+- Dependabot auto-merge also requires the pull request author and head repository to match (#713, #767)
 
 ## [0.8.0] - 2026-12-02
 
