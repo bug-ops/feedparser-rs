@@ -465,11 +465,19 @@ pub fn parse_with_late_base(
         let (second, _, base) = pass(implied(Some(resync)), None);
         (second.entries.len() > first.entries.len()).then_some((second, base))
     });
+    // Replaced results are dropped before the next pass, so they do not add to its peak memory.
     let (kept, late_base, resync) = match second {
-        Some((second, base)) => (second, base, resync.as_ref()),
+        Some((second, base)) => {
+            drop(first);
+            (second, base, resync.as_ref())
+        }
         None => (first, first_base, None),
     };
-    late_base.map_or(kept, |base| pass(implied(resync), Some(&base)).0)
+    let Some(base) = late_base else {
+        return kept;
+    };
+    drop(kept);
+    pass(implied(resync), Some(&base)).0
 }
 
 /// Compares namespace URIs as feeds misspell them: scheme `http` or `https`, with or

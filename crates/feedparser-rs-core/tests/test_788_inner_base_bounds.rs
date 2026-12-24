@@ -51,6 +51,26 @@ fn a_resolved_url_is_not_copied_past_the_markup_budget() -> Result<()> {
     Ok(())
 }
 
+/// The worst a base can do: close to the longest one adopted, and every byte of its path written
+/// as `&amp;`. The elements are alike, so the tree builder copies three of them into each block.
+#[test]
+fn a_base_full_of_ampersands_is_not_copied_past_the_markup_budget() -> Result<()> {
+    let xml = format!(
+        "<feed xmlns=\"http://www.w3.org/2005/Atom\"><entry><content type=\"xhtml\">\
+         <div xmlns=\"http://www.w3.org/1999/xhtml\"><section xml:base=\"http://inner.org/{}/\">\
+         <p>{}{}{}</p></section></div></content></entry></feed>",
+        "&amp;".repeat(475),
+        "<b href=\"p\" src=\"p\">".repeat(5),
+        "<p>t</p>".repeat(2_000),
+        "</b>".repeat(5),
+    );
+    let feed = parse(xml.as_bytes())?;
+    let out = &feed.entries[0].content[0].value;
+    assert!(out.contains("<b"), "not sanitized as markup");
+    assert_proportional(out, &xml);
+    Ok(())
+}
+
 /// The scanner ends `<![CDATA[` at the first `>`, html5ever in `svg` at `]]>`. Percent-encoding
 /// the `]]>` of the `href` moves the end of the section into the `title`, past which its content is
 /// markup.

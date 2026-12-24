@@ -71,7 +71,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking**: `fprs` ids of entries without a source id can change once for values with block elements, relative links or markup lookalikes (#778, #784, #794)
 - The URL scheme pass takes every nested result type apart, so a new field must be classified to compile (#722, #798)
 - **Breaking**: `fprs` also prints `null` for a link with no scheme or no `//` that names such a host, for `{}` or `[]` where a client reads the host, and for a first segment with a colon that is not a valid host and port (#800)
-- **Breaking**: URL fields of the result types are `Option<Url>`; `Url::new`, `From` and deserialization blank unacceptable schemes (#797)
+- **Breaking**: URL fields of the result types are `Option<Url>`; `Url::new`, `From` and deserialization blank unacceptable schemes, and `FromAttributes for Link` returns `None` for a rejected `href` (#797)
 
 ### Fixed
 

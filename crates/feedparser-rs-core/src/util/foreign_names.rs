@@ -10,6 +10,7 @@ use std::borrow::Cow;
 
 /// The element names ammonia 4.2.7 drops with their content in HTML, `script` and `style` aside;
 /// sorted and lowercase.
+// Recheck on every ammonia bump: the drift test misses names that ammonia starts to drop.
 const DROPPED_NAMES: &[&str] = &[
     "abs",
     "and",
