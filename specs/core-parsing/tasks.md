@@ -112,6 +112,11 @@ related:
 - [x] T067: Examples run from any directory and `parse_url` prints `bozo` (FR-034) (#790, #791)
 - [x] T068: Example tests reject missing or stale binaries (FR-035) (#793)
 
+## Repeated URLs and link selection tests
+
+- [x] T069: Keep a good URL over a later blank or rejected one in RSS and Atom ([[safety/spec]] FR-009) (#801)
+- [x] T070: Table tests for Atom and RSS `atom:link` selection and the `annotation-xml` encodings (#805)
+
 ## See Also
 
 - [[MOC-specs]]

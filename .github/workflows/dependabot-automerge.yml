@@ -1,8 +1,10 @@
 name: Dependabot Auto-merge
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened]
+    # Actions updates touch only these files, and GITHUB_TOKEN cannot merge them: they are merged by hand
+    paths-ignore: [".github/workflows/**"]
 
 permissions: {}
 
@@ -10,7 +12,7 @@ jobs:
   dependabot:
     name: Auto-merge
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 10
     permissions:
       contents: write
       pull-requests: write
@@ -25,18 +27,6 @@ jobs:
         uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Wait for CI checks to complete
-        if: |
-          steps.metadata.outputs.update-type == 'version-update:semver-patch' ||
-          steps.metadata.outputs.update-type == 'version-update:semver-minor'
-        uses: lewagon/wait-on-check-action@369769072fe522a3a8a85c03c96af1e5242a1994 # v1.9.1
-        with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          running-workflow-name: 'Auto-merge'
-          repo-token: ${{ secrets.GITHUB_TOKEN }}
-          wait-interval: 30
-          allowed-conclusions: success,skipped,neutral
 
       - name: Enable auto-merge
         if: |
@@ -53,6 +43,7 @@ jobs:
             echo "$foreign"
             exit 1
           fi
+          # The `main` ruleset does the waiting: without its required `CI Success` check, --auto merges at once
           gh pr merge --auto --squash --match-head-commit "$HEAD_SHA" "$PR_URL"
         env:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}

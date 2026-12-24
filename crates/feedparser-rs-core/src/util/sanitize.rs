@@ -74,6 +74,24 @@ const SAFE_TAGS: &[&str] = &[
 /// `rel` that sanitizing sets on every link.
 pub(super) const LINK_REL: &str = "nofollow noopener noreferrer";
 
+/// The tags a sanitizer keeps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum KeptTags {
+    /// [`SAFE_TAGS`].
+    Safe,
+    /// Also the [`UNWRAPPED_BLOCKS`].
+    SafeAndBlocks,
+}
+
+impl KeptTags {
+    fn builder(self) -> &'static Builder<'static> {
+        match self {
+            Self::Safe => &SAFE_HTML_BUILDER,
+            Self::SafeAndBlocks => &BLOCK_KEEPING_BUILDER,
+        }
+    }
+}
+
 /// Shared, built-once sanitizer configuration.
 ///
 /// Built lazily on first use (ammonia uses this same `LazyLock<Builder<'static>>`
@@ -81,10 +99,17 @@ pub(super) const LINK_REL: &str = "nofollow noopener noreferrer";
 /// `HashSet`s and `Builder` on every call was measured to cost ~12x on a typical
 /// feed once `sanitize_feed` started calling this function dozens of times per
 /// entry instead of zero (#438) — building it once amortizes that cost to nothing.
-static SAFE_HTML_BUILDER: LazyLock<Builder<'static>> = LazyLock::new(safe_html_builder);
+static SAFE_HTML_BUILDER: LazyLock<Builder<'static>> =
+    LazyLock::new(|| safe_html_builder(KeptTags::Safe));
 
-fn safe_html_builder() -> Builder<'static> {
-    let safe_tags: HashSet<&'static str> = SAFE_TAGS.iter().copied().collect();
+static BLOCK_KEEPING_BUILDER: LazyLock<Builder<'static>> =
+    LazyLock::new(|| safe_html_builder(KeptTags::SafeAndBlocks));
+
+fn safe_html_builder(kept: KeptTags) -> Builder<'static> {
+    let mut safe_tags: HashSet<&'static str> = SAFE_TAGS.iter().copied().collect();
+    if kept == KeptTags::SafeAndBlocks {
+        safe_tags.extend(UNWRAPPED_BLOCKS);
+    }
 
     let safe_attrs: HashSet<&'static str> = ["alt", "cite", "class", "href", "id", "src", "title"]
         .into_iter()
@@ -434,17 +459,82 @@ pub fn sanitize_feed(feed: &mut ParsedFeed, limits: &ParserLimits) {
     sanitize_parsed_feed(feed, limits, UrlResolution::Keep);
 }
 
+/// Block elements that [`sanitize_feed`] unwraps and [`sanitize_feed_keeping_blocks`] keeps.
+///
+/// The names are lowercase. A consumer that turns HTML into text reads each as a word
+/// boundary.
+///
+/// # Examples
+///
+/// ```
+/// use feedparser_rs::util::sanitize::{UNWRAPPED_BLOCKS, sanitize_html};
+///
+/// assert!(UNWRAPPED_BLOCKS.contains(&"section"));
+/// assert_eq!(sanitize_html("<section>a</section>"), "a");
+/// ```
+pub const UNWRAPPED_BLOCKS: &[&str] = &[
+    "address",
+    "article",
+    "aside",
+    "center",
+    "details",
+    "dialog",
+    "dir",
+    "fieldset",
+    "figcaption",
+    "figure",
+    "footer",
+    "form",
+    "header",
+    "hgroup",
+    "legend",
+    "main",
+    "menu",
+    "nav",
+    "search",
+    "section",
+    "summary",
+];
+
+/// [`sanitize_feed`] that keeps the [`UNWRAPPED_BLOCKS`], for text extraction.
+///
+/// Sanitizing unwraps those elements and loses the word boundaries they make. This function
+/// treats the same fields with the same bounds, escaping and plain-text exemptions, keeps only
+/// the allow-listed attributes on the blocks too, and leaves relative URLs as written. For a
+/// value within the bounds, removing the block tags from its result gives what
+/// [`sanitize_feed`] gives. Use [`sanitize_feed`] for rendering.
+///
+/// The feed must have been parsed with
+/// [`ParseOptions::sanitize_html`](crate::ParseOptions::sanitize_html) off: sanitizing has
+/// already removed the block tags otherwise.
+///
+/// # Examples
+///
+/// ```
+/// use feedparser_rs::{
+///     ParseOptions, ParserLimits, parse_with_options,
+///     util::sanitize::sanitize_feed_keeping_blocks,
+/// };
+///
+/// let xml = br#"<rss version="2.0"><channel><title>Feed</title>
+///     <item><description><![CDATA[<section onclick="x()">a</section>]]></description></item>
+/// </channel></rss>"#;
+/// let options = ParseOptions::default().with_sanitize_html(false);
+/// let mut feed = parse_with_options(xml, &options).unwrap();
+/// sanitize_feed_keeping_blocks(&mut feed, &ParserLimits::default());
+/// assert_eq!(feed.entries[0].summary.as_deref(), Some("<section>a</section>"));
+/// ```
+pub fn sanitize_feed_keeping_blocks(feed: &mut ParsedFeed, limits: &ParserLimits) {
+    Sanitizer::new(limits, UrlResolution::Keep, KeptTags::SafeAndBlocks).run(feed);
+}
+
 /// [`sanitize_feed`] as parsing runs it, with a say on relative URLs inside HTML.
 pub(crate) fn sanitize_parsed_feed(
     feed: &mut ParsedFeed,
     limits: &ParserLimits,
     urls: UrlResolution,
 ) {
-    let mut sanitizer = Sanitizer::new(limits, urls);
-    sanitizer.feed_meta(&mut feed.feed);
-    for entry in &mut feed.entries {
-        sanitizer.entry(entry);
-    }
+    Sanitizer::new(limits, urls, KeptTags::Safe).run(feed);
 }
 
 /// Whether relative URLs inside HTML are joined to the base of the value holding them.
@@ -488,44 +578,50 @@ pub(super) fn resolve_embedded(
     })
 }
 
-/// What a value was serialized from.
+/// Whether the `xml:base` attributes of a value's elements apply.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Syntax {
-    /// HTML, where `xml:base` means nothing.
-    Html,
-    /// XHTML, whose elements may carry their own `xml:base`.
-    Xhtml,
+enum InnerBases {
+    /// The value is declared to be HTML, where `xml:base` means nothing.
+    Ignored,
+    /// The value is XHTML, or its type is not declared and such an attribute shows that it
+    /// was written as XHTML.
+    Applied,
 }
 
 /// The sanitizer of one feed.
 struct Sanitizer {
     max_depth: usize,
     urls: UrlResolution,
+    kept: KeptTags,
     /// Built on the first value with a base; only its URL evaluator changes afterwards.
     resolving: Option<Builder<'static>>,
 }
 
 impl Sanitizer {
-    const fn new(limits: &ParserLimits, urls: UrlResolution) -> Self {
+    const fn new(limits: &ParserLimits, urls: UrlResolution, kept: KeptTags) -> Self {
         Self {
             max_depth: limits.max_html_nesting_depth,
             urls,
+            kept,
             resolving: None,
         }
     }
 
-    fn clean(&mut self, input: &str, base: Option<&str>) -> String {
-        self.clean_as(Syntax::Html, input, base)
+    fn run(&mut self, feed: &mut ParsedFeed) {
+        self.feed_meta(&mut feed.feed);
+        for entry in &mut feed.entries {
+            self.entry(entry);
+        }
     }
 
-    fn clean_as(&mut self, syntax: Syntax, input: &str, base: Option<&str>) -> String {
+    fn clean(&mut self, inner: InnerBases, input: &str, base: Option<&str>) -> String {
         // A URL attribute needs a `=`.
         let resolves = self.urls == UrlResolution::Resolve && input.contains('=');
         let base = base.filter(|_| resolves);
         // An absolute inner base resolves links without a base of the value.
-        let inner_bases = resolves && syntax == Syntax::Xhtml && input.contains("xml:base");
+        let inner_bases = resolves && inner == InnerBases::Applied && input.contains("xml:base");
         if base.is_none() && !inner_bases {
-            return sanitize_html_bounded(input, self.max_depth);
+            return clean_bounded(self.kept.builder(), input, self.max_depth);
         }
         let Some(markup) = parsable(input, self.max_depth) else {
             return escape_unparsed(input);
@@ -536,9 +632,12 @@ impl Sanitizer {
             (Cow::Borrowed(markup.as_ref()), UrlBudget::new(input))
         };
         let Some(base) = base else {
-            return SAFE_HTML_BUILDER.clean(&markup).to_string();
+            return self.kept.builder().clean(&markup).to_string();
         };
-        let builder = self.resolving.get_or_insert_with(safe_html_builder);
+        let kept = self.kept;
+        let builder = self
+            .resolving
+            .get_or_insert_with(|| safe_html_builder(kept));
         builder.url_relative(UrlRelative::Custom(Box::new(EmbeddedUrls {
             base: BaseUrlContext::with_base(base),
             budget,
@@ -589,10 +688,11 @@ impl Sanitizer {
 
         if let Some(source) = &mut entry.source {
             let fallback = source.base.as_deref();
+            // A source value has lost its declared type, which may have been `html`.
             let base = bases.own(&EntryField::SourceTitle).or(fallback);
-            self.if_markup(&mut source.title, base);
+            self.if_markup_as(InnerBases::Ignored, &mut source.title, base);
             let base = bases.own(&EntryField::SourceRights).or(fallback);
-            self.if_markup(&mut source.rights, base);
+            self.if_markup_as(InnerBases::Ignored, &mut source.rights, base);
         }
         if let Some(itunes) = &mut entry.itunes {
             self.if_markup(&mut itunes.title, bases.get(&EntryField::ItunesTitle));
@@ -628,7 +728,7 @@ impl Sanitizer {
             .filter(|_| mirrors_detail)
             .and_then(|d| d.base.as_deref());
         if let Some(value) = value {
-            *value = self.clean(value, base);
+            *value = self.clean(InnerBases::Ignored, value, base);
         }
     }
 
@@ -640,12 +740,13 @@ impl Sanitizer {
         {
             return html_escape::encode_text(&detail.value).into_owned();
         }
-        let syntax = if detail.content_type == TextType::Xhtml {
-            Syntax::Xhtml
+        let undeclared = detail.origin == TypeOrigin::Guessed;
+        let inner = if undeclared || detail.content_type == TextType::Xhtml {
+            InnerBases::Applied
         } else {
-            Syntax::Html
+            InnerBases::Ignored
         };
-        self.clean_as(syntax, &detail.value, detail.base.as_deref())
+        self.clean(inner, &detail.value, detail.base.as_deref())
     }
 
     /// Sanitize a `Content` block, fail-closed on its declared MIME type.
@@ -661,20 +762,24 @@ impl Sanitizer {
         {
             return;
         }
-        let syntax = match content.content_type.as_deref() {
-            Some(t) if t.eq_ignore_ascii_case("application/xhtml+xml") => Syntax::Xhtml,
-            _ => Syntax::Html,
+        let inner = match content.content_type.as_deref() {
+            Some(t) if t.eq_ignore_ascii_case("application/xhtml+xml") => InnerBases::Applied,
+            _ => InnerBases::Ignored,
         };
-        content.value = self.clean_as(syntax, &content.value, content.base.as_deref());
+        content.value = self.clean(inner, &content.value, content.base.as_deref());
     }
 
     /// Treats a field that has no type metadata, which is plain text unless it shows markup.
     fn if_markup(&mut self, value: &mut Option<String>, base: Option<&str>) {
+        self.if_markup_as(InnerBases::Applied, value, base);
+    }
+
+    fn if_markup_as(&mut self, inner: InnerBases, value: &mut Option<String>, base: Option<&str>) {
         let Some(value) = value else {
             return;
         };
         match markup_signal(value) {
-            MarkupSignal::Markup => *value = self.clean(value, base),
+            MarkupSignal::Markup => *value = self.clean(inner, value, base),
             MarkupSignal::Lookalike => *value = html_escape::encode_text(value).into_owned(),
             MarkupSignal::Plain => {}
         }
@@ -927,11 +1032,40 @@ mod tests {
     use super::*;
 
     fn sanitizer_with(urls: UrlResolution) -> Sanitizer {
-        Sanitizer::new(&ParserLimits::default(), urls)
+        Sanitizer::new(&ParserLimits::default(), urls, KeptTags::Safe)
     }
 
     fn sanitizer() -> Sanitizer {
         sanitizer_with(UrlResolution::Keep)
+    }
+
+    /// The copy is typed by guess, the content has its type from `content:encoded` (#802).
+    #[test]
+    fn a_summary_copied_from_content_takes_the_inner_base_that_content_does_not() {
+        let xml = br#"<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/">
+            <channel><link>http://l.org/</link><item><content:encoded>&lt;p
+            xml:base="http://inner.org/"&gt;&lt;a href="p"&gt;x&lt;/a&gt;&lt;/p&gt;</content:encoded>
+            </item></channel></rss>"#;
+        let feed = crate::parse(xml).unwrap_or_default();
+        let links_to = |value: Option<&str>, url: &str| {
+            value.is_some_and(|value| value.contains(&format!("href=\"{url}\"")))
+        };
+        let entry = feed.entries.first();
+        let summary = entry.and_then(|e| e.summary.as_deref());
+        let detail = entry.and_then(|e| e.summary_detail.as_ref());
+        let content = entry.and_then(|e| e.content.first());
+        assert!(links_to(summary, "http://inner.org/p"), "{summary:?}");
+        let detail = detail.map(|d| d.value.as_str());
+        assert!(links_to(detail, "http://inner.org/p"), "{detail:?}");
+        let content = content.map(|c| c.value.as_str());
+        assert!(links_to(content, "http://l.org/p"), "{content:?}");
+    }
+
+    #[test]
+    fn unwrapped_blocks_are_not_safe_tags() {
+        for block in UNWRAPPED_BLOCKS {
+            assert!(!SAFE_TAGS.contains(block), "{block}");
+        }
     }
 
     fn has_markup_signal(value: &str) -> bool {
@@ -946,7 +1080,11 @@ mod tests {
             "ftp://example.com/d/",
             "mailto:a@example.com",
         ] {
-            let clean = sanitizer_with(UrlResolution::Resolve).clean(input, Some(base));
+            let clean = sanitizer_with(UrlResolution::Resolve).clean(
+                InnerBases::Ignored,
+                input,
+                Some(base),
+            );
             assert!(clean.contains("href=\"p\""), "{base}: {clean}");
             assert!(clean.contains("src=\"i.png\""), "{base}: {clean}");
         }
@@ -956,7 +1094,7 @@ mod tests {
     fn embedded_fragments_are_kept_so_the_base_query_is_not_copied() {
         let input = "<a href=\"#fn1\">1</a><a href=\" #fn2\">2</a><a href=\"p#z\">p</a>";
         let base = Some("http://example.com/feed?auth=SECRET");
-        let clean = sanitizer_with(UrlResolution::Resolve).clean(input, base);
+        let clean = sanitizer_with(UrlResolution::Resolve).clean(InnerBases::Ignored, input, base);
         assert!(clean.contains("href=\"#fn1\""), "{clean}");
         assert!(clean.contains("href=\" #fn2\""), "{clean}");
         assert!(clean.contains("href=\"http://example.com/p#z\""), "{clean}");
@@ -968,7 +1106,8 @@ mod tests {
         let base = Some("http://example.com/feed?auth=SECRET");
         for href in ["", " ", "&#1;", "&#9;&#10;", "&#13; &#31;", "&#1;#fn"] {
             let input = format!("<a href=\"{href}\">a</a>");
-            let clean = sanitizer_with(UrlResolution::Resolve).clean(&input, base);
+            let clean =
+                sanitizer_with(UrlResolution::Resolve).clean(InnerBases::Ignored, &input, base);
             assert!(!clean.contains("SECRET"), "{href:?}: {clean}");
         }
     }

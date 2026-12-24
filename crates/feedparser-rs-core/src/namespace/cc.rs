@@ -18,6 +18,7 @@ use crate::Entry;
 use crate::limits::ParserLimits;
 use crate::types::generics::LimitedCollectionExt;
 use crate::types::{FeedMeta, Link, Url};
+use crate::util::url_scheme::is_blank;
 
 /// Creative Commons namespace URI (modern)
 pub const CC: &str = "http://creativecommons.org/ns#";
@@ -132,7 +133,7 @@ fn extract_license_url(attrs: &[(Vec<u8>, String)], text: &str) -> Option<String
     // Try rdf:resource attribute first (modern format)
     // <cc:license rdf:resource="http://creativecommons.org/licenses/by/4.0/" />
     for (name, value) in attrs {
-        if (name == b"resource" || name.ends_with(b":resource")) && !value.is_empty() {
+        if (name == b"resource" || name.ends_with(b":resource")) && !is_blank(value) {
             return Some(value.clone());
         }
     }

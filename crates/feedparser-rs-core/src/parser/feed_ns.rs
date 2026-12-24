@@ -23,7 +23,7 @@ use super::{
 use crate::{
     error::Result,
     namespace::{cc, dublin_core, georss, syndication},
-    types::{Link, ParsedFeed},
+    types::{Link, ParsedFeed, Url},
     util::{base_url::BaseUrlContext, text::truncate_to_length},
 };
 
@@ -262,7 +262,7 @@ fn parse_cc(
         read_text(xml.reader, xml.buf, xml.limits)
     };
     if let Some(url) = cc::accepted_license_url(&attrs, &text) {
-        feed.feed.license = Some(url);
+        url.store_in(&mut feed.feed.license);
     }
     cc::handle_feed_element(local.as_bytes(), &attrs, &text, &mut feed.feed, xml.limits);
     true
@@ -288,7 +288,7 @@ fn parse_unprefixed(
     if !form.is_empty() {
         let text = read_text(xml.reader, xml.buf, xml.limits);
         if !text.is_empty() {
-            feed.feed.license = Some(text.into());
+            Url::new(text).store_in(&mut feed.feed.license);
         }
     }
     Ok(true)

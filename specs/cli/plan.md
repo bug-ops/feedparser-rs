@@ -22,12 +22,12 @@ related:
 | Decision | Choice | Rationale |
 |----------|--------|-----------|
 | Shape | Binary-only crate, no library target | No second public API before 1.0.0 |
-| Core access | Public API of `feedparser-rs` with default features; no core change | The `serde` feature is not needed: the CLI has its own output types |
+| Core access | Public API of `feedparser-rs` with default features | The `serde` feature is not needed: the CLI has its own output types |
 | Arguments | `clap` 4 with derive, `try_parse` so errors become JSON | Ranges and help without hand parsing |
 | Errors | One `CliError` enum; code and exit status derived from it by exhaustive match | No stringly typed codes |
 | Dates | `Display` of the core `Timestamp` | No direct `jiff` dependency |
 | Id hash | FNV-1a 64 in the crate | `DefaultHasher` may change between Rust releases; no dependency |
-| Block breaks | Parse unsanitized, rename dropped block tags to `div`, `sanitize_feed`; separators in a pre-pass before `strip_tags` | Sanitizing still sees every value; core behaviour unchanged (#784) |
+| Block breaks | Parse unsanitized, `sanitize_feed_keeping_blocks`; separators in a pre-pass before `strip_tags` | The HTML parser decides what is a tag, so no second scanner (#784, #804) |
 
 ```mermaid
 graph LR

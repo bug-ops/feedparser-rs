@@ -32,6 +32,9 @@ const MARKUP_PER_INPUT_BYTE: u64 = 16;
 /// Element markup every fragment may stand for, however short it is.
 const MARKUP_FLOOR: u64 = 4096;
 
+/// Most characters to rescan that a fragment with tags may hold and still go unparsed.
+const MAX_UNPARSED_SPECIALS: u64 = 64;
+
 /// Bytes handed to the parser between two looks at the cost, so that an over-budget
 /// fragment is abandoned soon after it passes a limit.
 const CHUNK_LEN: usize = 128;
@@ -119,6 +122,12 @@ impl UrlBudget {
 /// Whether sanitizing `input`, the value `original` or a rewrite of it, stays linear in the
 /// length of `original`.
 pub(super) fn within_serializer_budget(input: &str, original: &str) -> bool {
+    needs_no_preflight(input, original)
+        || serialization_cost(input, Cost::budget_for(original)).is_some()
+}
+
+/// Whether the bytes of `input` alone show that the pre-flight would accept it.
+fn needs_no_preflight(input: &str, original: &str) -> bool {
     let (mut ampersands, mut lead_bytes) = (0u64, 0u64);
     let (mut has_tag_open, mut has_formatting) = (false, false);
     for (at, byte) in input.bytes().enumerate() {
@@ -135,13 +144,12 @@ pub(super) fn within_serializer_budget(input: &str, original: &str) -> bool {
     }
     // A reference yields at most two code points, hence two specials per `&`.
     let specials = ampersands.saturating_mul(2).saturating_add(lead_bytes);
-    // Nothing to rescan, and nothing the tree builder would add to what is written.
-    if (specials == 0 && (!has_formatting || keeps_formatting_closed(input.as_bytes())))
-        || (!has_tag_open && specials <= COST_PER_INPUT_BYTE)
-    {
+    if !has_tag_open && specials <= COST_PER_INPUT_BYTE {
         return true;
     }
-    serialization_cost(input, Cost::budget_for(original)).is_some()
+    // Without clones, rescans <= 3 * specials * len (NUL triples), under 256 * len at 64 specials.
+    (specials == 0 || (specials <= MAX_UNPARSED_SPECIALS && input == original))
+        && (!has_formatting || keeps_formatting_closed(input.as_bytes()))
 }
 
 /// Whether the bytes after a `<` are the start of a formatting element's start tag.
@@ -1333,6 +1341,175 @@ mod tests {
                 prop_assert!(formatting_elements_created(&input) <= formatting_openers(&input));
             }
         }
+    }
+
+    /// Shapes aimed at the pre-flight skip: decoding that grows text, foster parenting and end
+    /// tags that create elements.
+    const SKIP_FRAGMENTS: &[&str] = &[
+        "&nGt;",
+        "&#129;",
+        "&#38;",
+        "&amp",
+        "\0",
+        "\"",
+        "<table>&",
+        "<table><td>\u{a0}",
+        "<tr>&",
+        "</p>",
+        "</br>",
+        "<a>",
+        "<x y='\0&nGt;'>",
+        "<pre>\n",
+    ];
+
+    const RUN_UNITS: &[&str] = &["&", "&nGt;", "\0", "\u{a0}", "\"", "x"];
+
+    const INLINE_NAMES: &[&str] = &["a", "b", "i", "em", "font", "nobr", "code", "span", "q"];
+
+    fn one_of(set: &'static [&'static str]) -> impl Strategy<Value = String> {
+        proptest::sample::select(set).prop_map(str::to_owned)
+    }
+
+    fn long_run() -> impl Strategy<Value = String> {
+        (one_of(RUN_UNITS), one_of(RUN_UNITS), 1..80usize)
+            .prop_map(|(head, unit, count)| head + &unit.repeat(count))
+    }
+
+    fn part() -> impl Strategy<Value = String> {
+        prop_oneof![
+            4 => one_of(FRAGMENTS),
+            4 => one_of(SKIP_FRAGMENTS),
+            2 => one_of(NESTING_TAGS),
+            1 => long_run(),
+            1 => long_run().prop_map(|run| format!("<x a='{run}'>")),
+        ]
+    }
+
+    /// A part that opens no formatting element.
+    fn unformatted_part() -> impl Strategy<Value = String> {
+        part().prop_map(|part| {
+            if formatting_openers(&part) == 0 {
+                part
+            } else {
+                String::new()
+            }
+        })
+    }
+
+    /// Properly nested inline elements, attributes and text full of specials.
+    fn inline_tree() -> impl Strategy<Value = String> {
+        let leaf = prop_oneof![one_of(RUN_UNITS), one_of(&["<br>", "&#129;"]), long_run()];
+        leaf.prop_recursive(3, 12, 3, |inner| {
+            (
+                one_of(INLINE_NAMES),
+                long_run(),
+                proptest::collection::vec(inner, 0..3),
+            )
+                .prop_map(|(name, value, children)| {
+                    format!("<{name} t='{value}'>{}</{name}>", children.concat())
+                })
+        })
+    }
+
+    fn concatenated(part: impl Strategy<Value = String>) -> impl Strategy<Value = String> {
+        proptest::collection::vec(part, 0..20).prop_map(|parts| parts.concat())
+    }
+
+    fn skip_candidate() -> impl Strategy<Value = String> {
+        prop_oneof![
+            concatenated(part()),
+            concatenated(unformatted_part()),
+            concatenated(prop_oneof![inline_tree(), unformatted_part()]),
+        ]
+    }
+
+    /// At least 16384 cases; `PROPTEST_CASES` can raise the number.
+    fn many_cases() -> ProptestConfig {
+        let default = ProptestConfig::default();
+        ProptestConfig {
+            cases: default.cases.max(16_384),
+            ..default
+        }
+    }
+
+    proptest! {
+        #![proptest_config(many_cases())]
+
+        /// The lemma behind the pre-flight skip, without its threshold on the specials.
+        #[test]
+        fn cost_without_clones_is_bounded_by_the_specials(input in skip_candidate()) {
+            if formatting_openers(&input) == 0 || keeps_formatting_closed(input.as_bytes()) {
+                let specials: u64 = input
+                    .bytes()
+                    .map(|byte| match byte {
+                        b'&' => 2,
+                        0xC2 => 1,
+                        _ => 0,
+                    })
+                    .sum();
+                let len = input.len() as u64;
+                let bound = 3 * specials * len + len + 4;
+                let cost = serialization_cost(&input, UNLIMITED);
+                prop_assert!(
+                    cost.is_some_and(|cost| cost.rescans <= bound
+                        && cost.markup <= Cost::budget_for(&input).markup),
+                    "{cost:?}, bound {bound}"
+                );
+                prop_assert!(dom_cost(&input) <= bound);
+            }
+        }
+    }
+
+    proptest! {
+        #![proptest_config(many_cases())]
+
+        #[test]
+        fn a_skipped_preflight_would_have_accepted(input in skip_candidate()) {
+            // Zero bytes allow no step at all, not even the one for the `html` root.
+            if !input.is_empty() && needs_no_preflight(&input, &input) {
+                prop_assert!(serialization_cost(&input, Cost::budget_for(&input)).is_some());
+            }
+        }
+    }
+
+    #[test]
+    fn preflight_is_skipped_up_to_the_special_limit() {
+        // The tag keeps the tagless shortcut out of it.
+        let ampersands = format!("<p>{}", "&".repeat(32));
+        let no_break_spaces = format!("<p>{}", "\u{a0}".repeat(64));
+        for input in [&ampersands, &no_break_spaces] {
+            assert!(needs_no_preflight(input, input), "{input}");
+            let over = format!("{input}\u{a0}");
+            assert!(!needs_no_preflight(&over, &over), "{over}");
+        }
+    }
+
+    #[test]
+    fn preflight_is_skipped_for_plainly_nested_formatting() {
+        for input in [
+            "<p><b>x</b></p>",
+            "<p><a href=/x><em>a &amp; b</em></a></p>",
+        ] {
+            assert!(needs_no_preflight(input, input), "{input}");
+        }
+    }
+
+    #[test]
+    fn a_rewritten_value_with_specials_is_parsed() {
+        assert!(!needs_no_preflight("<p>&amp;", "<p>&"));
+        assert!(needs_no_preflight("<p>x", "<p>"));
+    }
+
+    #[test]
+    fn cloned_formatting_is_parsed_and_rejected_below_the_special_limit() {
+        let input = format!(
+            "<p><b title=\"{}{}\"></p>{}",
+            "&".repeat(32),
+            "x".repeat(1_000),
+            "<p>x</p>".repeat(200)
+        );
+        assert!(!needs_no_preflight(&input, &input));
+        assert!(!within_serializer_budget(&input));
     }
 
     #[test]

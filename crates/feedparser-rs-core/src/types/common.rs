@@ -1,7 +1,7 @@
 use super::generics::{FromAttributes, ParseFrom};
 use crate::parser::attribute_value;
 use crate::util::date::parse_date;
-use crate::util::url_scheme::is_unacceptable;
+use crate::util::url_scheme::{is_blank, is_unacceptable};
 use compact_str::CompactString;
 use jiff::Timestamp;
 use serde_json::Value;
@@ -88,6 +88,19 @@ impl Url {
     pub(crate) fn accepted(s: impl Into<String>) -> Option<Self> {
         let s = s.into();
         (!is_unacceptable(&s)).then_some(Self(s))
+    }
+
+    /// Whether `self` may take the place of `kept`: a blank URL never replaces one that is not.
+    pub(crate) fn may_replace(&self, kept: Option<&Self>) -> bool {
+        !is_blank(&self.0) || kept.is_none_or(|kept| is_blank(&kept.0))
+    }
+
+    /// Stores `self` in the slot of a URL that an element holds once, under
+    /// [`Self::may_replace`].
+    pub(crate) fn store_in(self, slot: &mut Option<Self>) {
+        if self.may_replace(slot.as_ref()) {
+            *slot = Some(self);
+        }
     }
 
     /// Returns the URL as a string slice

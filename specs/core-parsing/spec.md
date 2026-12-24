@@ -651,11 +651,10 @@ Dates are `jiff::Timestamp` (UTC).
 - Empty elements outside the FR-019 list may still overwrite values or block fallbacks.
 - Past the record cap of FR-023 recovery stops, and a closed item beyond the depth limit can again
   cost earlier ones; `bozo` is set. This is a deliberate memory bound.
-- A repeated single-valued URL field with a rejected scheme (RSS `docs`, `comments`,
-  `wfw:commentRss`, image and `textInput` URLs; Atom `icon`, `logo`, generator `uri`) replaces an
-  earlier good value with `""` (#801).
-- RSS channel URL fields before the channel `<link>` stay relative (#803).
-- Some conditions of Atom feed and entry link selection are not pinned by a test (#805).
+- A repeated element without a URL replaces an earlier `<textInput>`, `<source>` or `<generator>`
+  with its URL (#814); blank and rejected URLs do not ([[safety/spec]] FR-009).
+- An Atom `link` `href` of only spaces fills the `link` or `license` slot and hides a later good one
+  (#815).
 
 ## See Also
 

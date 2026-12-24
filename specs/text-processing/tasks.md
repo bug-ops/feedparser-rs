@@ -70,6 +70,11 @@ related:
 - [x] T025: Apply `xml:base` inside XHTML values (FR-005) (#788)
 - [x] T026: Resolve RSS items that precede the channel `<link>` (FR-005) (#789)
 
+## Undeclared values and channel URLs
+
+- [x] T027: Apply inner `xml:base` in values of undeclared type (FR-005) (#802)
+- [x] T028: Resolve RSS channel URLs that precede the channel `<link>` (FR-005) (#803)
+
 ## See Also
 
 - [[MOC-specs]]

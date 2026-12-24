@@ -273,6 +273,13 @@ fn parse_document_of_bare_ampersands_within_one_second() {
 }
 
 #[test]
+#[ignore = "32 MB document with a release-build bound; run with --release --run-ignored all"]
+fn parse_document_of_bare_ampersands_in_paragraphs_within_two_seconds() {
+    let html = format!("<p>{}", "& ".repeat(11_500));
+    assert_document_parses_within(1_400, &html, Duration::from_secs(2));
+}
+
+#[test]
 #[ignore = "96 MB document with a release-build bound; run with --release --run-ignored all"]
 fn parse_document_of_blocked_end_tags_within_three_seconds() {
     assert_document_parses_within(1_800, &special_element_shape(99), Duration::from_secs(3));

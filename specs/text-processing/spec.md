@@ -119,24 +119,43 @@ The `xml:base` of the single wrapper `<div>` of an XHTML construct applies on to
 base and becomes the value's base, visible in `*_detail.base` and `content.base`, including `title`
 and `rights` inside `<source>` declared `xhtml`. It is ignored when the `<div>` is not a wrapper.
 
-In a value typed XHTML, an Atom `xhtml` construct or an RSS `description` with child markup
-included, an `xml:base` on an element inside it applies to the links of that element and its
-descendants (#788): `href`, `src`, and `cite` on `blockquote` and `q`. Nested bases combine, later
-siblings use the outer base, a void element's base applies to itself, and an absolute inner base
-works without an outer one. A base is adopted by the rule below, so an unsafe or oversized one is
-ignored. Attribute values are decoded, resolved and written escaped in double quotes. The budget and
-bounds are those of [[safety/spec]] FR-018. Output is verbatim when sanitizing or link resolution is
-off.
+In a value typed XHTML (an Atom `xhtml` construct or an RSS `description` with child markup
+included) and in every value whose type the feed does not declare (#802), an `xml:base` on an
+element inside it applies to the links of that element and its descendants (#788): `href`, `src`,
+and `cite` on `blockquote` and `q`. Undeclared values are RSS titles, descriptions and `copyright`,
+escaped ones included; titles, summaries, subtitles and rights taken from Dublin Core, iTunes or
+Media RSS; a summary copied from `content:encoded`; and `dc_rights`, iTunes title, subtitle and
+summary, `media_title`, `media_description` and image and textInput title and description. So a
+`summary` copied from `content:encoded` takes inner bases while `content[0]` does not, and a
+`description` can resolve differently from `content:encoded` with the same escaped markup.
+Declared Atom `type="html"`, `content:encoded`, the `summary` filled from a `media:description` with
+a declared HTML type, JSON Feed and Atom or RSS `<source>` title and rights (#812) keep the base of
+the value. Nested bases combine, later siblings use the outer base, a void element's base applies to
+itself, and an absolute inner base works without an outer one. A base is adopted by the rule below,
+so an unsafe or oversized one is ignored. Attribute values are decoded, resolved and written escaped
+in double quotes. The budget and bounds are those of [[safety/spec]] FR-018. Output is verbatim when
+sanitizing or link resolution is off.
+
+Accepted limitation: implied end tags are not modelled, so an `xml:base` on an element whose end
+tag is omitted stays in effect for its following siblings
+(`<li xml:base="http://in.org/">a<li><a href="p">` resolves `p` against `in.org`).
 
 Fragment-only references such as `#fn1` stay as written. The public `sanitize_feed` does not resolve,
 and with `sanitize_html` false embedded URLs stay as written; the recorded field bases are then not
 exposed.
 
-WHEN an RSS 2.0 feed without a document base has items before the channel `<link>` THE SYSTEM
-SHALL resolve them against that link as if it preceded them, an item's own `xml:base` still winning
-(#789). It does so by repeating the kept parse pass once with the link as the base of items only, so
-a document takes at most three passes. RSS 1.0 and Atom take no extra pass. Channel fields before
-the link stay as written (#803).
+WHEN an RSS 2.0 feed without a document base has, before the channel `<link>` that becomes its
+base, items or a relative URL in `docs`, image `url` or `link`, textInput `link`, `atom:link`
+`href`, `atom:id` or `atom:author` `uri` THE SYSTEM SHALL resolve them as if the link preceded them,
+an element's own `xml:base` still winning (#789, #803). It does so by repeating the kept parse pass
+once with the link as the base of items and of every channel child except the non-empty unprefixed
+`<link>`, so a document takes at most three passes. An absolute URL, or `resolve_relative_uris`
+false, causes no extra pass. RSS 1.0 and Atom take none.
+
+Limits: the base of a text value before the link (`<title xml:base="sub/">`, relative links in a
+description) changes only when one of the items or URLs above causes the pass; and of the `atom`
+references only the first relative one is tested, so one that the base leaves unchanged
+(`//host/f`) before another relative one can keep both as written.
 
 The document base exists only for fetched feeds ([[http-fetching/spec]] FR-009). It replaces the
 channel `link` as the base, as in Python `feedparser`. A relative `xml:base` that stays relative is
@@ -307,7 +326,8 @@ workspace-wide.
 `test_768_source_base.rs`, `test_778_lookalike_origin.rs`, `test_778_holdout.rs`,
 `test_779_value_base.rs`, `test_779_holdout.rs`, `acceptance_788_inner_base.rs`,
 `acceptance_788_inner_base_holdout.rs`, `test_788_inner_base_bounds.rs`,
-`acceptance_789_late_link.rs`, `acceptance_789_late_link_holdout.rs`, `tests/internal/decode_acceptance.rs` and unit tests pass.
+`acceptance_789_late_link.rs`, `acceptance_789_late_link_holdout.rs`,
+`acceptance_802_inner_base.rs`, `acceptance_803_channel_late_link.rs` and their `_holdout` files, `tests/internal/decode_acceptance.rs` and unit tests pass.
 
 ## 8. Agent Boundaries
 
@@ -338,10 +358,8 @@ workspace-wide.
   feeds serialized without the origin and sanitized later.
 - In RSS and untyped fields, a truncated tag of an element that sanitizing neither keeps nor has to
   remove, or with an unquoted value after a valueless attribute or a spaced `=`, shows as escaped text.
-- Not resolved: podcast URLs; embedded links under an inner `xml:base` in fields without a type, such
-  as `itunes:summary`, `dc:rights` and `media:description`, where they resolve against the outer
-  base (#802), and inside `CDATA` sections; RSS channel `docs`, image and `textInput` URLs that
-  precede the channel `<link>` (#803).
+- Not resolved: podcast URLs, and links inside `CDATA` sections. `<source>` title and rights ignore
+  an inner `xml:base`, because their declared type is not kept (#812).
 - A relative Atom `id` depends on the base, so for fetched feeds it can change with the request URL.
 - The document base of a feed served from another host (a CDN) resolves its relative links to that
   host, and a token in a private feed URL also appears in resolved fragment-only links and in base

@@ -1,11 +1,10 @@
-//! Acceptance tests for #792: `fprs show` keeps word boundaries and hidden content in the
-//! rare shapes of renamed block elements. Run against the built binary, no network.
+//! Acceptance tests for #792: `fprs show` keeps word boundaries and hidden content in rare
+//! shapes around block elements. Run against the built binary, no network.
 
 #![expect(clippy::expect_used, reason = "test helpers outside #[test] functions")]
 
 use std::io::Write;
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
@@ -27,6 +26,11 @@ fn run(args: &[&str], stdin: &str) -> Value {
 }
 
 fn shown_text(html: &str) -> String {
+    shown(html).expect("text")
+}
+
+/// The `text` that `show` prints for `html`, `None` when nothing is left to show.
+fn shown(html: &str) -> Option<String> {
     let escaped = html
         .replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -38,7 +42,7 @@ fn shown_text(html: &str) -> String {
     let fetched = run(&["fetch", "-"], &feed);
     let id = fetched["entries"][0]["id"].as_str().expect("id");
     let shown = run(&["show", "-", "--id", id], &feed);
-    shown["text"].as_str().expect("text").to_string()
+    shown["text"].as_str().map(str::to_string)
 }
 
 fn lines(html: &str) -> Vec<String> {
@@ -65,7 +69,7 @@ fn show_separates_blocks_after_an_opener_in_a_comment_or_raw_body() {
 }
 
 #[test]
-fn show_does_not_let_a_stray_renamed_end_tag_close_a_div() {
+fn show_does_not_let_a_stray_block_end_tag_close_a_div() {
     for html in [
         "<button>w0<div></article>w1</button>w2",
         "<section><button>w0<div></article>w1</button>w2</section>",
@@ -97,8 +101,6 @@ fn show_separates_blocks_around_self_closed_or_left_foreign_content() {
     for (prefix, expected) in [
         ("<svg/>", vec!["a", "b"]),
         ("<svg><p>q</p>", vec!["q", "a", "b"]),
-        ("<svg><font>", vec!["a", "b"]),
-        ("<svg>", vec!["a", "b"]),
         // Critic M3: self-closed raw-text elements in `svg` hold nothing.
         ("<svg><style/></svg>", vec!["a", "b"]),
         ("<svg><script/></svg>", vec!["a", "b"]),
@@ -111,12 +113,23 @@ fn show_separates_blocks_around_self_closed_or_left_foreign_content() {
     }
 }
 
-/// Critic M4: the region search must not scan forward from every opener. Regression guard.
+/// Blocks in an `svg` that never ends are part of it, as for `sanitize_feed`.
 #[test]
-fn show_handles_many_foreign_openers_in_bounded_time() {
+fn show_prints_nothing_of_blocks_in_an_unclosed_svg() {
+    for prefix in ["<svg>", "<svg><font>"] {
+        assert_eq!(shown(&format!("{prefix}{SECTIONS}")), None, "{prefix}");
+    }
+}
+
+/// Critic M4: a regression guard for a value that opens very many foreign elements.
+#[test]
+fn show_handles_many_foreign_openers() {
     let html = format!("{}<section>a</section>", "<svg>".repeat(40_000));
-    let start = Instant::now();
-    shown_text(&html);
-    let elapsed = start.elapsed();
-    assert!(elapsed < Duration::from_secs(30), "{elapsed:?}");
+    // Nested past the depth bound, the value is shown as written, cut to the text limit.
+    let text = shown_text(&html);
+    let shown = text.trim_end_matches('…');
+    assert!(
+        shown.starts_with("<svg><svg>") && html.starts_with(shown),
+        "{text}"
+    );
 }

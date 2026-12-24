@@ -1592,7 +1592,7 @@ pub struct ChannelImage {
 }
 
 impl ChannelImage {
-    /// Makes this the image of `feed`.
+    /// Makes this the image of `feed`, unless its blank URL would replace one that is not.
     pub fn store_in(self, feed: &mut FeedMeta) {
         let Self {
             image,
@@ -1600,6 +1600,12 @@ impl ChannelImage {
             title_base,
             description_base,
         } = self;
+        if !image
+            .url
+            .may_replace(feed.image.as_ref().map(|kept| &kept.url))
+        {
+            return;
+        }
         let title = image.title.as_deref().unwrap_or_default();
         feed.bases
             .set(FeedField::ImageTitle, title, title_base.as_deref());
@@ -1694,8 +1700,11 @@ fn read_image_child(
     match child {
         ImageChild::Url => {
             let url = base.resolve_reference_or_keep(read_text(reader, buf, limits));
-            channel.has_url = !url.is_empty();
-            image.url = url.into();
+            channel.has_url |= !url.is_empty();
+            let url = Url::new(url);
+            if url.may_replace(Some(&image.url)) {
+                image.url = url;
+            }
         }
         ImageChild::Title => {
             image.title = Some(read_prose(reader, buf, limits).into_string());
@@ -1703,7 +1712,7 @@ fn read_image_child(
         }
         ImageChild::Link => {
             let text = read_text(reader, buf, limits);
-            image.link = Some(base.resolve_reference_or_keep(text).into());
+            Url::new(base.resolve_reference_or_keep(text)).store_in(&mut image.link);
         }
         ImageChild::Width => {
             image.width = read_text(reader, buf, limits).parse().ok().or(image.width);

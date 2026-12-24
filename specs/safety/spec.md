@@ -102,7 +102,11 @@ escaped text.
 
 The cost is the work of the `html5ever` serializer, which rescans for every `&` and every byte
 0xC2 (U+0080 to U+00BF): it is computed by a pre-flight that builds the same tree `ammonia` builds
-(same parser, `div` context) and only counts. Inputs that cannot exceed the budget skip it. Within
+(same parser, `div` context) and only counts. Inputs that cannot exceed the budget skip it: those
+without a tag and with at most 256 specials, and those whose formatting elements are absent or
+plainly nested and that either have no special or are not rewritten from the value and have at most
+64 (#720). A special is a byte 0xC2 (counted 1) or an `&` (counted 2); without cloned elements the
+rescans then stay within the budget. Within
 the budgets of this requirement and FR-018 the output is byte-identical to sanitizing without the
 guards (#684).
 
@@ -195,6 +199,23 @@ also with `sanitize_html=false` and under `permissive()`, with no opt-out (#683)
 - The scrub still runs on the results of `parse`, `parse_with_limits`, `parse_with_options`,
   `parse_str_with_options`, `parse_with_content_type`, `parse_with_base` and `parse_url*`.
 - Python, Node.js and JSON keep string types.
+
+A blank URL (empty, only whitespace and C0 controls, or emptied for its scheme or host) SHALL NOT
+replace a non-blank one stored earlier for the same field; over nothing it is stored as written or as
+`""` (#801). This holds for RSS `docs`, item `comments`, `wfw:commentRss`, `itunes:new-feed-url`,
+Atom `icon` and `logo`, image `url` and `link`, textInput `link`, `license` (`cc:license` and
+unprefixed, feed and entry) and the `uri` of one person element.
+
+- An element that carries a URL is kept or replaced whole, so its name or title and their bases are
+  never paired with another element's URL: a later `<image>`, `<textInput>`, Atom `<generator>`,
+  `podcast:chapters`, RSS `<source>` or `media:copyright` with a blank URL does not replace one with
+  a good URL. A later `<textInput>`, `<source>` or `<generator>` with no URL at all still replaces
+  it (#814).
+- A rejected person `uri` counts toward the FR-010 author limit and the blank-person test only when
+  it is what leaves the `uri` blank.
+- Not covered: an `id` is not a URL field and keeps its last non-empty value, so a later id with a
+  rejected scheme can still leave a `link` promoted from it as `""`; Atom `link` slots are filled
+  once, so an `href` of spaces hides a later good one (#815).
 
 **Priority**: must
 
@@ -390,6 +411,18 @@ Where a value is inside `svg` or `math` is told from its tags, without building 
 
 **Priority**: must
 
+### FR-023
+
+WHEN `util::sanitize::sanitize_feed_keeping_blocks(feed, limits)` is called THE SYSTEM SHALL
+sanitize the same fields as `sanitize_feed`, with the same bounds, escaping and plain-text
+exemptions and without resolving relative URLs, except that the elements named in
+`util::sanitize::UNWRAPPED_BLOCKS` stay, with allow-listed attributes only. For a value within the
+bounds, removing those tags gives the `sanitize_feed` output. The 21 names are block elements that
+`SAFE_TAGS` does not hold (#804). The function is meant for text extraction; rendering uses
+`sanitize_feed`. Both are Rust only.
+
+**Priority**: must
+
 ## 4. Non-Functional Requirements
 
 ### NFR-SEC-001
@@ -455,7 +488,9 @@ description parses in under 1 second in a release build at default limits.
 `test_694_plain_text_typing.rs`, `test_709_cite_scheme.rs`,
 `test_716_plain_text_with_angle_brackets.rs`, `test_sanitizer_tag_bounds.rs`,
 `acceptance_787_sanitizer_names.rs`, `acceptance_787_sanitizer_names_holdout.rs`,
-`test_787_foreign_content.rs`, `test_788_inner_base_bounds.rs`, `acceptance_797_url.rs`,
+`test_787_foreign_content.rs`, `acceptance_720_preflight_cost.rs`, `acceptance_801_blank_url.rs`,
+`acceptance_804_keeping_blocks.rs` and their `_holdout` files, `test_801_blank_values.rs`,
+`test_788_inner_base_bounds.rs`, `acceptance_797_url.rs`,
 `acceptance_797_url_holdout.rs`, `acceptance_797_url_types.rs`, the drift test of the renamed names
 in `util/foreign_names.rs`, the sink-equality
 property test in `util/html_cost.rs` and the attribute-count property test in `util/tag_bounds.rs`
@@ -480,9 +515,14 @@ pass; the fuzz targets run without crashes.
 - FR-019 to FR-021 are formalized in `formal/` (Lean model, statements, proofs, `trace.yaml`);
   `formal/Extracted/` adds the L3 proof that `classify_v4` and `classify_v6`, extracted with Charon
   and Aeneas, equal the model.
-- The cost pre-flight adds 27 to 35 percent per parse on HTML with `&` or U+00A0 (65 to 80 percent
-  per sanitize call), above the 15 percent gate; accepted, the result is still faster than before
-  (#720).
+- Where the FR-005 skip applies, a summary with `&amp;` costs about 1.11 times the instructions of
+  the same summary without it (was 1.69, gate 1.15; the release-only gate test has little headroom in
+  time on a loaded machine and CI does not run it). Values with more than 64 specials or with loosely
+  nested formatting still pay the second parse (#720 remainder, #811).
+- `strip_tags` of sanitized output can exceed the tag limit, because sanitizing writes omitted end
+  tags, and then returns escaped text (#809).
+- The `sanitize` fuzz target does not call `sanitize_feed_keeping_blocks` (#813).
+- `acceptance_797_url` tests need the `serde` feature to compile (#816).
 - The `html5ever` serializer itself remains quadratic; the guard only bounds it (#721).
 - `Url` guarantees the scheme only (FR-009); it is not SSRF protection.
 - Mutation survivors accepted in `util/html_cost.rs`: two equivalent fast-path mutants and two in

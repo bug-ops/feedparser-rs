@@ -4,7 +4,7 @@
 //! the `xml:base` attribute used in Atom and some RSS feeds.
 
 use super::ssrf;
-use super::url_scheme::{SchemeClass, classify};
+use super::url_scheme::{SchemeClass, classify, is_blank};
 use std::sync::OnceLock;
 use url::Url;
 
@@ -16,7 +16,7 @@ use url::Url;
 /// - Private IP ranges (192.168.x.x, 10.x.x.x, 172.16-31.x.x)
 /// - Cloud metadata endpoints (169.254.169.254)
 ///
-/// Delegates to the same [`crate::http::validation::validate_url`] rule set used
+/// Delegates to the same `crate::http::validation::validate_url` rule set used
 /// by the HTTP fetcher, so `xml:base`-derived links and fetched feed URLs are
 /// held to identical SSRF protections.
 ///
@@ -385,8 +385,8 @@ impl BaseUrlContext {
     pub(crate) fn resolve_reference(&self, href: &str) -> Option<String> {
         // The URL parser drops C0 controls too, and what is left empty joins to the base
         // itself, query and all.
-        let blank = href.chars().all(|c| c <= ' ' || c.is_whitespace());
-        (!blank && classify(href) == SchemeClass::Relative).then(|| self.resolve_safe(href))
+        (!is_blank(href) && classify(href) == SchemeClass::Relative)
+            .then(|| self.resolve_safe(href))
     }
 
     /// [`Self::resolve_reference`], keeping every other value as written.

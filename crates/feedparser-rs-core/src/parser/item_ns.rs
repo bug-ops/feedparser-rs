@@ -442,7 +442,7 @@ fn parse_cc(
     let attrs = collect_attributes(element).0;
     let text = read_item_text(&mut ctx.xml, form);
     if let Some(url) = cc::accepted_license_url(&attrs, &text) {
-        entry.license = Some(url);
+        url.store_in(&mut entry.license);
     }
     cc::handle_entry_element(local.as_bytes(), &attrs, &text, entry, ctx.xml.limits);
     true
@@ -467,7 +467,7 @@ fn parse_unprefixed(
     }
     let text = read_item_text(&mut ctx.xml, form);
     if !text.is_empty() {
-        entry.license = Some(text.into());
+        Url::new(text).store_in(&mut entry.license);
     }
     Ok(true)
 }

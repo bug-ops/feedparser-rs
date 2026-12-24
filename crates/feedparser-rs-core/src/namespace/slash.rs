@@ -6,7 +6,7 @@
 ///
 /// - `slash:comments` — integer count of comments on an entry
 /// - `wfw:commentRss` — URL of the entry's comment RSS feed
-use crate::types::Entry;
+use crate::types::{Entry, Url};
 
 /// Slash namespace URI
 pub const SLASH_NAMESPACE: &str = "http://purl.org/rss/1.0/modules/slash/";
@@ -39,7 +39,7 @@ pub fn handle_slash_entry_element(element: &str, text: &str, entry: &mut Entry) 
 /// * `entry` - Entry to update
 pub fn handle_wfw_entry_element(element: &str, text: &str, entry: &mut Entry) {
     if element == "commentRss" || element == "commentrss" {
-        entry.wfw_comment_rss = Some(text.trim().into());
+        Url::new(text.trim()).store_in(&mut entry.wfw_comment_rss);
     }
 }
 

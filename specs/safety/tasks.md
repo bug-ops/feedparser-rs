@@ -85,6 +85,12 @@ related:
 - [x] T039: Keep the text of elements `ammonia` would delete by their SVG or MathML name (FR-022) (#787)
 - [x] T040: Check the URL scheme when a `Url` is constructed (FR-009) (#797)
 
+## Blank URLs, pre-flight skip and block-keeping sanitizing
+
+- [x] T041: A blank URL never replaces a good one; containers kept or replaced whole (FR-009) (#801)
+- [x] T042: Skip the cost pre-flight where nothing can be cloned (FR-005) (#720)
+- [x] T043: `sanitize_feed_keeping_blocks` and `UNWRAPPED_BLOCKS` (FR-023) (#804)
+
 ## See Also
 
 - [[MOC-specs]]

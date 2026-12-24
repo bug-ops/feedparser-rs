@@ -21,7 +21,7 @@ use crate::{
         Email, Entry, EntryField, FeedField, FeedMeta, Image, ItunesCategory, ItunesEntryMeta,
         ItunesFeedMeta, ItunesOwner, Person, Tag, Url, parse_explicit,
     },
-    util::{base_url::BaseUrlContext, text::truncate_to_length, url_scheme::is_unacceptable},
+    util::{base_url::BaseUrlContext, text::truncate_to_length},
 };
 
 const ITUNES_SCHEME: &str = "http://www.itunes.com/";
@@ -31,20 +31,6 @@ type Attrs<'a> = &'a [(Vec<u8>, String)];
 /// The `href` of an `itunes:image`; a blank one must not replace an earlier image.
 fn non_blank_href(attrs: Attrs<'_>) -> Option<&str> {
     find_attribute(attrs, b"href").filter(|href| !href.trim().is_empty())
-}
-
-/// Whether `new`, which the scheme check would blank, would replace a URL it keeps (#796).
-fn would_blank(new: &str, kept: Option<&str>) -> bool {
-    let survives = |url: &str| !url.is_empty() && !is_unacceptable(url);
-    !survives(new) && kept.is_some_and(survives)
-}
-
-/// Stores the href of an `itunes:image`, unless it would blank the URL already stored.
-fn store_image_href(slot: &mut Option<Url>, href: &str, max_length: usize) {
-    let url = truncate_to_length(href, max_length);
-    if !would_blank(&url, slot.as_deref()) {
-        *slot = Some(url.into());
-    }
 }
 
 /// Parses one iTunes element at feed (channel) level.
@@ -71,7 +57,7 @@ pub(super) fn parse_feed_itunes(
         "image" => {
             if let Some(href) = non_blank_href(attrs) {
                 let slot = &mut itunes_feed_meta(feed).image;
-                store_image_href(slot, href, xml.limits.max_attribute_length);
+                Url::new(truncate_to_length(href, xml.limits.max_attribute_length)).store_in(slot);
             }
             if !form.is_empty() {
                 skip_element(xml.reader, xml.buf, xml.limits, *depth)?;
@@ -142,7 +128,7 @@ fn store_feed_itunes_text(
         }
         "type" => meta.podcast_type = Some(text),
         "complete" => meta.complete = Some(text.trim().to_string()),
-        "new-feed-url" => meta.new_feed_url = Some(text.trim().to_string().into()),
+        "new-feed-url" => Url::new(text.trim()).store_in(&mut meta.new_feed_url),
         "block" => meta.block = Some(u8::from(text.trim().eq_ignore_ascii_case("yes"))),
         _ => {}
     }
@@ -381,7 +367,11 @@ pub(super) fn parse_item_itunes(
     } else if local == "image" {
         if let Some(href) = non_blank_href(attrs) {
             let slot = &mut itunes_entry_meta(entry).image;
-            store_image_href(slot, href, ctx.xml.limits.max_attribute_length);
+            Url::new(truncate_to_length(
+                href,
+                ctx.xml.limits.max_attribute_length,
+            ))
+            .store_in(slot);
         }
         if !form.is_empty() {
             skip_element(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, depth)?;
@@ -498,10 +488,10 @@ pub(super) fn apply_itunes_feed_promotions(feed: &mut FeedMeta) {
         feed.set_summary(guessed_construct(s, base));
     }
     // itunes:image href always wins over RSS <image> (#287), unless it would blank it.
-    if let Some(url) = image
-        && !would_blank(&url, feed.image.as_ref().map(|i| i.url.as_str()))
+    if let Some(url) = image.map(Url::new)
+        && url.may_replace(feed.image.as_ref().map(|i| &i.url))
     {
-        feed.image = Some(Image::new(url.into()));
+        feed.image = Some(Image::new(url));
         feed.bases.clear(&FeedField::ImageTitle);
         feed.bases.clear(&FeedField::ImageDescription);
     }

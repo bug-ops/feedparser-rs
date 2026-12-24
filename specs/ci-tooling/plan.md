@@ -45,6 +45,7 @@ The checks are their own test. `actionlint` for workflows.
 | `mise run ci` | Rust stable, nightly rustfmt, 1.100.0 toolchains; tools installed | Exit 0 only if every listed task passed | Concurrent runs in one checkout |
 | `mise run semver` | `BASE_SHA` (default `origin/main`) reachable; `RELEASE_TYPE` default `minor` | Public API checked against the baseline | Shallow clone without the base |
 | `mise run check:node-generated` | `build:node` ran | Fails if `index.js` or `index.d.ts` changed | none |
+| `dependabot-automerge.yml` | `main` ruleset requires `CI Success` | Auto-merge enabled only as FR-008 allows | Ruleset without the required check |
 | `release.yml` publish jobs | Push of a `v*` tag | Publish; skipped for every other event | none |
 
 ## 5. Risks

@@ -50,6 +50,10 @@ related:
 
 - [x] T020: Resolve the RSS 1.0 channel link (FR-010) (#760)
 
+## Blank licence and comment feed values
+
+- [x] T021: Keep good `license` and `wfw:commentRss` values over blank ones (FR-015) (#801)
+
 ## See Also
 
 - [[MOC-specs]]
