@@ -46,6 +46,10 @@ related:
 
 - [x] T019: One rebound-prefix rule at every position (FR-013) (#741)
 
+## Document base and formal checks
+
+- [x] T020: Resolve the RSS 1.0 channel link (FR-010) (#760)
+
 ## See Also
 
 - [[MOC-specs]]

@@ -81,13 +81,28 @@ SHALL split it into `name` and `email`.
 
 ### FR-005
 
-WHEN `resolve_relative_uris` is true THE SYSTEM SHALL resolve relative links against `xml:base`
-(Atom, RSS 1.0) or the channel `link` (RSS 2.0). JSON Feed is not resolved.
+WHEN `resolve_relative_uris` is true THE SYSTEM SHALL resolve relative links against the base in
+effect, per format:
 
-A base whose resolved value is longer than 512 bytes is not adopted: the previous base stays in
-effect, both for resolution and in `TextConstruct.base` and `Content.base`, and relative URLs stay
-unresolved when there is none. `BaseUrlContext::update_base` and `child_with_base` behave the same
-way. `feed.link` keeps the full channel link.
+| Format | Initial base | Declared base | What is resolved |
+|--------|--------------|---------------|------------------|
+| RSS 2.0 | Document base, else the channel `link` | `xml:base` on `rss`, `channel`, `item`, also for byte input | Links, the channel `link` included; a channel `atom:link` stores the resolved `href` (`next_url` too) |
+| RSS 1.0 | Document base | `xml:base` | Links, a relative channel `link` included |
+| Atom | Document base | `xml:base` | Links |
+| JSON Feed | Document base | none | Feed link, `icon`, `logo`, `next_url`, links and author `uri` and avatar; entry link, `external_url`, links, image, enclosures and authors; sets `content[].base` |
+
+The document base exists only for fetched feeds ([[http-fetching/spec]] FR-009). It replaces the
+channel `link` as the base, as in Python `feedparser`. A relative `xml:base` that stays relative is
+ignored. JSON Feed joins only non-empty relative references, keeps absolute ones as written, and
+resolves authors before entries inherit them.
+
+A base is adopted only when its resolved value is a safe http(s) URL of at most 512 bytes: otherwise
+the previous base stays in effect, both for resolution and in `TextConstruct.base` and
+`Content.base`, and relative URLs stay unresolved when there is none. `BaseUrlContext::update_base`
+and `child_with_base` behave the same way, so input without a document base does not report a
+relative or unsafe `xml:base` in `*_detail.base`.
+
+WHEN `resolve_relative_uris` is false THE SYSTEM SHALL keep references as written.
 
 **Priority**: must
 
@@ -240,6 +255,11 @@ workspace-wide.
 - Known residuals of FR-012, typed `text/html` and so losing the bracketed text: closed active names
   (`Vec<Title>`), closed hyphenated names (`Map<K-V>`), unclosed active or absorbing names
   (`x<title`, `i<input`), an `=` before the next `>` (`x<y then z=1`), `I </3 it` (#739).
+- Not resolved: URLs in embedded HTML, RSS `image` and `comments`, the Atom person `uri`, ids and
+  media, iTunes and podcast URLs (#768).
+- The document base of a feed served from another host (a CDN) resolves its relative links to that
+  host, and a token in a private feed URL also appears in resolved fragment-only links and in base
+  fields. Accepted with #760.
 - ISO 8601 week dates (`YYYY-Www-D`) are not parsed; Python feedparser misreads them (assumption, #705).
 
 ## See Also

@@ -47,6 +47,10 @@ related:
 
 (none)
 
+## Document base and formal checks
+
+- [x] T022: Resolve JSON Feed URLs against the document base (FR-018) (#760)
+
 ## See Also
 
 - [[MOC-specs]]

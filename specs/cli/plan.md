@@ -5,9 +5,8 @@ tags:
   - sdd
   - plan
   - cli
-  - planned
 created: 2026-12-23
-status: draft
+status: permanent
 related:
   - "[[cli/spec]]"
   - "[[constitution]]"
@@ -16,7 +15,7 @@ related:
 # Technical Plan: Command Line Tool and Agent Skill
 
 > [!info] References
-> **Spec**: [[cli/spec]] (planned, not implemented)
+> **Spec**: [[cli/spec]]
 
 ## 1. Architecture
 
@@ -50,7 +49,7 @@ crates/feedparser-rs-cli/
   src/text.rs       # plain text, control removal, caps
   src/output.rs     # documents, byte bound
   src/error.rs      # CliError, mapping from FeedError and FetchError
-  tests/cli.rs      # runs the binary through CARGO_BIN_EXE_fprs
+  tests/            # acceptance_cli{,_holdout}.rs run the binary through CARGO_BIN_EXE_fprs
 skills/reading-feeds/SKILL.md
 ```
 
@@ -66,7 +65,7 @@ release process bumps that version too.
 | `.config/mise/config.toml` | None: `lint:*`, `test:*`, `coverage:rust`, `msrv` and `deny` already run over the workspace. There is no root `mise.toml` and no Makefile |
 | `semver` job | None: it checks `feedparser-rs` only, and a binary has no library API |
 | `.github/workflows/release.yml` | Verify and publish the CLI after the core; later, archive jobs feeding `github-release` |
-| `codecov.yml`, `.github/labeler.yml` | Flag and component label for the crate |
+| `codecov.yml`, `.github/labeler.yml` | CLI path in the `rust-core` flag; component label |
 | `deny.toml` | No change expected; confirm with `cargo deny check` and `cargo tree -i ring` |
 | `specs/constitution.md`, `README.md`, `CHANGELOG.md`, `CONTRIBUTING.md` | Fourth crate, installation, entry |
 
@@ -79,7 +78,7 @@ SSRF protection rejects loopback, so the binary cannot be tested against a local
 | Level | Covers |
 |-------|--------|
 | Unit | Mapping of constructed results (304, `ParsedFeed::new()` variants) and of each `FetchError` variant to documents and exit codes; ids; text conversion; caps and the byte bound |
-| Integration (`tests/cli.rs`) | File and stdin paths, usage errors, `blocked_address` with no network, one document on stdout, `fetch` to `show` round trip over fixtures, closed pipe |
+| Integration (`tests/acceptance_cli*.rs`) | File and stdin paths, usage errors, `blocked_address` with no network, one document on stdout, `fetch` to `show` round trip over fixtures, closed pipe |
 | Manual | Live feeds of #759: size, ids, conditional GET |
 
 No new dev-dependency: `std::process::Command` is enough.
@@ -121,11 +120,11 @@ and English documentation apply (NFR-CMP-001).
 | Risk | Mitigation |
 |------|------------|
 | Output contract churn | Pre-1.0, record in `CHANGELOG.md` |
-| Relative links are less useful to an agent | Core follow-up: use the request URL as base, as Python `feedparser` does |
+| Relative links are less useful to an agent | Resolved: fetched feeds have a document base (#760); files and stdin do not |
 | Deeply nested HTML is escaped by the sanitizer and then decoded, so tags appear in `text` | Accepted: it is data, bounded by `--max-chars` |
-| First crates.io publication | [NEEDS CLARIFICATION: manual first publish before trusted publishing] |
+| First crates.io publication | By hand with a token ([[cli/spec]] FR-015) |
 | Archive targets | [NEEDS CLARIFICATION: target list] |
-| Skill distribution | [NEEDS CLARIFICATION: copy, `npx skills add` or plugin] |
+| Skill distribution | Repository file only for now; other channels open |
 
 ## See Also
 

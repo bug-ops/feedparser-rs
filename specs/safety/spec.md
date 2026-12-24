@@ -182,7 +182,8 @@ fixed limits, without `bozo`, whatever `ParserLimits` profile is selected:
 | Base URL | 512 bytes | Previous base stays in effect ([[text-processing/spec]] FR-005) |
 | Feed authors (name, email, URI and avatar; in Atom also `author`) | 2048 bytes in total | No entry inherits authors, `author` or `author_detail`; the feed keeps them |
 
-Entries with their own authors are unaffected. `skipdays` is limited to the seven weekday names
+Entries with their own authors are unaffected. JSON Feed author URLs are resolved first, so the cap
+counts resolved bytes. `skipdays` is limited to the seven weekday names
 ([[core-parsing/spec]] FR-007).
 
 **Priority**: must

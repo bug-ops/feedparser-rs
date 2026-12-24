@@ -30,8 +30,12 @@ Cargo workspace, resolver 3. `fuzz/` is a standalone crate excluded from it.
 | `feedparser-rs` | `crates/feedparser-rs-core` | Parser, types, utilities, HTTP fetcher (feature `http`, on by default) |
 | `feedparser-rs-node` | `crates/feedparser-rs-node` | napi-rs bindings, published to npm as `feedparser-rs` |
 | `feedparser-rs-py` | `crates/feedparser-rs-py` | PyO3 bindings, published to PyPI as `feedparser-rs` |
+| `feedparser-rs-cli` | `crates/feedparser-rs-cli` | `fprs` command line tool, published to crates.io ([[cli/spec]]) |
+| `feedparser-rs-formal-tests` | `crates/feedparser-rs-formal-tests` | Differential tests against the Lean oracle, not published |
 
-All parsing logic lives in the core crate; bindings only convert options and results.
+All parsing logic lives in the core crate; bindings and the CLI only convert options and results.
+
+`formal/` holds the Lean 4 model and proofs of the SSRF rules ([[safety/spec]] FR-019 to FR-021).
 
 ## II. Technology Stack
 
@@ -110,6 +114,10 @@ dependencies while it holds the OIDC grant (#625, #626).
 
 Copilot setup steps run clippy over the whole workspace and save the cargo cache only on `main`
 (#567, #613).
+
+A change to the classifier, the resolver filter or `formal/` passes the proof gate and the
+differential tests; the statements and the model are approved by a maintainer
+([[ci-tooling/spec]] FR-010).
 
 ## VI. Security
 

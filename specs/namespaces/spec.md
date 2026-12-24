@@ -132,8 +132,9 @@ give equal entry fields for equal elements (#714, #697):
 
 ### FR-010
 
-WHEN `resolve_relative_uris` is true THE SYSTEM SHALL resolve RSS 1.0 links against `xml:base`
-(#714).
+WHEN `resolve_relative_uris` is true THE SYSTEM SHALL resolve RSS 1.0 links, a relative channel
+`link` included, against `xml:base` or else the document base ([[text-processing/spec]] FR-005)
+(#714, #760).
 
 **Priority**: should
 

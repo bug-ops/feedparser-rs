@@ -63,9 +63,9 @@ related:
 
 ## SSRF formal verification
 
-- [ ] T032: Formalize FR-019 (L2): model, oracle ops, statements approved by a human, proofs, in `formal/` (#748)
-- [ ] T033: Formalize FR-020 (L2): same artifacts for host names (#748)
-- [ ] T034: Formalize FR-021 (L2): same artifacts for the resolver filter (#748)
+- [x] T032: Formalize FR-019 (L2): model, oracle ops, statements approved by a human, proofs, in `formal/` (#748)
+- [x] T033: Formalize FR-020 (L2): same artifacts for host names (#748)
+- [x] T034: Formalize FR-021 (L2): same artifacts for the resolver filter (#748)
 
 ## See Also
 

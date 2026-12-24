@@ -5,9 +5,8 @@ tags:
   - sdd
   - spec
   - cli
-  - planned
 created: 2026-12-23
-status: draft
+status: permanent
 related:
   - "[[constitution]]"
   - "[[core-parsing/spec]]"
@@ -16,10 +15,6 @@ related:
 ---
 
 # Feature: Command Line Tool and Agent Skill
-
-> [!warning] Planned, not implemented
-> Nothing described here exists in the code. This is the target behaviour for issue #759, not
-> current behaviour.
 
 ## 1. Overview
 
@@ -144,7 +139,7 @@ WHEN `fetch` succeeds THE SYSTEM SHALL write these members, `null` where unknown
 | Member | Content |
 |--------|---------|
 | `ok` | `true` |
-| `title`, `link` | Feed title (plain text, FR-010) and link |
+| `title`, `link` | Feed title (plain text, FR-010) and link (FR-016) |
 | `bozo`, `bozo_exception` | As parsed |
 | `status`, `href`, `etag`, `modified` | HTTP metadata; `null` for files and stdin |
 | `not_modified` | `true` only for status 304 |
@@ -210,7 +205,7 @@ THE SYSTEM SHALL cap every string taken from the feed or the server, and the who
 |-------|-----|--------------|
 | Titles, `bozo_exception` | 300 characters | Cut, ending in `…` |
 | Error `message` | 500 characters | Cut, ending in `…` |
-| `link`, `href` | 2048 bytes | `null` |
+| `link`, `href` | 2048 bytes of the printed form | `null` |
 | `etag` | 1024 bytes | `null` |
 | `modified` | 64 bytes | `null` |
 | `text` | `--max-chars` characters | Cut, `truncated` true |
@@ -231,8 +226,10 @@ THE SYSTEM SHALL emit text as follows:
   `util::sanitize::decode_entities`. `strip_tags` alone joins blocks ("ab") and returns
   `&amp;` and `&lt;`.
 - Runs of blank lines collapse to one. Titles are a single line.
-- C0 and C1 control characters (except newline and tab) and bidirectional overrides are removed
-  from all output strings.
+- C0 and C1 control characters (except newline and tab) are removed from the feed and server
+  strings, as are invisible characters: bidirectional controls, tag characters, zero-width and
+  filler characters, variation selectors. U+200C, U+200D, U+FE0E and U+FE0F are kept, since
+  Persian, Indic scripts and emoji need them. U+2028 and U+2029 become newlines.
 
 The result is text for reading, not HTML: it may contain `<` and must be escaped before it is put
 into markup.
@@ -270,6 +267,10 @@ THE SYSTEM SHALL report a failure as `{"ok": false, "error": {"code", "message",
 
 `FeedError` and `FetchError` are `#[non_exhaustive]`, so both matches need a fallback arm.
 
+WHEN writing stdout fails for a reason other than a closed pipe THE SYSTEM SHALL report it on
+stderr and exit 1; the document may then be missing or cut short. A closed pipe keeps the exit
+status.
+
 **Priority**: must
 
 ### FR-013: Validators are safe to pass back
@@ -301,10 +302,30 @@ without a prompt lets injected text send data out in a query string.
 ### FR-015: Distribution
 
 WHEN the crate is first released THE SYSTEM SHALL be installable with `cargo install
-feedparser-rs-cli`, published after `feedparser-rs` at the workspace version. Prebuilt release
-archives usable by `cargo binstall` follow once the output contract is stable.
+feedparser-rs-cli` at the workspace version. The first crates.io publication is done by hand with a
+token, after the core crate of the same version, because trusted publishing cannot create a crate;
+`release.yml` keeps one publish step for the core and then the CLI. Prebuilt release archives usable
+by `cargo binstall` follow once the output contract is stable.
 
 **Priority**: should
+
+### FR-016: Printed links
+
+THE SYSTEM SHALL print `link` and `href` as follows, after removing the characters of FR-010, tabs,
+newlines and outer spaces:
+
+| Value | Printed as |
+|-------|------------|
+| `http:` or `https:` URL | The parser's spelling (IDN as punycode, a bare host gets a trailing slash), escaped, and only when `http::validate_url` accepts both the URL and the printed string with the same host |
+| Scheme-relative (`//host`) | Checked as `https:` and printed without the scheme |
+| Anything else with a backslash | `null` |
+| Anything else | Escaped as written |
+
+Escaping percent-encodes whitespace, `'`, `"`, `` ` ``, `$`, `\`, U+200C, U+200D, U+FE0E and U+FE0F.
+`null` also stands for an absent or empty value, a web link that is invalid or names a local,
+private or reserved host, and a printed form over 2048 bytes.
+
+**Priority**: must
 
 ## 4. Non-Functional Requirements
 
@@ -348,7 +369,7 @@ and caps are in FR-005, FR-008, FR-009 and FR-012.
 | Status 400 or above, even with a feed in the body | `http_status`; the body is not parsed |
 | `http://127.0.0.1/`, private or metadata address, or a redirect to one | `blocked_address` |
 | Redirects | Followed by the library; `href` is the final URL, `status` the final status, so a permanent redirect is visible only as a changed `href` |
-| Relative links | Resolved only against `xml:base` and what the parser derives from the document; neither the request URL nor a file path is a base, so links can stay relative |
+| Relative links | A URL source gives a document base ([[http-fetching/spec]] FR-009), so links are absolute; files and stdin have none, so links can stay relative |
 | `--limit 0` | Feed metadata and `total_entries`, no entries |
 | stdin for `show` | The caller pipes the same document again |
 | A local file that is not a feed | `nothing_extractable`; its content is not echoed |
@@ -377,12 +398,13 @@ and caps are in FR-005, FR-008, FR-009 and FR-012.
 
 ## 9. Open Items
 
-- [NEEDS CLARIFICATION: how the first crates.io publication of `feedparser-rs-cli` is done.
-  Trusted publishing is configured per existing crate, so the first upload likely needs a manual
-  token publish.]
 - [NEEDS CLARIFICATION: which targets the later prebuilt archives cover.]
-- [NEEDS CLARIFICATION: how users obtain the skill (copy from the repository, `npx skills add`, or
-  a plugin).]
+- Skill distribution: the repository file only for now; other channels (`npx skills add`, a plugin)
+  stay open.
+- Words of adjacent blocks can join in `text` for markup outside the FR-010 list (#769).
+- Schemed links other than `http(s)` are not host-checked (#775), and a scheme-relative link loses an
+  explicit `:443` (#776).
+- The `timeout` code and the exit 1 of a failed write have no end-to-end test (#774).
 
 ## See Also
 
