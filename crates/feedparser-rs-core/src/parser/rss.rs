@@ -11,7 +11,7 @@ use crate::{
         PodcastEntryMeta, PodcastFollow, PodcastFunding, PodcastIntegrity, PodcastLocation,
         PodcastMeta, PodcastPerson, PodcastRemoteItem, PodcastSocialInteract, PodcastSoundbite,
         PodcastTranscript, PodcastTxt, PodcastUpdateFrequency, PodcastValue, PodcastValueRecipient,
-        PodcastValueTimeSplit, Source, Tag, TextConstruct,
+        PodcastValueTimeSplit, Source, Tag,
     },
     util::{
         base_url::BaseUrlContext,
@@ -24,10 +24,11 @@ use quick_xml::events::{BytesStart, Event};
 use super::common::{
     EVENT_BUFFER_CAPACITY, ElementForm, LimitedCollectionExt, MALFORMED_ATTRIBUTES_ERROR,
     admit_or_skip_entry, check_depth, collect_attributes, entry_capacity_hint, extract_namespaces,
-    extract_xml_lang, find_attribute, in_element_scope, inherit_entry_base, inherit_feed_base,
-    init_feed, keeps_earlier_value, open_tag, podcast_feed_meta, push_tag, read_child_event,
-    read_item_prose, read_item_text, read_prose, read_prose_text, read_text, scoped_base,
-    skip_element, skip_to_end_qualified, text_construct_from_content,
+    extract_xml_lang, find_attribute, guessed_prose_construct, in_element_scope,
+    inherit_entry_base, inherit_feed_base, init_feed, keeps_earlier_value, open_tag,
+    podcast_feed_meta, push_tag, read_child_event, read_item_prose, read_item_text, read_prose,
+    read_prose_text, read_text, scoped_base, skip_element, skip_to_end_qualified,
+    text_construct_from_content,
 };
 use super::{
     context::{
@@ -38,6 +39,7 @@ use super::{
     item_ns::{ItemFormat, RssItem, add_last_author, classify, core_name, dispatch_item_namespace},
     itunes::{apply_itunes_entry_promotions, apply_itunes_feed_promotions},
 };
+use crate::types::TypeOrigin;
 
 /// Namespace URIs whose names are core elements of an RSS 2.0 item.
 const RSS2_NAMESPACES: &[&str] = &["http://backend.userland.com/rss2"];
@@ -600,13 +602,8 @@ fn parse_channel_text(ctx: &mut ChannelCtx, tag: &[u8], feed: &mut ParsedFeed) -
             if keeps_earlier_value(text.as_str(), feed.feed.title.as_deref()) {
                 return true;
             }
-            let (value, content_type) = text.typed_guessed();
-            feed.feed.set_title(TextConstruct {
-                value,
-                content_type,
-                language: ctx.lang.map(std::convert::Into::into),
-                base: ctx.base.base().map(String::from),
-            });
+            feed.feed
+                .set_title(guessed_prose_construct(text, ctx.lang, ctx.base.base()));
         }
         b"link" => {
             let link_text = read_text(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits);
@@ -631,13 +628,8 @@ fn parse_channel_text(ctx: &mut ChannelCtx, tag: &[u8], feed: &mut ParsedFeed) -
             if keeps_earlier_value(text.as_str(), feed.feed.subtitle.as_deref()) {
                 return true;
             }
-            let (value, content_type) = text.typed_guessed();
-            feed.feed.set_subtitle(TextConstruct {
-                value,
-                content_type,
-                language: ctx.lang.map(std::convert::Into::into),
-                base: ctx.base.base().map(String::from),
-            });
+            feed.feed
+                .set_subtitle(guessed_prose_construct(text, ctx.lang, ctx.base.base()));
         }
         b"language" => {
             let text = read_text(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits);
@@ -648,13 +640,8 @@ fn parse_channel_text(ctx: &mut ChannelCtx, tag: &[u8], feed: &mut ParsedFeed) -
         b"copyright" => {
             let text = read_prose(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits);
             if !text.as_str().is_empty() {
-                let (value, content_type) = text.typed_guessed();
-                feed.feed.set_rights(TextConstruct {
-                    value,
-                    content_type,
-                    language: ctx.lang.map(std::convert::Into::into),
-                    base: ctx.base.base().map(String::from),
-                });
+                feed.feed
+                    .set_rights(guessed_prose_construct(text, ctx.lang, ctx.base.base()));
             }
         }
         b"generator" => {
@@ -1112,7 +1099,7 @@ pub(super) fn finish_rss_entry(entry: &mut Entry) {
         && let Some(content) = entry.content.first()
     {
         entry.summary = Some(content.value.clone());
-        entry.summary_detail = Some(text_construct_from_content(content));
+        entry.summary_detail = Some(text_construct_from_content(content, TypeOrigin::Guessed));
     }
     // RSS has no native item subtitle, so iTunes is the only source of one.
     apply_itunes_entry_promotions(entry);
@@ -1147,26 +1134,14 @@ fn parse_item_text(ctx: &mut EntryCtx, tag: &[u8], entry: &mut Entry, form: Elem
             if keeps_earlier_value(text.as_str(), entry.title.as_deref()) {
                 return true;
             }
-            let (value, content_type) = text.typed_guessed();
-            entry.set_title(TextConstruct {
-                value,
-                content_type,
-                language: ctx.lang.map(std::convert::Into::into),
-                base: ctx.base.base().map(String::from),
-            });
+            entry.set_title(guessed_prose_construct(text, ctx.lang, ctx.base.base()));
         }
         b"description" => {
             let text = read_item_prose(&mut ctx.xml, form);
             if keeps_earlier_value(text.as_str(), entry.summary.as_deref()) {
                 return true;
             }
-            let (value, content_type) = text.typed_guessed();
-            entry.set_summary(TextConstruct {
-                value,
-                content_type,
-                language: ctx.lang.map(std::convert::Into::into),
-                base: ctx.base.base().map(String::from),
-            });
+            entry.set_summary(guessed_prose_construct(text, ctx.lang, ctx.base.base()));
         }
         b"comments" => {
             let text = read_item_text(&mut ctx.xml, form);

@@ -7,7 +7,7 @@ use super::base_url::BaseUrlContext;
 use super::html_cost::{UrlBudget, within_serializer_budget};
 use crate::ParserLimits;
 use crate::types::{
-    Content, Entry, FeedMeta, FeedVersion, MimeType, ParsedFeed, TextConstruct, TextType,
+    Content, Entry, FeedMeta, MimeType, ParsedFeed, TextConstruct, TextType, TypeOrigin,
 };
 use ammonia::{Builder, UrlRelative, UrlRelativeEvaluate};
 use std::borrow::Cow;
@@ -312,9 +312,15 @@ impl<'a> MarkupScanner<'a> {
         let name_end = self.name_end.seek(self.bytes, start);
         let name = &self.bytes[start..name_end];
         if self.equals.seek(self.bytes, start) < close {
-            // A value cut inside a real tag is truncated HTML. The name is checked first: it
-            // holds no `<`, so the attribute scan behind it runs for one opener only.
-            return if closed || (is_element(name) && names_attribute(&self.bytes[name_end..])) {
+            // A value cut inside a real tag is truncated HTML, so an unclosed one has to name
+            // an element. The name is checked first: without a `<` in it, the attribute scan
+            // behind it runs for one opener only, which keeps the whole scan linear.
+            let is_tag_name = if closed {
+                !name.contains(&b'<')
+            } else {
+                is_element(name)
+            };
+            return if is_tag_name && names_attribute(&self.bytes[name_end..]) {
                 MarkupSignal::Markup
             } else {
                 MarkupSignal::Lookalike
@@ -398,8 +404,8 @@ fn starts_reference(rest: &[u8]) -> bool {
 /// is the only way to cover every call site without duplicating sanitization logic
 /// into each parser.
 ///
-/// Where the format declares no type, text that only looks like markup (`Vec<Title>`) is
-/// escaped instead of stripped. Relative URLs inside HTML are left as written; only parsing
+/// Where the parser guessed the type because the element declares none, text that only looks
+/// like markup (`Vec<Title>`) is escaped instead of stripped. Relative URLs inside HTML are left as written; only parsing
 /// resolves them ([`crate::ParseOptions::resolve_relative_uris`]).
 ///
 /// Fields are matched against Python feedparser's `can_contain_dangerous_markup` set:
@@ -430,7 +436,7 @@ pub(crate) fn sanitize_parsed_feed(
     limits: &ParserLimits,
     urls: UrlResolution,
 ) {
-    let mut sanitizer = Sanitizer::new(limits, urls, HtmlType::of(feed.version));
+    let mut sanitizer = Sanitizer::new(limits, urls);
     sanitizer.feed_meta(&mut feed.feed);
     for entry in &mut feed.entries {
         sanitizer.entry(entry);
@@ -444,36 +450,6 @@ pub(crate) enum UrlResolution {
     Resolve,
     /// Leave them as written.
     Keep,
-}
-
-/// Where the `Html` type of a text construct comes from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum HtmlType {
-    /// The feed declares it.
-    Declared,
-    /// The parser inferred it from the value: RSS declares none.
-    Guessed,
-}
-
-impl HtmlType {
-    const fn of(version: FeedVersion) -> Self {
-        match version {
-            FeedVersion::Rss090
-            | FeedVersion::Rss091Netscape
-            | FeedVersion::Rss091Userland
-            | FeedVersion::Rss092
-            | FeedVersion::Rss093
-            | FeedVersion::Rss094
-            | FeedVersion::RssUnknown
-            | FeedVersion::Rss10
-            | FeedVersion::Rss20 => Self::Guessed,
-            FeedVersion::Atom03
-            | FeedVersion::Atom10
-            | FeedVersion::JsonFeed10
-            | FeedVersion::JsonFeed11
-            | FeedVersion::Unknown => Self::Declared,
-        }
-    }
 }
 
 /// Resolves the relative URLs of one value while ammonia cleans it.
@@ -503,17 +479,15 @@ impl UrlRelativeEvaluate<'_> for EmbeddedUrls {
 struct Sanitizer {
     max_depth: usize,
     urls: UrlResolution,
-    html_type: HtmlType,
     /// Built on the first value with a base; only its URL evaluator changes afterwards.
     resolving: Option<Builder<'static>>,
 }
 
 impl Sanitizer {
-    const fn new(limits: &ParserLimits, urls: UrlResolution, html_type: HtmlType) -> Self {
+    const fn new(limits: &ParserLimits, urls: UrlResolution) -> Self {
         Self {
             max_depth: limits.max_html_nesting_depth,
             urls,
-            html_type,
             resolving: None,
         }
     }
@@ -612,7 +586,7 @@ impl Sanitizer {
 
     /// The sanitized value of a detail that is not plain text.
     fn detail_value(&mut self, detail: &TextConstruct) -> String {
-        if self.html_type == HtmlType::Guessed
+        if detail.origin == TypeOrigin::Guessed
             && detail.content_type == TextType::Html
             && markup_signal(&detail.value) == MarkupSignal::Lookalike
         {
@@ -860,7 +834,7 @@ mod tests {
     use super::*;
 
     fn sanitizer_with(urls: UrlResolution) -> Sanitizer {
-        Sanitizer::new(&ParserLimits::default(), urls, HtmlType::Declared)
+        Sanitizer::new(&ParserLimits::default(), urls)
     }
 
     fn sanitizer() -> Sanitizer {
@@ -1155,6 +1129,7 @@ mod tests {
             content_type: TextType::Html,
             language: None,
             base: None,
+            origin: TypeOrigin::Declared,
         });
         sanitizer().pair(&mut value, &mut detail);
         assert_eq!(value.as_deref(), Some("<i>flat</i>"));

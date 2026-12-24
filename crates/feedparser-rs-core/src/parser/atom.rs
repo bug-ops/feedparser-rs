@@ -10,7 +10,7 @@ use crate::{
     namespace::namespaces,
     types::{
         Content, Enclosure, Entry, FeedVersion, Generator, Link, MimeType, ParsedFeed, Person,
-        Source, Tag, TextConstruct, TextType,
+        Source, Tag, TextConstruct, TextType, TypeOrigin,
     },
     util::{
         base_url::BaseUrlContext,
@@ -635,7 +635,8 @@ fn parse_feed_entry(
                 && let Some(content) = entry.content.first()
             {
                 entry.summary = Some(content.value.clone());
-                entry.summary_detail = Some(text_construct_from_content(content));
+                entry.summary_detail =
+                    Some(text_construct_from_content(content, TypeOrigin::Declared));
             }
             // #278: dc:creator fallback for author
             if entry.author.is_none()
@@ -1132,6 +1133,7 @@ fn parse_text_construct(
         content_type,
         language: effective_lang.filter(|s| !s.is_empty()).map(Into::into),
         base: base_ctx.base().map(ToString::to_string),
+        origin: TypeOrigin::Declared,
     }
 }
 

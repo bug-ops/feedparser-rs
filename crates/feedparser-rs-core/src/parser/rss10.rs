@@ -10,7 +10,7 @@
 use crate::{
     ParseOptions, ParserLimits,
     error::{FeedError, Result},
-    types::{Entry, FeedVersion, Image, Link, ParsedFeed, TextConstruct},
+    types::{Entry, FeedVersion, Image, Link, ParsedFeed},
     util::{
         base_url::BaseUrlContext,
         url_scheme::{SchemeClass, classify as classify_url},
@@ -19,11 +19,11 @@ use crate::{
 use quick_xml::events::{BytesStart, Event};
 
 use super::common::{
-    EVENT_BUFFER_CAPACITY, ElementForm, MALFORMED_ATTRIBUTES_ERROR, Prose, admit_or_skip_entry,
+    EVENT_BUFFER_CAPACITY, ElementForm, MALFORMED_ATTRIBUTES_ERROR, admit_or_skip_entry,
     attribute_value, check_depth, collect_attributes, entry_capacity_hint, extract_namespaces,
-    extract_xml_base, extract_xml_lang, in_element_scope, inherit_entry_base, inherit_feed_base,
-    init_feed, keeps_earlier_value, open_tag, read_child_event, read_prose, read_text, scoped_base,
-    skip_element, skip_to_end_qualified,
+    extract_xml_base, extract_xml_lang, guessed_prose_construct, in_element_scope,
+    inherit_entry_base, inherit_feed_base, init_feed, keeps_earlier_value, open_tag,
+    read_child_event, read_prose, read_text, scoped_base, skip_element, skip_to_end_qualified,
 };
 use super::context::{
     EntryCtx, ImpliedEnds, ItemName, ItemScope, Resync, XmlCtx, XmlReader, parse_with_implied_ends,
@@ -510,15 +510,7 @@ fn parse_channel_standard(
     element: ChannelText,
     feed: &mut ParsedFeed,
 ) {
-    let guessed = |prose: Prose| {
-        let (value, content_type) = prose.typed_guessed();
-        TextConstruct {
-            value,
-            content_type,
-            language: None,
-            base: base.base().map(String::from),
-        }
-    };
+    let guessed = |prose| guessed_prose_construct(prose, None, base.base());
     match element {
         ChannelText::Title => {
             let text = read_prose(ctx.reader, ctx.buf, ctx.limits);
@@ -646,14 +638,9 @@ fn parse_rss10_item_standard(
     name: &str,
     entry: &mut Entry,
 ) {
-    let construct = |prose: Prose| {
-        let (value, content_type) = prose.typed_guessed();
-        TextConstruct {
-            value,
-            content_type,
-            language: ctx.lang.filter(|s| !s.is_empty()).map(Into::into),
-            base: ctx.base.base().map(ToString::to_string),
-        }
+    let construct = |prose| {
+        let lang = ctx.lang.filter(|s| !s.is_empty());
+        guessed_prose_construct(prose, lang, ctx.base.base())
     };
     match name {
         "title" => {

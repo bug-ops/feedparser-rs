@@ -6,6 +6,7 @@ mod podcast;
 mod thread;
 mod version;
 
+pub(crate) use common::TypeOrigin;
 pub use common::{
     Cloud, Content, Email, Enclosure, Generator, Image, Link, MediaContent, MediaCopyright,
     MediaCredit, MediaRating, MediaThumbnail, MimeType, Person, SmallString, Source, Tag,

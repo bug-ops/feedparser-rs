@@ -18,7 +18,9 @@ use crate::{
     ParserLimits,
     error::Result,
     namespace::media_rss,
-    types::{Entry, FeedMeta, MediaCopyright, MediaCredit, Tag, TextConstruct, TextType},
+    types::{
+        Entry, FeedMeta, MediaCopyright, MediaCredit, Tag, TextConstruct, TextType, TypeOrigin,
+    },
 };
 
 /// Parse one `media:*` element at item (RSS) or entry (Atom) level.
@@ -203,6 +205,7 @@ fn store_media_text(
         let mut detail = guessed_construct(text.clone());
         if !is_plain {
             detail.content_type = TextType::Html;
+            detail.origin = TypeOrigin::Declared;
         }
         *fallback = Some(detail.value.clone());
         *fallback_detail = Some(detail);

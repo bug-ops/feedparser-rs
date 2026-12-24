@@ -832,6 +832,17 @@ impl TextType {
     }
 }
 
+/// Where the content type of a [`TextConstruct`] comes from.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum TypeOrigin {
+    /// The feed or the caller declares it.
+    #[default]
+    Declared,
+    /// The parser inferred it from the value, whose element declares none.
+    Guessed,
+}
+
 /// Text construct with metadata
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -845,6 +856,9 @@ pub struct TextConstruct {
     pub language: Option<SmallString>,
     /// Base URL for relative links
     pub base: Option<String>,
+    // Serialized, so that sanitizing a stored feed later still keeps lookalike text.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub(crate) origin: TypeOrigin,
 }
 
 impl TextConstruct {
@@ -856,6 +870,7 @@ impl TextConstruct {
             content_type: TextType::Text,
             language: None,
             base: None,
+            origin: TypeOrigin::Declared,
         }
     }
 
@@ -867,6 +882,7 @@ impl TextConstruct {
             content_type: TextType::Html,
             language: None,
             base: None,
+            origin: TypeOrigin::Declared,
         }
     }
 

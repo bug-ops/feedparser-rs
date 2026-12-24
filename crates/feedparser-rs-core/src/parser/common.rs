@@ -10,7 +10,7 @@ use crate::{
     namespace::georss::{self, GeoLocation, GeoType},
     types::{
         Entry, FeedMeta, FeedVersion, ItunesEntryMeta, ItunesFeedMeta, MediaContent,
-        MediaThumbnail, ParsedFeed, Person, PodcastMeta, Tag, TextConstruct, TextType,
+        MediaThumbnail, ParsedFeed, Person, PodcastMeta, Tag, TextConstruct, TextType, TypeOrigin,
     },
     util::{
         base_url::BaseUrlContext,
@@ -84,10 +84,13 @@ pub fn entry_capacity_hint(data_len: usize, limits: &ParserLimits) -> usize {
 /// `content:encoded`, Atom `<content>`) so the derived summary carries the
 /// content block's declared type instead of losing it. Unlabeled or
 /// unrecognized content types map to `Html` (fail-closed) via
-/// `TextType::from_type_attr`.
+/// `TextType::from_type_attr`; `origin` says whether the format declares it.
 #[inline]
-pub fn text_construct_from_content(content: &crate::types::Content) -> crate::types::TextConstruct {
-    crate::types::TextConstruct {
+pub fn text_construct_from_content(
+    content: &crate::types::Content,
+    origin: TypeOrigin,
+) -> TextConstruct {
+    TextConstruct {
         value: content.value.clone(),
         content_type: content
             .content_type
@@ -95,6 +98,7 @@ pub fn text_construct_from_content(content: &crate::types::Content) -> crate::ty
             .map_or(TextType::Html, TextType::from_type_attr),
         language: content.language.clone(),
         base: content.base.clone(),
+        origin,
     }
 }
 
@@ -1471,12 +1475,22 @@ pub fn read_item_prose(xml: &mut XmlCtx, form: ElementForm) -> Prose {
 
 /// The construct of a value whose element declares no type.
 pub fn guessed_construct(value: String) -> TextConstruct {
-    let (value, content_type) = Prose::Text(value).typed_guessed();
+    guessed_prose_construct(Prose::Text(value), None, None)
+}
+
+/// [`guessed_construct`] for prose read from an element, with what is in effect there.
+pub fn guessed_prose_construct(
+    prose: Prose,
+    language: Option<&str>,
+    base: Option<&str>,
+) -> TextConstruct {
+    let (value, content_type) = prose.typed_guessed();
     TextConstruct {
         value,
         content_type,
-        language: None,
-        base: None,
+        language: language.map(Into::into),
+        base: base.map(String::from),
+        origin: TypeOrigin::Guessed,
     }
 }
 

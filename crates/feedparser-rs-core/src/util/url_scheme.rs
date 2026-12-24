@@ -303,6 +303,7 @@ fn text_construct(construct: &mut TextConstruct) {
         content_type: _,
         language: _,
         base,
+        origin: _,
     } = construct;
     optional(base);
 }
@@ -752,6 +753,7 @@ mod tests {
             content_type: crate::types::TextType::Text,
             language: None,
             base: Some("javascript:b".to_string()),
+            origin: crate::types::TypeOrigin::Declared,
         };
         text_construct(&mut construct);
         assert!(construct.base.is_none_or(|base| base.is_empty()));
