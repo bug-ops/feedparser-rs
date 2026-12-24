@@ -15,7 +15,7 @@ High-performance RSS/Atom/JSON Feed parser written in Rust, with Python and Node
 
 - **Multi-format support** -- RSS 0.9x, 1.0, 2.0 / Atom 0.3, 1.0 / JSON Feed 1.0, 1.1
 - **Tolerant parsing** -- Handles malformed feeds gracefully with the `bozo` flag pattern, propagated at both feed and entry level; recovers items after a bare `&`, an unclosed element or truncated JSON Feed
-- **HTML sanitization** -- values typed as HTML or XHTML are sanitized by default to strip dangerous markup (`text/plain` values are returned raw, so escape them before rendering); unacceptable URL schemes are blanked
+- **HTML sanitization** -- values typed as HTML or XHTML are sanitized by default to strip dangerous markup, keeping RSS text that only looks like markup as escaped text (`text/plain` values are returned raw, so escape them before rendering); unacceptable URL schemes are blanked
 - **HTTP fetching** -- Built-in URL fetching with compression (gzip, deflate, brotli) and conditional GET (ETag/Last-Modified)
 - **Podcast support** -- iTunes and Podcast 2.0 namespace extensions, including `podcast:value`/`valueTimeSplit` (feed- and item-level), `podcast:chat`, and `podcast:podping`
 - **JSON Feed extension objects** -- generic capture of spec-sanctioned underscore-prefixed custom objects (e.g. `_cast`) at feed- and item-level and on authors, attachments and hubs, exposed as `json_extensions`

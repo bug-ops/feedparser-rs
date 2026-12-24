@@ -3,7 +3,7 @@
 //! This module eliminates code duplication by providing shared functionality
 //! for XML parsing operations used by both feed formats.
 
-use super::context::{XmlCtx, XmlReader};
+use super::context::{EntryCtx, XmlCtx, XmlReader};
 use crate::{
     ParserLimits,
     error::{FeedError, Result},
@@ -12,7 +12,11 @@ use crate::{
         Entry, FeedMeta, FeedVersion, ItunesEntryMeta, ItunesFeedMeta, MediaContent,
         MediaThumbnail, ParsedFeed, Person, PodcastMeta, Tag, TextConstruct, TextType,
     },
-    util::{sanitize::has_markup_signal, text::truncate_to_length},
+    util::{
+        base_url::BaseUrlContext,
+        sanitize::{MarkupSignal, markup_signal},
+        text::truncate_to_length,
+    },
 };
 use quick_xml::events::{BytesRef, BytesStart, BytesText, Event, attributes::Attribute};
 use std::{borrow::Cow, ops::Range};
@@ -234,6 +238,37 @@ pub fn extract_xml_base(
         .map(|attr| attribute_value(&attr).into_owned())
 }
 
+/// The context under `element`'s `xml:base`.
+pub(super) fn scoped_base<'a>(
+    base: &'a BaseUrlContext,
+    element: &BytesStart<'_>,
+    max_attribute_length: usize,
+) -> Cow<'a, BaseUrlContext> {
+    extract_xml_base(element, max_attribute_length)
+        .map(|xml_base| base.child_with_base(&xml_base))
+        .map_or(Cow::Borrowed(base), Cow::Owned)
+}
+
+/// Runs `read` with the base in effect inside `element`, a child of an item or entry.
+///
+/// This is where the child's own `xml:base` applies: its handlers only use `ctx.base`.
+pub(super) fn in_element_scope<T>(
+    ctx: &mut EntryCtx,
+    element: &BytesStart<'_>,
+    read: impl FnOnce(&mut EntryCtx) -> T,
+) -> T {
+    let base = scoped_base(ctx.base, element, ctx.xml.limits.max_attribute_length);
+    let mut child = EntryCtx {
+        xml: ctx.xml.reborrow(),
+        base: &base,
+        lang: ctx.lang,
+        bozo_reason: ctx.bozo_reason,
+    };
+    let result = read(&mut child);
+    ctx.bozo_reason = child.bozo_reason;
+    result
+}
+
 /// Extract xml:lang attribute from element
 ///
 /// Returns the language code if xml:lang or lang attribute exists.
@@ -387,10 +422,10 @@ impl Prose {
     /// The value with a type guessed for a field that declares none: text without
     /// markup is plain text, markup in a string is HTML, child elements are XHTML.
     pub fn typed_guessed(self) -> (String, TextType) {
-        let declared = if has_markup_signal(self.as_str()) {
-            TextType::Html
-        } else {
+        let declared = if markup_signal(self.as_str()) == MarkupSignal::Plain {
             TextType::Text
+        } else {
+            TextType::Html
         };
         self.typed(declared)
     }
@@ -1442,6 +1477,48 @@ pub fn guessed_construct(value: String) -> TextConstruct {
         content_type,
         language: None,
         base: None,
+    }
+}
+
+/// Gives `base` to the channel's text constructs that record none, such as an iTunes or
+/// Dublin Core fallback, so that relative URLs in their HTML can be resolved.
+pub fn inherit_feed_base(meta: &mut FeedMeta, base: Option<&str>) {
+    inherit_base(
+        [
+            &mut meta.title_detail,
+            &mut meta.subtitle_detail,
+            &mut meta.summary_detail,
+            &mut meta.rights_detail,
+        ],
+        base,
+    );
+}
+
+/// [`inherit_feed_base`] for the text constructs and content blocks of an entry.
+pub fn inherit_entry_base(entry: &mut Entry, base: Option<&str>) {
+    inherit_base(
+        [
+            &mut entry.title_detail,
+            &mut entry.subtitle_detail,
+            &mut entry.summary_detail,
+            &mut entry.rights_detail,
+        ],
+        base,
+    );
+    let Some(base) = base else {
+        return;
+    };
+    for content in &mut entry.content {
+        content.base.get_or_insert_with(|| base.to_string());
+    }
+}
+
+fn inherit_base(details: [&mut Option<TextConstruct>; 4], base: Option<&str>) {
+    let Some(base) = base else {
+        return;
+    };
+    for detail in details.into_iter().flatten() {
+        detail.base.get_or_insert_with(|| base.to_string());
     }
 }
 

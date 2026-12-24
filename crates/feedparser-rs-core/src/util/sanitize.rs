@@ -3,10 +3,14 @@
 //! This module provides functions for sanitizing HTML content to prevent XSS attacks
 //! while preserving safe formatting.
 
-use super::html_cost::within_serializer_budget;
+use super::base_url::BaseUrlContext;
+use super::html_cost::{UrlBudget, within_serializer_budget};
 use crate::ParserLimits;
-use crate::types::{Content, Entry, FeedMeta, MimeType, ParsedFeed, TextConstruct, TextType};
-use ammonia::Builder;
+use crate::types::{
+    Content, Entry, FeedMeta, FeedVersion, MimeType, ParsedFeed, TextConstruct, TextType,
+};
+use ammonia::{Builder, UrlRelative, UrlRelativeEvaluate};
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::sync::LazyLock;
 
@@ -74,7 +78,9 @@ pub(super) const LINK_REL: &str = "nofollow noopener noreferrer";
 /// `HashSet`s and `Builder` on every call was measured to cost ~12x on a typical
 /// feed once `sanitize_feed` started calling this function dozens of times per
 /// entry instead of zero (#438) — building it once amortizes that cost to nothing.
-static SAFE_HTML_BUILDER: LazyLock<Builder<'static>> = LazyLock::new(|| {
+static SAFE_HTML_BUILDER: LazyLock<Builder<'static>> = LazyLock::new(safe_html_builder);
+
+fn safe_html_builder() -> Builder<'static> {
     let safe_tags: HashSet<&'static str> = SAFE_TAGS.iter().copied().collect();
 
     let safe_attrs: HashSet<&'static str> = ["alt", "cite", "class", "href", "id", "src", "title"]
@@ -90,7 +96,7 @@ static SAFE_HTML_BUILDER: LazyLock<Builder<'static>> = LazyLock::new(|| {
         .link_rel(Some(LINK_REL))
         .url_schemes(safe_url_schemes);
     builder
-});
+}
 
 /// Configuration of [`strip_tags`]: no tag survives.
 static TEXT_ONLY_BUILDER: LazyLock<Builder<'static>> = LazyLock::new(|| {
@@ -194,25 +200,42 @@ const ABSORBING_ELEMENTS: &[&str] = &[
 /// Line and section breaks that feeds write without a closing tag; their opener is markup.
 const BREAK_ELEMENTS: &[&str] = &["br", "hr", "wbr"];
 
-/// Whether `value` holds markup or a character reference, which tells markup apart from
-/// plain text in formats that do not declare a type (#694, #716).
+/// How much a value of undeclared type reads like markup, in increasing order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum MarkupSignal {
+    /// Plain text, left as it is.
+    Plain,
+    /// Prose that only looks like markup, such as `if x<y` or `Vec<Title>`: escaped, so that
+    /// nothing is lost (#739).
+    Lookalike,
+    /// Markup or a character reference: sanitized.
+    Markup,
+}
+
+/// What `value` holds, which tells markup apart from plain text in formats that do not
+/// declare a type (#694, #716).
 ///
-/// A value without this signal is left unsanitized. It is not HTML-inert, so consumers
+/// A [`MarkupSignal::Plain`] value is left unsanitized. It is not HTML-inert, so consumers
 /// still have to escape it, but inserted unescaped into element content it cannot supply an
 /// attribute value, switch the tokenizer state, hold an unclosed opener of an
 /// [`ABSORBING_ELEMENTS`] element, or emit an end tag, comment or doctype reaching past
 /// itself. It can leave elements open: a closed `<form>` or `<table>` without attributes is
 /// plain, as in Python feedparser. O(n), no allocation.
-pub(crate) fn has_markup_signal(value: &str) -> bool {
+pub(crate) fn markup_signal(value: &str) -> MarkupSignal {
     let bytes = value.as_bytes();
     let mut scanner = MarkupScanner::new(bytes);
-    value.match_indices(['<', '&']).any(|(at, found)| {
+    let mut signal = MarkupSignal::Plain;
+    for (at, found) in value.match_indices(['<', '&']) {
         if found == "<" {
-            scanner.opens_markup(at + 1)
-        } else {
-            starts_reference(&bytes[at + 1..])
+            signal = signal.max(scanner.opener(at + 1));
+        } else if starts_reference(&bytes[at + 1..]) {
+            signal = MarkupSignal::Markup;
         }
-    })
+        if signal == MarkupSignal::Markup {
+            break;
+        }
+    }
+    signal
 }
 
 /// Position of the next byte of one class. Queries must not go backwards, which keeps all
@@ -270,41 +293,86 @@ impl<'a> MarkupScanner<'a> {
         self.close.seek(self.bytes, from) == self.bytes.len()
     }
 
-    /// Whether the `<` just before `start` opens markup.
-    fn opens_markup(&mut self, start: usize) -> bool {
+    /// What the `<` just before `start` opens.
+    fn opener(&mut self, start: usize) -> MarkupSignal {
         match self.bytes.get(start..).unwrap_or_default() {
-            [b'!', ..] => true,
-            [b'/', b'>', ..] => false,
-            [b'/', first, ..] if first.is_ascii_alphabetic() => true,
+            [b'!', ..] => MarkupSignal::Markup,
+            [b'/', b'>', ..] => MarkupSignal::Plain,
+            [b'/', first, ..] if first.is_ascii_alphabetic() => MarkupSignal::Markup,
             // A closed bogus comment only holds text of the value itself.
-            [b'?' | b'/', ..] => self.unclosed(start),
-            [first, ..] if first.is_ascii_alphabetic() => self.start_tag_is_markup(start),
-            _ => false,
+            [b'?' | b'/', ..] if self.unclosed(start) => MarkupSignal::Lookalike,
+            [first, ..] if first.is_ascii_alphabetic() => self.start_tag(start),
+            _ => MarkupSignal::Plain,
         }
     }
 
-    fn start_tag_is_markup(&mut self, start: usize) -> bool {
+    fn start_tag(&mut self, start: usize) -> MarkupSignal {
         let close = self.close.seek(self.bytes, start);
-        if self.equals.seek(self.bytes, start) < close {
-            return true;
-        }
         let closed = close < self.bytes.len();
         let name_end = self.name_end.seek(self.bytes, start);
+        let name = &self.bytes[start..name_end];
+        if self.equals.seek(self.bytes, start) < close {
+            // A value cut inside a real tag is truncated HTML. The name is checked first: it
+            // holds no `<`, so the attribute scan behind it runs for one opener only.
+            return if closed || (is_element(name) && names_attribute(&self.bytes[name_end..])) {
+                MarkupSignal::Markup
+            } else {
+                MarkupSignal::Lookalike
+            };
+        }
         // `<jane@my-company.com>` is an address, not a custom element.
-        if closed
+        let custom_element = closed
             && self.hyphen.seek(self.bytes, start) < name_end
-            && self.at_sign.seek(self.bytes, start) >= name_end
+            && self.at_sign.seek(self.bytes, start) >= name_end;
+        // Only lowercase `p`: `Pin<P>` is a generic.
+        if closed && (name == b"p" || contains_name_ci(BREAK_ELEMENTS, name)) {
+            MarkupSignal::Markup
+        } else if custom_element
+            || contains_name_ci(ACTIVE_ELEMENTS, name)
+            || (!closed && contains_name_ci(ABSORBING_ELEMENTS, name))
         {
+            MarkupSignal::Lookalike
+        } else {
+            MarkupSignal::Plain
+        }
+    }
+}
+
+/// Whether `name` is an element that sanitizing keeps or has to remove.
+fn is_element(name: &[u8]) -> bool {
+    [SAFE_TAGS, ACTIVE_ELEMENTS, ABSORBING_ELEMENTS]
+        .iter()
+        .any(|names| contains_name_ci(names, name))
+}
+
+/// Whether `rest`, the bytes after an element name, goes on with attributes up to an `=`.
+///
+/// Prose such as `<b and c = d` reads the same after a valueless attribute or a spaced `=`,
+/// so the value then has to be quoted.
+fn names_attribute(mut rest: &[u8]) -> bool {
+    let mut valueless = false;
+    loop {
+        let separators = rest
+            .iter()
+            .take_while(|b| b.is_ascii_whitespace() || **b == b'/')
+            .count();
+        rest = &rest[separators..];
+        let len = rest
+            .iter()
+            .take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b':' | b'_'))
+            .count();
+        if len == 0 {
+            return false;
+        }
+        let after = &rest[len..];
+        if !valueless && after.first() == Some(&b'=') {
             return true;
         }
-        let name = &self.bytes[start..name_end];
-        contains_name_ci(ACTIVE_ELEMENTS, name)
-            || if closed {
-                // Only lowercase `p`: `Pin<P>` is a generic.
-                name == b"p" || contains_name_ci(BREAK_ELEMENTS, name)
-            } else {
-                contains_name_ci(ABSORBING_ELEMENTS, name)
-            }
+        rest = after.trim_ascii_start();
+        if let Some(value) = rest.strip_prefix(b"=") {
+            return matches!(value.trim_ascii_start(), [b'"' | b'\'', ..]);
+        }
+        valueless = true;
     }
 }
 
@@ -330,6 +398,10 @@ fn starts_reference(rest: &[u8]) -> bool {
 /// is the only way to cover every call site without duplicating sanitization logic
 /// into each parser.
 ///
+/// Where the format declares no type, text that only looks like markup (`Vec<Title>`) is
+/// escaped instead of stripped. Relative URLs inside HTML are left as written; only parsing
+/// resolves them ([`crate::ParseOptions::resolve_relative_uris`]).
+///
 /// Fields are matched against Python feedparser's `can_contain_dangerous_markup` set:
 /// `Tag.term`/`label`, `Person.name`, `Enclosure.title`, `comments`,
 /// `slash_hit_parade`, `Generator.name`, and podcast free-text fields are
@@ -349,119 +421,232 @@ fn starts_reference(rest: &[u8]) -> bool {
 /// assert!(!feed.entries[0].summary.as_deref().unwrap_or("").contains("<script>"));
 /// ```
 pub fn sanitize_feed(feed: &mut ParsedFeed, limits: &ParserLimits) {
-    sanitize_feed_meta(&mut feed.feed, limits);
-    for entry in &mut feed.entries {
-        sanitize_entry(entry, limits);
-    }
+    sanitize_parsed_feed(feed, limits, UrlResolution::Keep);
 }
 
-/// Sanitize the HTML-bearing fields of `FeedMeta`.
-fn sanitize_feed_meta(meta: &mut FeedMeta, limits: &ParserLimits) {
-    sanitize_pair(&mut meta.title, &mut meta.title_detail, limits);
-    sanitize_pair(&mut meta.subtitle, &mut meta.subtitle_detail, limits);
-    sanitize_pair(&mut meta.summary, &mut meta.summary_detail, limits);
-    sanitize_pair(&mut meta.rights, &mut meta.rights_detail, limits);
-    sanitize_if_markup(&mut meta.dc_rights, limits);
-
-    if let Some(image) = &mut meta.image {
-        sanitize_if_markup(&mut image.title, limits);
-        sanitize_if_markup(&mut image.description, limits);
-    }
-    if let Some(textinput) = &mut meta.textinput {
-        sanitize_if_markup(&mut textinput.title, limits);
-        sanitize_if_markup(&mut textinput.description, limits);
-    }
-    if let Some(itunes) = &mut meta.itunes {
-        sanitize_if_markup(&mut itunes.subtitle, limits);
-        sanitize_if_markup(&mut itunes.summary, limits);
-    }
-}
-
-/// Sanitize the HTML-bearing fields of `Entry`.
-fn sanitize_entry(entry: &mut Entry, limits: &ParserLimits) {
-    sanitize_pair(&mut entry.title, &mut entry.title_detail, limits);
-    sanitize_pair(&mut entry.subtitle, &mut entry.subtitle_detail, limits);
-    sanitize_pair(&mut entry.summary, &mut entry.summary_detail, limits);
-    sanitize_pair(&mut entry.rights, &mut entry.rights_detail, limits);
-    sanitize_if_markup(&mut entry.dc_rights, limits);
-    sanitize_if_markup(&mut entry.media_title, limits);
-    sanitize_if_markup(&mut entry.media_description, limits);
-
-    for content in &mut entry.content {
-        sanitize_content(content, limits);
-    }
-
-    if let Some(source) = &mut entry.source {
-        sanitize_if_markup(&mut source.title, limits);
-        sanitize_if_markup(&mut source.rights, limits);
-    }
-    if let Some(itunes) = &mut entry.itunes {
-        sanitize_if_markup(&mut itunes.title, limits);
-        sanitize_if_markup(&mut itunes.subtitle, limits);
-        sanitize_if_markup(&mut itunes.summary, limits);
-    }
-}
-
-/// Sanitize a flat/detail field pair, fail-closed on the detail's declared type.
-///
-/// Only a `TextType::Text` detail skips sanitization, and the flat value skips it only
-/// while it equals that detail: another source may have filled it. A missing detail
-/// (`None`) is treated the same as `Html`/`Xhtml`: the parser could not establish
-/// that the value is safe plain text, so it must not be trusted by default.
-fn sanitize_pair(
-    value: &mut Option<String>,
-    detail: &mut Option<TextConstruct>,
+/// [`sanitize_feed`] as parsing runs it, with a say on relative URLs inside HTML.
+pub(crate) fn sanitize_parsed_feed(
+    feed: &mut ParsedFeed,
     limits: &ParserLimits,
+    urls: UrlResolution,
 ) {
-    if let Some(detail) = detail
-        && detail.content_type == TextType::Text
-        && value.as_deref() == Some(detail.value.as_str())
-    {
-        return;
+    let mut sanitizer = Sanitizer::new(limits, urls, HtmlType::of(feed.version));
+    sanitizer.feed_meta(&mut feed.feed);
+    for entry in &mut feed.entries {
+        sanitizer.entry(entry);
     }
-    let mirrors_detail = value.as_deref() == detail.as_ref().map(|d| d.value.as_str());
-    sanitize_opt(value, limits);
-    if let Some(detail) = detail
-        && detail.content_type != TextType::Text
-    {
-        // The flat value usually repeats the detail: parse it once.
-        match value {
-            Some(clean) if mirrors_detail => detail.value.clone_from(clean),
-            _ => detail.value = sanitize_html_bounded(&detail.value, limits.max_html_nesting_depth),
+}
+
+/// Whether relative URLs inside HTML are joined to the base of the value holding them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum UrlResolution {
+    /// Join them.
+    Resolve,
+    /// Leave them as written.
+    Keep,
+}
+
+/// Where the `Html` type of a text construct comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HtmlType {
+    /// The feed declares it.
+    Declared,
+    /// The parser inferred it from the value: RSS declares none.
+    Guessed,
+}
+
+impl HtmlType {
+    const fn of(version: FeedVersion) -> Self {
+        match version {
+            FeedVersion::Rss090
+            | FeedVersion::Rss091Netscape
+            | FeedVersion::Rss091Userland
+            | FeedVersion::Rss092
+            | FeedVersion::Rss093
+            | FeedVersion::Rss094
+            | FeedVersion::RssUnknown
+            | FeedVersion::Rss10
+            | FeedVersion::Rss20 => Self::Guessed,
+            FeedVersion::Atom03
+            | FeedVersion::Atom10
+            | FeedVersion::JsonFeed10
+            | FeedVersion::JsonFeed11
+            | FeedVersion::Unknown => Self::Declared,
         }
     }
 }
 
-/// Sanitize a `Content` block, fail-closed on its declared MIME type.
-///
-/// Only an explicit `text/plain` type skips sanitization; a missing or
-/// unrecognized type (including `text/html`, `application/xhtml+xml`, and
-/// anything else) is sanitized.
-fn sanitize_content(content: &mut Content, limits: &ParserLimits) {
-    if content
-        .content_type
-        .as_deref()
-        .is_some_and(|t| t.eq_ignore_ascii_case(MimeType::TEXT_PLAIN))
-    {
-        return;
-    }
-    content.value = sanitize_html_bounded(&content.value, limits.max_html_nesting_depth);
+/// Resolves the relative URLs of one value while ammonia cleans it.
+struct EmbeddedUrls {
+    base: BaseUrlContext,
+    budget: UrlBudget,
 }
 
-/// Sanitize a plain string field that carries no type metadata.
-///
-/// These fields (`dc_rights`, `image.title`, iTunes free text, etc.) have no
-/// signal to indicate they are markup-free, so they are always sanitized.
-fn sanitize_opt(value: &mut Option<String>, limits: &ParserLimits) {
-    if let Some(v) = value {
-        *v = sanitize_html_bounded(v, limits.max_html_nesting_depth);
+impl UrlRelativeEvaluate<'_> for EmbeddedUrls {
+    fn evaluate<'url>(&self, url: &'url str) -> Option<Cow<'url, str>> {
+        // A fragment points into the value itself, and joining it would copy the base's query,
+        // possibly a private token, into the HTML.
+        let fragment = url.trim_start_matches(|c| c <= ' ').starts_with('#');
+        if fragment || self.budget.is_spent() {
+            return Some(Cow::Borrowed(url));
+        }
+        // Ammonia has filtered schemes already, so a resolved URL must be a web one.
+        let resolved = self.base.resolve_reference(url).filter(|resolved| {
+            (resolved.starts_with("http:") || resolved.starts_with("https:"))
+                && self.budget.admits(resolved)
+        });
+        Some(resolved.map_or(Cow::Borrowed(url), Cow::Owned))
     }
 }
 
-/// Sanitizes a field that has no type metadata and is plain text unless it shows markup.
-fn sanitize_if_markup(value: &mut Option<String>, limits: &ParserLimits) {
-    if value.as_deref().is_some_and(has_markup_signal) {
-        sanitize_opt(value, limits);
+/// The sanitizer of one feed.
+struct Sanitizer {
+    max_depth: usize,
+    urls: UrlResolution,
+    html_type: HtmlType,
+    /// Built on the first value with a base; only its URL evaluator changes afterwards.
+    resolving: Option<Builder<'static>>,
+}
+
+impl Sanitizer {
+    const fn new(limits: &ParserLimits, urls: UrlResolution, html_type: HtmlType) -> Self {
+        Self {
+            max_depth: limits.max_html_nesting_depth,
+            urls,
+            html_type,
+            resolving: None,
+        }
+    }
+
+    fn clean(&mut self, input: &str, base: Option<&str>) -> String {
+        // A URL attribute needs a `=`.
+        let base = base.filter(|_| self.urls == UrlResolution::Resolve && input.contains('='));
+        let Some(base) = base else {
+            return sanitize_html_bounded(input, self.max_depth);
+        };
+        let builder = self.resolving.get_or_insert_with(safe_html_builder);
+        builder.url_relative(UrlRelative::Custom(Box::new(EmbeddedUrls {
+            base: BaseUrlContext::with_base(base),
+            budget: UrlBudget::new(input),
+        })));
+        clean_bounded(builder, input, self.max_depth)
+    }
+
+    /// Sanitize the HTML-bearing fields of `FeedMeta`.
+    fn feed_meta(&mut self, meta: &mut FeedMeta) {
+        self.pair(&mut meta.title, &mut meta.title_detail);
+        self.pair(&mut meta.subtitle, &mut meta.subtitle_detail);
+        self.pair(&mut meta.summary, &mut meta.summary_detail);
+        self.pair(&mut meta.rights, &mut meta.rights_detail);
+        self.if_markup(&mut meta.dc_rights, None);
+
+        if let Some(image) = &mut meta.image {
+            self.if_markup(&mut image.title, None);
+            self.if_markup(&mut image.description, None);
+        }
+        if let Some(textinput) = &mut meta.textinput {
+            self.if_markup(&mut textinput.title, None);
+            self.if_markup(&mut textinput.description, None);
+        }
+        if let Some(itunes) = &mut meta.itunes {
+            self.if_markup(&mut itunes.subtitle, None);
+            self.if_markup(&mut itunes.summary, None);
+        }
+    }
+
+    /// Sanitize the HTML-bearing fields of `Entry`.
+    fn entry(&mut self, entry: &mut Entry) {
+        self.pair(&mut entry.title, &mut entry.title_detail);
+        self.pair(&mut entry.subtitle, &mut entry.subtitle_detail);
+        self.pair(&mut entry.summary, &mut entry.summary_detail);
+        self.pair(&mut entry.rights, &mut entry.rights_detail);
+        self.if_markup(&mut entry.dc_rights, None);
+        self.if_markup(&mut entry.media_title, None);
+        self.if_markup(&mut entry.media_description, None);
+
+        for content in &mut entry.content {
+            self.content(content);
+        }
+
+        if let Some(source) = &mut entry.source {
+            self.if_markup(&mut source.title, source.base.as_deref());
+            self.if_markup(&mut source.rights, source.base.as_deref());
+        }
+        if let Some(itunes) = &mut entry.itunes {
+            self.if_markup(&mut itunes.title, None);
+            self.if_markup(&mut itunes.subtitle, None);
+            self.if_markup(&mut itunes.summary, None);
+        }
+    }
+
+    /// Sanitize a flat/detail field pair, fail-closed on the detail's declared type.
+    ///
+    /// Only a `TextType::Text` detail skips sanitization, and the flat value skips it only
+    /// while it equals that detail: another source may have filled it. A missing detail
+    /// (`None`) is treated the same as `Html`/`Xhtml`: the parser could not establish
+    /// that the value is safe plain text, so it must not be trusted by default.
+    fn pair(&mut self, value: &mut Option<String>, detail: &mut Option<TextConstruct>) {
+        let mirrors_detail = value.as_deref() == detail.as_ref().map(|d| d.value.as_str());
+        if let Some(detail) = detail {
+            if detail.content_type != TextType::Text {
+                detail.value = self.detail_value(detail);
+                // The flat value usually repeats the detail: parse it once.
+                if mirrors_detail {
+                    if let Some(value) = value {
+                        value.clone_from(&detail.value);
+                    }
+                    return;
+                }
+            } else if mirrors_detail {
+                return;
+            }
+        }
+        let base = detail
+            .as_ref()
+            .filter(|_| mirrors_detail)
+            .and_then(|d| d.base.as_deref());
+        if let Some(value) = value {
+            *value = self.clean(value, base);
+        }
+    }
+
+    /// The sanitized value of a detail that is not plain text.
+    fn detail_value(&mut self, detail: &TextConstruct) -> String {
+        if self.html_type == HtmlType::Guessed
+            && detail.content_type == TextType::Html
+            && markup_signal(&detail.value) == MarkupSignal::Lookalike
+        {
+            return html_escape::encode_text(&detail.value).into_owned();
+        }
+        self.clean(&detail.value, detail.base.as_deref())
+    }
+
+    /// Sanitize a `Content` block, fail-closed on its declared MIME type.
+    ///
+    /// Only an explicit `text/plain` type skips sanitization; a missing or
+    /// unrecognized type (including `text/html`, `application/xhtml+xml`, and
+    /// anything else) is sanitized.
+    fn content(&mut self, content: &mut Content) {
+        if content
+            .content_type
+            .as_deref()
+            .is_some_and(|t| t.eq_ignore_ascii_case(MimeType::TEXT_PLAIN))
+        {
+            return;
+        }
+        content.value = self.clean(&content.value, content.base.as_deref());
+    }
+
+    /// Treats a field that has no type metadata, which is plain text unless it shows markup.
+    fn if_markup(&mut self, value: &mut Option<String>, base: Option<&str>) {
+        let Some(value) = value else {
+            return;
+        };
+        match markup_signal(value) {
+            MarkupSignal::Markup => *value = self.clean(value, base),
+            MarkupSignal::Lookalike => *value = html_escape::encode_text(value).into_owned(),
+            MarkupSignal::Plain => {}
+        }
     }
 }
 
@@ -674,11 +859,109 @@ fn escape_html_plain(input: &str) -> String {
 mod tests {
     use super::*;
 
+    fn sanitizer_with(urls: UrlResolution) -> Sanitizer {
+        Sanitizer::new(&ParserLimits::default(), urls, HtmlType::Declared)
+    }
+
+    fn sanitizer() -> Sanitizer {
+        sanitizer_with(UrlResolution::Keep)
+    }
+
+    fn has_markup_signal(value: &str) -> bool {
+        markup_signal(value) != MarkupSignal::Plain
+    }
+
+    #[test]
+    fn embedded_urls_are_not_joined_to_a_base_that_is_not_a_web_one() {
+        let input = "<a href=\"p\">a</a><img src=\"i.png\">";
+        for base in [
+            "ssh://example.com/d/",
+            "ftp://example.com/d/",
+            "mailto:a@example.com",
+        ] {
+            let clean = sanitizer_with(UrlResolution::Resolve).clean(input, Some(base));
+            assert!(clean.contains("href=\"p\""), "{base}: {clean}");
+            assert!(clean.contains("src=\"i.png\""), "{base}: {clean}");
+        }
+    }
+
+    #[test]
+    fn embedded_fragments_are_kept_so_the_base_query_is_not_copied() {
+        let input = "<a href=\"#fn1\">1</a><a href=\" #fn2\">2</a><a href=\"p#z\">p</a>";
+        let base = Some("http://example.com/feed?auth=SECRET");
+        let clean = sanitizer_with(UrlResolution::Resolve).clean(input, base);
+        assert!(clean.contains("href=\"#fn1\""), "{clean}");
+        assert!(clean.contains("href=\" #fn2\""), "{clean}");
+        assert!(clean.contains("href=\"http://example.com/p#z\""), "{clean}");
+        assert!(!clean.contains("SECRET"), "{clean}");
+    }
+
+    #[test]
+    fn embedded_references_emptied_by_the_url_parser_are_not_joined_to_the_base() {
+        let base = Some("http://example.com/feed?auth=SECRET");
+        for href in ["", " ", "&#1;", "&#9;&#10;", "&#13; &#31;", "&#1;#fn"] {
+            let input = format!("<a href=\"{href}\">a</a>");
+            let clean = sanitizer_with(UrlResolution::Resolve).clean(&input, base);
+            assert!(!clean.contains("SECRET"), "{href:?}: {clean}");
+        }
+    }
+
+    #[test]
+    fn markup_signal_reads_past_valueless_attributes_and_spaces_to_a_quoted_value() {
+        for value in [
+            "text <iframe allowfullscreen src=\"http://x",
+            "text <img src = \"x",
+            "text <img src =\"x",
+            "text <iframe async defer\n src = 'x",
+            "text <video controls / poster = \"x",
+        ] {
+            assert_eq!(markup_signal(value), MarkupSignal::Markup, "{value}");
+        }
+        for value in ["if x<b and c=d", "x<a then y = 2", "x<b and c = d"] {
+            assert_eq!(markup_signal(value), MarkupSignal::Lookalike, "{value}");
+        }
+    }
+
+    #[test]
+    fn markup_signal_separates_lookalikes_from_markup() {
+        for value in [
+            "if x<y then z=1",
+            "Vec<Title> guide",
+            "the <svg> element",
+            "a <script> tag",
+            "Map<K-V>",
+            "x<input",
+            "i </3 this",
+            "why <? not",
+            "x<y src=1",
+            "<img <b= x",
+        ] {
+            assert_eq!(markup_signal(value), MarkupSignal::Lookalike, "{value}");
+        }
+        for value in [
+            "text <img src=\"x",
+            "text <img/src=x",
+            "text <iframe src=\"x",
+            "text <VIDEO poster=x",
+            "Vec<Title> <b>bold</b>",
+        ] {
+            assert_eq!(markup_signal(value), MarkupSignal::Markup, "{value}");
+        }
+    }
+
+    #[test]
+    fn markup_signal_scans_runs_of_openers_in_linear_time() {
+        for opener in ["<a", "<img ", "<img /", "<b aaaa"] {
+            let value = format!("{}{}=", opener.repeat(200_000), " ".repeat(200_000));
+            markup_signal(&value);
+        }
+    }
+
     #[test]
     fn sanitize_pair_cleans_a_value_that_differs_from_its_text_detail() {
         let mut value = Some("<img src=x onerror=alert(1)>".to_string());
         let mut detail = Some(TextConstruct::text("plain"));
-        sanitize_pair(&mut value, &mut detail, &ParserLimits::default());
+        sanitizer().pair(&mut value, &mut detail);
         assert!(!value.unwrap_or_default().contains("onerror"));
         assert_eq!(detail.map(|d| d.value).as_deref(), Some("plain"));
     }
@@ -873,7 +1156,7 @@ mod tests {
             language: None,
             base: None,
         });
-        sanitize_pair(&mut value, &mut detail, &ParserLimits::default());
+        sanitizer().pair(&mut value, &mut detail);
         assert_eq!(value.as_deref(), Some("<i>flat</i>"));
         assert_eq!(detail.map(|d| d.value).as_deref(), Some("<b>detail</b>"));
     }

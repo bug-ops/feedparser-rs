@@ -260,6 +260,7 @@ pub(super) fn dispatch_item_namespace(
         ElementNamespace::Wfw(local) => {
             let text = read_item_text(&mut ctx.xml, form);
             if !text.is_empty() {
+                let text = ctx.base.resolve_reference_or_keep(text);
                 slash::handle_wfw_entry_element(local, &text, entry);
             }
             true

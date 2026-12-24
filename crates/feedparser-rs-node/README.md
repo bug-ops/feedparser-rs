@@ -63,7 +63,7 @@ console.log(feed.version);  // "rss20"
 
 ## HTML Sanitization and Escaping
 
-Values typed `text/html` or `application/xhtml+xml` are sanitized by default.
+Values typed `text/html` or `application/xhtml+xml` are sanitized by default. RSS declares no type, so text there that only looks like markup (`Vec<Title>`, `if x<y`) is typed `text/html` and escaped rather than stripped. Relative URLs inside sanitized HTML are resolved against the value's base unless `resolveRelativeUris` is `false`. Fragment-only references such as `#fn1` stay as written.
 
 **Important:** Values typed `text/plain` are **not** sanitized or escaped. This covers values without markup, Atom text constructs without `type`, and JSON Feed `title`, `description` (the feed subtitle) and `summary`. Escape them before you render them as HTML:
 

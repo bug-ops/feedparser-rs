@@ -35,6 +35,24 @@ pub struct ParseOptions {
     /// are converted to absolute URLs using the feed's base URL: `xml:base`, and for a
     /// fetched feed the `Content-Location` header or the final URL.
     ///
+    /// An RSS 0.91-0.94 or 2.0 feed with neither takes its channel `link` as the base, if that is a
+    /// safe http(s) URL. It covers the channel's own texts and what is read after the `link`,
+    /// embedded HTML included.
+    ///
+    /// URLs inside HTML values are resolved by the sanitizer, so they stay as written when
+    /// [`Self::sanitize_html`] is off; the base is then on the value's `*_detail` or content
+    /// block. Inside HTML, these stay as written too:
+    ///
+    /// - fragment-only references such as `#fn1`, which would otherwise copy the query of the
+    ///   base into the value;
+    /// - HTML in fields that record no base: `dc_rights`, image and iTunes text, `media_*`;
+    /// - links beyond what a value may grow by, which is in proportion to its length: a very
+    ///   short value under a base of about 270 bytes or more can keep a relative link.
+    ///
+    /// Some URL fields are kept as written: RSS `source url`, `itunes:image`, `media:content`,
+    /// `media:thumbnail` and licenses, as in Python feedparser. RSS `guid` is kept too, unlike
+    /// there; `entry.link` holds the resolved permalink.
+    ///
     /// Default: `true`
     ///
     /// # Examples
@@ -51,7 +69,9 @@ pub struct ParseOptions {
     ///
     /// When `true`, HTML content in titles, summaries, and content blocks
     /// is sanitized to remove potentially dangerous elements and attributes
-    /// (scripts, iframes, etc.) while preserving safe formatting.
+    /// (scripts, iframes, etc.) while preserving safe formatting. Where the format declares
+    /// no type, as in RSS, text that only looks like markup (`Vec<Title>`, `if x<y`) is
+    /// escaped instead of stripped.
     ///
     /// Default: `true`
     ///

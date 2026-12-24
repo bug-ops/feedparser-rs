@@ -24,9 +24,10 @@ use quick_xml::events::{BytesStart, Event};
 use super::common::{
     EVENT_BUFFER_CAPACITY, ElementForm, LimitedCollectionExt, MALFORMED_ATTRIBUTES_ERROR,
     admit_or_skip_entry, check_depth, collect_attributes, entry_capacity_hint, extract_namespaces,
-    extract_xml_base, extract_xml_lang, find_attribute, init_feed, keeps_earlier_value, open_tag,
-    podcast_feed_meta, push_tag, read_child_event, read_item_prose, read_item_text, read_prose,
-    read_prose_text, read_text, skip_element, skip_to_end_qualified, text_construct_from_content,
+    extract_xml_lang, find_attribute, in_element_scope, inherit_entry_base, inherit_feed_base,
+    init_feed, keeps_earlier_value, open_tag, podcast_feed_meta, push_tag, read_child_event,
+    read_item_prose, read_item_text, read_prose, read_prose_text, read_text, scoped_base,
+    skip_element, skip_to_end_qualified, text_construct_from_content,
 };
 use super::{
     context::{
@@ -206,6 +207,8 @@ fn parse_rss20_pass<'a>(
         buf.clear();
     }
 
+    inherit_feed_base(&mut feed.feed, base_ctx.base());
+
     reader.report_defects(&mut feed);
     // Applied last so that <language> and <dc:language> take precedence over the root.
     if feed.feed.language.is_none() {
@@ -213,17 +216,6 @@ fn parse_rss20_pass<'a>(
     }
 
     (feed, reader.into_resync())
-}
-
-/// The context under `element`'s `xml:base`.
-fn scoped_base<'a>(
-    base: &'a BaseUrlContext,
-    element: &BytesStart<'_>,
-    max_attribute_length: usize,
-) -> Cow<'a, BaseUrlContext> {
-    extract_xml_base(element, max_attribute_length)
-        .map(|xml_base| base.child_with_base(&xml_base))
-        .map_or(Cow::Borrowed(base), Cow::Owned)
 }
 
 /// Reads an `<item>` that is a direct child of the root element.
@@ -278,7 +270,7 @@ fn parse_channel(
                     feed.bozo_exception = Some(MALFORMED_ATTRIBUTES_ERROR.to_string());
                 }
 
-                dispatch_channel_tag(&mut ctx, &element, &attrs, feed, depth, form);
+                dispatch_scoped_channel_tag(&mut ctx, &element, &attrs, feed, depth, form);
                 *depth = depth.saturating_sub(1);
             }
             Event::End(e) if e.local_name().as_ref() == "channel" => {
@@ -364,6 +356,38 @@ fn recover_channel_error(
     );
 }
 
+/// [`dispatch_channel_tag`] under the element's own `xml:base`. An item applies its own.
+fn dispatch_scoped_channel_tag(
+    ctx: &mut ChannelCtx,
+    element: &BytesStart<'_>,
+    attrs: &[(Vec<u8>, String)],
+    feed: &mut ParsedFeed,
+    depth: &mut usize,
+    form: ElementForm,
+) {
+    let name = element.name();
+    let scoped = match scoped_base(ctx.base, element, ctx.xml.limits.max_attribute_length) {
+        Cow::Owned(base) if name.as_ref() != "item" => Some(base),
+        _ => None,
+    };
+    let Some(mut base) = scoped else {
+        return dispatch_channel_tag(ctx, element, attrs, feed, depth, form);
+    };
+    let mut child = ChannelCtx {
+        xml: ctx.xml.reborrow(),
+        base: &mut base,
+        lang: ctx.lang,
+    };
+    dispatch_channel_tag(&mut child, element, attrs, feed, depth, form);
+    // The channel link is the base of a feed that declares none.
+    if ctx.base.base().is_none()
+        && name.as_ref() == "link"
+        && let Some(link) = &feed.feed.link
+    {
+        ctx.base.update_base(link);
+    }
+}
+
 /// Dispatch a single `<channel>` child element to its handler.
 fn dispatch_channel_tag(
     ctx: &mut ChannelCtx,
@@ -394,7 +418,7 @@ fn dispatch_channel_tag(
             parse_channel_standard(ctx, tag, attrs, feed);
         }
         b"image" if !form.is_empty() => {
-            match parse_image(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, depth) {
+            match parse_image(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, depth, ctx.base) {
                 Ok(Some(image)) => feed.feed.image = Some(image),
                 Ok(None) => {}
                 Err(e) => recover_channel_error(ctx, tag, depth, depth_before, feed, &e),
@@ -408,6 +432,7 @@ fn dispatch_channel_tag(
                 ctx.xml.reader,
                 ctx.xml.buf,
                 ctx.xml.limits,
+                ctx.base,
             ));
         }
         b"skipHours" if !form.is_empty() => {
@@ -497,6 +522,7 @@ fn parse_channel_item(
                 feed.bozo_exception = Some(reason.to_string());
             }
             finish_rss_entry(&mut entry);
+            inherit_entry_base(&mut entry, item_base.base());
             feed.entries.push(entry);
         }
         Err(e) => {
@@ -650,7 +676,7 @@ fn parse_channel_text(ctx: &mut ChannelCtx, tag: &[u8], feed: &mut ParsedFeed) -
         b"docs" => {
             let text = read_text(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits);
             if !text.is_empty() {
-                feed.feed.docs = Some(text);
+                feed.feed.docs = Some(ctx.base.resolve_reference_or_keep(text));
             }
         }
         _ => return false,
@@ -984,9 +1010,9 @@ fn parse_item(
                     has_attr_errors = true;
                 }
 
-                dispatch_item_tag(
-                    &mut ctx, &mut item, &element, &attrs, &mut entry, *depth, form,
-                )?;
+                in_element_scope(&mut ctx, &element, |ctx| {
+                    dispatch_item_tag(ctx, &mut item, &element, &attrs, &mut entry, *depth, form)
+                })?;
                 *depth = depth.saturating_sub(1);
             }
             Event::End(e) if e.local_name().as_ref() == "item" => {
@@ -1145,7 +1171,7 @@ fn parse_item_text(ctx: &mut EntryCtx, tag: &[u8], entry: &mut Entry, form: Elem
         b"comments" => {
             let text = read_item_text(&mut ctx.xml, form);
             if !keeps_earlier_value(&text, entry.comments.as_deref()) {
-                entry.comments = Some(text);
+                entry.comments = Some(ctx.base.resolve_reference_or_keep(text));
             }
         }
         _ => return false,
@@ -2065,6 +2091,7 @@ fn parse_text_input(
     reader: &mut XmlReader<'_>,
     buf: &mut Vec<u8>,
     limits: &ParserLimits,
+    base: &BaseUrlContext,
 ) -> crate::types::TextInput {
     let mut ti = crate::types::TextInput::default();
     let mut nested: usize = 0;
@@ -2082,7 +2109,11 @@ fn parse_text_input(
                         ti.description = Some(read_prose(reader, buf, limits).into_string());
                     }
                     b"name" => ti.name = Some(read_text(reader, buf, limits)),
-                    b"link" => ti.link = Some(read_text(reader, buf, limits)),
+                    b"link" => {
+                        let base = scoped_base(base, &e, limits.max_attribute_length);
+                        let text = read_text(reader, buf, limits);
+                        ti.link = Some(base.resolve_reference_or_keep(text));
+                    }
                     _ => {}
                 }
             }
@@ -2167,6 +2198,7 @@ fn parse_image(
     buf: &mut Vec<u8>,
     limits: &ParserLimits,
     depth: &mut usize,
+    base: &BaseUrlContext,
 ) -> Result<Option<Image>> {
     let mut url = String::new();
     let mut title = None;
@@ -2181,10 +2213,17 @@ fn parse_image(
                 *depth += 1;
                 check_depth(*depth, limits.max_nesting_depth)?;
 
+                let element_base = scoped_base(base, &e, limits.max_attribute_length);
                 match e.local_name().as_ref() {
-                    "url" => url = read_text(reader, buf, limits),
+                    "url" => {
+                        let text = read_text(reader, buf, limits);
+                        url = element_base.resolve_reference_or_keep(text);
+                    }
                     "title" => title = Some(read_prose(reader, buf, limits).into_string()),
-                    "link" => link = Some(read_text(reader, buf, limits)),
+                    "link" => {
+                        let text = read_text(reader, buf, limits);
+                        link = Some(element_base.resolve_reference_or_keep(text));
+                    }
                     "width" => {
                         if let Ok(w) = read_text(reader, buf, limits).parse() {
                             width = Some(w);

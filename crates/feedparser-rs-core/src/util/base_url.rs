@@ -5,6 +5,7 @@
 
 use super::ssrf;
 use super::url_scheme::{SchemeClass, classify};
+use std::sync::OnceLock;
 use url::Url;
 
 /// Validates that a URL is safe for external use (no SSRF risks)
@@ -84,29 +85,24 @@ pub fn is_safe_url(url: &str) -> bool {
 /// ```
 #[must_use]
 pub fn resolve_url(href: &str, base: Option<&str>) -> String {
-    // If href is already absolute, return it
-    if href.starts_with("http://")
+    if is_kept_as_written(href) {
+        return href.to_string();
+    }
+    let base = base.and_then(|base| Url::parse(base).ok());
+    join_or_keep(base.as_ref(), href)
+}
+
+fn is_kept_as_written(href: &str) -> bool {
+    href.starts_with("http://")
         || href.starts_with("https://")
         || href.starts_with("mailto:")
         || href.starts_with("tel:")
-    {
-        return href.to_string();
-    }
+}
 
-    // If no base URL, return href unchanged
-    let Some(base_str) = base else {
-        return href.to_string();
-    };
-
-    // Try to parse base URL
-    let Ok(base_url) = Url::parse(base_str) else {
-        return href.to_string();
-    };
-
-    // Resolve href against base
-    base_url
-        .join(href)
-        .map_or_else(|_| href.to_string(), |resolved| resolved.to_string())
+fn join_or_keep(base: Option<&Url>, href: &str) -> String {
+    // A copy, not `String::from`: the buffer of a joined `Url` is larger than the URL.
+    base.and_then(|base| base.join(href).ok())
+        .map_or_else(|| href.to_string(), |url| url.as_str().to_owned())
 }
 
 /// Combines two base URLs, with child overriding parent
@@ -205,6 +201,8 @@ fn fit_base(url: String) -> Option<String> {
 pub struct BaseUrlContext {
     /// The current effective base URL
     base: Option<String>,
+    /// `base` parsed on first use: one value can hold thousands of references to resolve.
+    parsed: OnceLock<Option<Url>>,
     /// Whether `resolve`/`resolve_safe` actually resolve relative URLs against
     /// `base`, or pass `href` through unchanged (`ParseOptions::resolve_relative_uris`)
     resolve: bool,
@@ -222,6 +220,7 @@ impl BaseUrlContext {
     pub const fn new() -> Self {
         Self {
             base: None,
+            parsed: OnceLock::new(),
             resolve: true,
         }
     }
@@ -231,6 +230,7 @@ impl BaseUrlContext {
     pub fn with_base(base: impl Into<String>) -> Self {
         Self {
             base: Some(base.into()),
+            parsed: OnceLock::new(),
             resolve: true,
         }
     }
@@ -264,6 +264,7 @@ impl BaseUrlContext {
         let new_base = resolve_url(xml_base, self.base.as_deref());
         if replaces_base(&new_base) {
             self.base = Some(new_base);
+            self.parsed = OnceLock::new();
         }
     }
 
@@ -273,10 +274,14 @@ impl BaseUrlContext {
     /// (see [`Self::with_resolve`]).
     #[must_use]
     pub fn resolve(&self, href: &str) -> String {
-        if !self.resolve {
+        if !self.resolve || is_kept_as_written(href) {
             return href.to_string();
         }
-        resolve_url(href, self.base.as_deref())
+        let parsed = self.parsed.get_or_init(|| {
+            let base = self.base.as_deref()?;
+            Url::parse(base).ok()
+        });
+        join_or_keep(parsed.as_ref(), href)
     }
 
     /// Resolves a URL against the current base with SSRF protection
@@ -378,8 +383,15 @@ impl BaseUrlContext {
     /// [`Self::resolve_safe`] for a non-empty relative reference only, for fields whose
     /// absolute URLs are stored as written.
     pub(crate) fn resolve_reference(&self, href: &str) -> Option<String> {
-        (!href.trim().is_empty() && classify(href) == SchemeClass::Relative)
-            .then(|| self.resolve_safe(href))
+        // The URL parser drops C0 controls too, and what is left empty joins to the base
+        // itself, query and all.
+        let blank = href.chars().all(|c| c <= ' ' || c.is_whitespace());
+        (!blank && classify(href) == SchemeClass::Relative).then(|| self.resolve_safe(href))
+    }
+
+    /// [`Self::resolve_reference`], keeping every other value as written.
+    pub(crate) fn resolve_reference_or_keep(&self, href: String) -> String {
+        self.resolve_reference(&href).unwrap_or(href)
     }
 
     /// Creates a child context inheriting this context's base
@@ -387,6 +399,7 @@ impl BaseUrlContext {
     pub fn child(&self) -> Self {
         Self {
             base: self.base.clone(),
+            parsed: self.parsed.clone(),
             resolve: self.resolve,
         }
     }
@@ -402,6 +415,7 @@ impl BaseUrlContext {
             .or_else(|| self.base.clone());
         Self {
             base: new_base,
+            parsed: OnceLock::new(),
             resolve: self.resolve,
         }
     }
@@ -410,6 +424,28 @@ impl BaseUrlContext {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reference_the_url_parser_empties_is_not_resolved() {
+        let ctx = BaseUrlContext::with_base("http://example.com/feed?auth=SECRET");
+        for href in ["", " ", "\u{1}", "\t\n", "\r \u{1f}", "\u{0}"] {
+            assert_eq!(ctx.resolve_reference(href), None, "{href:?}");
+        }
+        assert_eq!(
+            ctx.resolve_reference("\u{1}p\n").as_deref(),
+            Some("http://example.com/p")
+        );
+    }
+
+    #[test]
+    fn a_new_base_replaces_the_one_already_resolved_against() {
+        let mut ctx = BaseUrlContext::with_base("http://example.com/a/");
+        assert_eq!(ctx.resolve("p"), "http://example.com/a/p");
+        let child = ctx.child_with_base("b/");
+        ctx.update_base("c/");
+        assert_eq!(ctx.resolve("p"), "http://example.com/a/c/p");
+        assert_eq!(child.resolve("p"), "http://example.com/a/b/p");
+    }
 
     #[cfg(feature = "http")]
     #[test]
