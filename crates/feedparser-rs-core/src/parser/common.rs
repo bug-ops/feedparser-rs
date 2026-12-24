@@ -9,7 +9,7 @@ use crate::{
     error::{FeedError, Result},
     namespace::georss::{self, GeoLocation, GeoType},
     types::{
-        Entry, FeedMeta, FeedVersion, ItunesEntryMeta, ItunesFeedMeta, MediaContent,
+        Entry, FeedMeta, FeedVersion, Image, ItunesEntryMeta, ItunesFeedMeta, MediaContent,
         MediaThumbnail, ParsedFeed, Person, PodcastMeta, Tag, TextConstruct, TextType, TypeOrigin,
     },
     util::{
@@ -1492,6 +1492,111 @@ pub fn guessed_prose_construct(
         base: base.map(String::from),
         origin: TypeOrigin::Guessed,
     }
+}
+
+/// Which fields of a channel `<image>` a format defines.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImageFields {
+    /// RSS 1.0: `url`, `title` and `link`.
+    Rdf,
+    /// RSS 0.9x and 2.0: also `width`, `height` and `description`.
+    Rss,
+}
+
+/// Reads the children of a channel `<image>` through its end tag.
+///
+/// An image without a `url` is `None`, not an error: the end tag is consumed by then, so
+/// error recovery would skip past the next one.
+pub fn read_image(
+    xml: &mut XmlCtx,
+    depth: &mut usize,
+    base: &BaseUrlContext,
+    fields: ImageFields,
+) -> Result<Option<Image>> {
+    let mut image = Image::new(String::new().into());
+    loop {
+        match xml.reader.read_event_into(xml.buf) {
+            ref event if let Some((element, form)) = open_tag(event) => {
+                *depth += 1;
+                check_depth(*depth, xml.limits.max_nesting_depth)?;
+                if !form.is_empty() {
+                    let element_base = scoped_base(base, element, xml.limits.max_attribute_length);
+                    let child = ImageChild::of(element.local_name().as_ref(), fields);
+                    read_image_child(xml, child, &element_base, *depth, &mut image)?;
+                }
+                *depth = depth.saturating_sub(1);
+            }
+            Event::End(e) if e.local_name().as_ref() == "image" => break,
+            Event::Eof => break,
+            _ => {}
+        }
+        xml.buf.clear();
+    }
+    Ok((!image.url.is_empty()).then_some(image))
+}
+
+/// A child of a channel `<image>`, as far as its format reads it.
+#[derive(Clone, Copy)]
+enum ImageChild {
+    Url,
+    Title,
+    Link,
+    Width,
+    Height,
+    Description,
+    Unread,
+}
+
+impl ImageChild {
+    fn of(name: &str, fields: ImageFields) -> Self {
+        let sized = fields == ImageFields::Rss;
+        match name {
+            "url" => Self::Url,
+            "title" => Self::Title,
+            "link" => Self::Link,
+            "width" if sized => Self::Width,
+            "height" if sized => Self::Height,
+            "description" if sized => Self::Description,
+            _ => Self::Unread,
+        }
+    }
+}
+
+/// Reads one child of an `<image>` into its field, consuming it.
+fn read_image_child(
+    xml: &mut XmlCtx,
+    child: ImageChild,
+    base: &BaseUrlContext,
+    depth: usize,
+    image: &mut Image,
+) -> Result<()> {
+    let XmlCtx {
+        reader,
+        buf,
+        limits,
+    } = xml;
+    match child {
+        ImageChild::Url => {
+            let text = read_text(reader, buf, limits);
+            image.url = base.resolve_reference_or_keep(text).into();
+        }
+        ImageChild::Title => image.title = Some(read_prose(reader, buf, limits).into_string()),
+        ImageChild::Link => {
+            let text = read_text(reader, buf, limits);
+            image.link = Some(base.resolve_reference_or_keep(text));
+        }
+        ImageChild::Width => {
+            image.width = read_text(reader, buf, limits).parse().ok().or(image.width);
+        }
+        ImageChild::Height => {
+            image.height = read_text(reader, buf, limits).parse().ok().or(image.height);
+        }
+        ImageChild::Description => {
+            image.description = Some(read_prose(reader, buf, limits).into_string());
+        }
+        ImageChild::Unread => skip_element(reader, buf, limits, depth)?,
+    }
+    Ok(())
 }
 
 /// Gives `base` to the channel's text constructs that record none, such as an iTunes or
