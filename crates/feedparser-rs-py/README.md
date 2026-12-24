@@ -2,7 +2,7 @@
 
 [![PyPI](https://img.shields.io/pypi/v/feedparser-rs)](https://pypi.org/project/feedparser-rs/)
 [![Python](https://img.shields.io/pypi/pyversions/feedparser-rs)](https://pypi.org/project/feedparser-rs/)
-[![License](https://img.shields.io/badge/license-MIT%2FApache--2.0-blue)](LICENSE-MIT)
+[![License](https://img.shields.io/badge/license-MIT%2FApache--2.0-blue)](https://github.com/bug-ops/feedparser-rs/blob/main/LICENSE-MIT)
 
 High-performance RSS/Atom/JSON Feed parser for Python with feedparser-compatible API.
 
@@ -290,27 +290,20 @@ print(d["items"][0].guid)  # → d.entries[0].id
 | `entry.description` | `entry.summary` |
 | `entry.issued` | `entry.published` |
 
-## Upgrading from 0.8.0
+## Upgrading to 0.9
 
-Changes in the next release that may need code edits:
+0.9 is a breaking release. Changes that may need code edits:
 
 - Python 3.10 is no longer supported.
 - `d.items` is the mapping method; use `d.entries` or `d["items"]`.
-- Values without markup are typed `text/plain` and returned unescaped. [Escape them](#html-sanitization-and-escaping) before rendering.
-- Unacceptable URL schemes are blanked.
+- Plain values are typed `text/plain` and returned unescaped. [Escape them](#html-sanitization-and-escaping) before rendering.
+- RSS text that only looks like markup is escaped instead of stripped.
+- `javascript:`, `data:` and other unacceptable URL schemes are blanked, and a blanked link or enclosure is not stored.
 - Relative Atom `id` values are resolved against the document base, so ids of already seen entries can change once.
 - Relative URLs inside sanitized HTML are resolved unless `resolve_relative_uris=False`.
-- RSS text that only looks like markup is escaped instead of stripped.
-- The pickle format changed: results, feeds and entries pickled by 0.8.0 cannot be loaded.
-
-## Upgrading to 0.8
-
-- `ParserLimits` takes keyword-only arguments (`ParserLimits(100)` raises `TypeError`) and covers every core limit. Its default `max_feed_size_bytes` is 104857600.
-- Fetch failures raise `FetchError` subclasses. They are still `RuntimeError`s, so existing `except RuntimeError` handlers keep working.
-- `entry["created"]` and `entry.get("created")` return the raw feed date string, like `entry.created`. Unparseable dates return the raw string instead of `None`.
-- `keys()`, `values()`, `items()` and `in` of `Person`, `Link` and `Enclosure` always include `json_extensions`.
-- A `str` containing lone surrogates raises `UnicodeEncodeError` instead of `TypeError`.
-- Input over `max_feed_size_bytes` raises before parsing.
+- In RSS the last `author` and `link` win, and repeated links and tags are collapsed.
+- Ill-formed XML and a JSON Feed without `version` set `d.bozo`; some `d.bozo_exception` messages changed.
+- The oversize feed error no longer states the actual size.
 
 See the [changelog](https://github.com/bug-ops/feedparser-rs/blob/main/CHANGELOG.md) for every change.
 

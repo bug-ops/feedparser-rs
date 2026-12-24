@@ -37,8 +37,8 @@ d.entries[0].published_parsed  # time.struct_time (NOT DateTime!)
 ```rust
 use pyo3::prelude::*;
 
-#[pymodule]
-fn feedparser_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
+#[pymodule(gil_used = false)]
+fn _feedparser_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(parse, m)?)?;
     m.add_function(wrap_pyfunction!(parse_url, m)?)?;
     m.add_class::<PyParsedFeed>()?;
@@ -49,163 +49,31 @@ fn feedparser_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
 }
 ```
 
-**Module name MUST be `feedparser_rs`** (matches PyPI package name)
+**The public module is `feedparser_rs`**; the native module is `_feedparser_rs`, re-exported by `python/feedparser_rs`. It declares `gil_used = false`, so keep it safe for free-threaded interpreters.
 
-### Main Parse Function
+### Main Parse Functions
+
+`parse`, `parse_with_limits`, `parse_url` and `parse_url_with_limits` live in `src/lib.rs`. `parse` has this signature:
 
 ```rust
-/// Parse an RSS/Atom feed from bytes, string, or URL
-#[pyfunction]
-#[pyo3(signature = (source, /))]
-pub fn parse(py: Python<'_>, source: &Bound<'_, PyAny>) -> PyResult<PyParsedFeed> {
-    let data: Vec<u8> = if let Ok(s) = source.extract::<String>() {
-        // String - could be URL or XML content
-        if s.starts_with("http://") || s.starts_with("https://") {
-            // HTTP fetching (if feature enabled)
-            #[cfg(feature = "http")]
-            {
-                return parse_url_impl(py, &s);
-            }
-            #[cfg(not(feature = "http"))]
-            {
-                return Err(PyNotImplementedError::new_err(
-                    "URL fetching not enabled. Install with 'pip install feedparser-rs[http]'"
-                ));
-            }
-        }
-        s.into_bytes()
-    } else if let Ok(b) = source.extract::<Vec<u8>>() {
-        b
-    } else {
-        return Err(PyTypeError::new_err("source must be str or bytes"));
-    };
-
-    let result = feedparser_rs_core::parse(&data)
-        .map_err(|e| PyValueError::new_err(e.to_string()))?;
-
-    Ok(PyParsedFeed::from(result))
-}
+#[pyo3(signature = (source, /, etag=None, modified=None, user_agent=None, sanitize_html=true, resolve_relative_uris=true))]
 ```
 
 **Rules:**
-1. Accept `str` (URL or XML) and `bytes`
+1. `source` is a `str` (URL or XML), `bytes`, another buffer, or an object with a `read` method
 2. Return `PyResult<PyParsedFeed>` (never panic)
-3. Use `PyValueError` for parsing errors (not `RuntimeError`)
+3. Raise `ValueError` for content errors and `FetchError` subclasses for fetch failures
+4. Check `max_feed_size_bytes` before a conversion that copies the source
+5. Release the GIL with `py.detach` while parsing and fetching
 
 ## Python Class Mapping
 
-### ParsedFeed (FeedParserDict)
-
-**Located in:** `src/types/parsed_feed.rs`
-
-```rust
-/// Main parsing result (equivalent to feedparser.FeedParserDict)
-#[pyclass(name = "FeedParserDict")]
-#[derive(Clone)]
-pub struct PyParsedFeed {
-    inner: Arc<ParsedFeed>,  // Use Arc for cheap clones
-}
-
-#[pymethods]
-impl PyParsedFeed {
-    #[getter]
-    fn feed(&self) -> PyFeedMeta {
-        PyFeedMeta {
-            inner: Arc::clone(&self.inner.feed),
-        }
-    }
-
-    #[getter]
-    fn entries(&self) -> Vec<PyEntry> {
-        self.inner
-            .entries
-            .iter()
-            .map(|e| PyEntry {
-                inner: Arc::new(e.clone()),
-            })
-            .collect()
-    }
-
-    #[getter]
-    fn bozo(&self) -> bool {
-        self.inner.bozo
-    }
-
-    #[getter]
-    fn bozo_exception(&self) -> Option<String> {
-        self.inner.bozo_exception.clone()
-    }
-
-    #[getter]
-    fn encoding(&self) -> &str {
-        &self.inner.encoding
-    }
-
-    #[getter]
-    fn version(&self) -> &str {
-        self.inner.version.as_str()  // Returns "rss20", "atom10", etc.
-    }
-
-    #[getter]
-    fn namespaces(&self) -> HashMap<String, String> {
-        self.inner.namespaces.clone()
-    }
-
-    // Python repr for debugging
-    fn __repr__(&self) -> String {
-        format!(
-            "FeedParserDict(version={:?}, bozo={}, entries={})",
-            self.version(),
-            self.bozo(),
-            self.entries().len()
-        )
-    }
-}
-```
-
-**CRITICAL**: Class name MUST be `"FeedParserDict"` (matches Python feedparser)
-
-### FeedMeta
-
-**Located in:** `src/types/feed_meta.rs`
-
-```rust
-#[pyclass]
-#[derive(Clone)]
-pub struct PyFeedMeta {
-    inner: Arc<FeedMeta>,
-}
-
-#[pymethods]
-impl PyFeedMeta {
-    #[getter]
-    fn title(&self) -> Option<&str> {
-        self.inner.title.as_deref()
-    }
-
-    #[getter]
-    fn link(&self) -> Option<&str> {
-        self.inner.link.as_deref()
-    }
-
-    #[getter]
-    fn subtitle(&self) -> Option<&str> {
-        self.inner.subtitle.as_deref()
-    }
-
-    #[getter]
-    fn language(&self) -> Option<&str> {
-        self.inner.language.as_deref()
-    }
-
-    // ... other getters
-}
-```
+Wrapper classes live in `src/types/`: `parsed_feed.rs` (`FeedParserDict`), `feed_meta.rs`, `entry.rs` and `common.rs`. The Python name of the result class MUST be `"FeedParserDict"` (matches Python feedparser).
 
 **Rules:**
-1. All getters return Python-compatible types (`Option<&str>`, not `Option<String>`)
-2. Use `as_deref()` for `Option<String>` → `Option<&str>` conversion
-3. Clone only when necessary (prefer references)
+1. Expose fields with `#[getter]` and keep attribute and dict access in step (`dict.rs`, `keys.rs`)
+2. Clone only when necessary (prefer references)
+3. `items` is the mapping method, not an alias of `entries`
 
 ## Date Conversion (CRITICAL)
 
@@ -213,50 +81,11 @@ impl PyFeedMeta {
 
 Python feedparser returns `time.struct_time` for `*_parsed` fields. This is MANDATORY for compatibility.
 
-```rust
-use pyo3::types::PyTuple;
-
-#[pymethods]
-impl PyEntry {
-    #[getter]
-    fn published(&self) -> Option<String> {
-        self.inner.published.map(|dt| dt.to_rfc3339())
-    }
-
-    #[getter]
-    fn published_parsed(&self, py: Python<'_>) -> PyResult<Option<PyObject>> {
-        match &self.inner.published {
-            Some(dt) => {
-                let time_module = py.import_bound("time")?;
-                let struct_time = time_module.getattr("struct_time")?;
-
-                let tuple = PyTuple::new_bound(
-                    py,
-                    &[
-                        dt.year(),
-                        dt.month() as i32,
-                        dt.day() as i32,
-                        dt.hour() as i32,
-                        dt.minute() as i32,
-                        dt.second() as i32,
-                        dt.weekday().num_days_from_monday() as i32,
-                        dt.ordinal() as i32,
-                        0,  // tm_isdst (daylight savings time flag, -1 = unknown)
-                    ],
-                );
-
-                Ok(Some(struct_time.call1((tuple,))?.into()))
-            }
-            None => Ok(None),
-        }
-    }
-}
-```
+Use the helpers in `src/types/datetime.rs`: `optional_datetime_to_struct_time` for `*_parsed` getters and `timestamp_to_rfc3339` for normalized strings.
 
 **CRITICAL**:
-- `published` → RFC 3339 string
-- `published_parsed` → `time.struct_time` tuple
-- Apply same pattern to `updated`, `created`, `expired` fields
+- `published`, `updated` and `created` → the raw string from the feed
+- `published_parsed` and the other `*_parsed` fields → `time.struct_time` in UTC
 
 ### time.struct_time Format
 
@@ -290,66 +119,18 @@ impl PyEntry {
 
 ### Exception Mapping
 
-```rust
-use pyo3::exceptions::{PyTypeError, PyValueError, PyNotImplementedError};
+- `TypeError` for an unsupported `source` type
+- `ValueError` for content errors and input over the size limit
+- `FetchError` subclasses (`src/fetch_error.rs`) for fetch failures
+- `NotImplementedError` for a build without the `http` feature
 
-// Type errors (wrong input type)
-if source.is_none() {
-    return Err(PyTypeError::new_err("source must be str or bytes"));
-}
+Map core errors with `convert_feed_error` (`src/error.rs`). NEVER panic (always return `PyResult`).
 
-// Value errors (malformed content)
-let result = feedparser_rs_core::parse(&data)
-    .map_err(|e| PyValueError::new_err(e.to_string()))?;
+## Object Ownership
 
-// Not implemented (missing feature)
-#[cfg(not(feature = "http"))]
-{
-    return Err(PyNotImplementedError::new_err("URL fetching not enabled"));
-}
-```
+Wrapper classes own the converted core data and cache nested Python objects (`src/types/cached.rs`), so that a property returns the same object each time and edits persist. A new nested object also needs pickle support (`src/pickle.rs`).
 
-**Rules:**
-1. Use `PyTypeError` for wrong Python types
-2. Use `PyValueError` for parsing/content errors
-3. Use `PyNotImplementedError` for unimplemented features
-4. NEVER panic (always return `PyResult`)
-
-## Memory Management
-
-### Use Arc for Shared Ownership
-
-```rust
-use std::sync::Arc;
-
-#[pyclass]
-pub struct PyEntry {
-    inner: Arc<Entry>,  // Shared ownership, cheap clones
-}
-
-// Cloning is O(1)
-let cloned = PyEntry {
-    inner: Arc::clone(&original.inner),
-};
-```
-
-**Why?** Python objects can be shared/copied freely. Using `Arc` avoids expensive deep clones.
-
-### Avoid Lifetime Parameters
-
-```rust
-// ❌ WRONG - Lifetimes don't work with PyO3
-#[pyclass]
-pub struct PyEntry<'a> {
-    inner: &'a Entry,
-}
-
-// ✅ CORRECT - Owned data
-#[pyclass]
-pub struct PyEntry {
-    inner: Arc<Entry>,
-}
-```
+Do not use lifetime parameters on `#[pyclass]` types.
 
 ## Testing Python Bindings
 
@@ -423,88 +204,33 @@ def test_compatibility_with_feedparser():
 
 ## Performance Optimization
 
-### Release GIL for CPU-Intensive Work
+### Release the GIL for CPU-Intensive Work
 
 ```rust
-use pyo3::Python;
-
-#[pyfunction]
-pub fn parse(py: Python<'_>, source: &Bound<'_, PyAny>) -> PyResult<PyParsedFeed> {
-    let data = extract_bytes(source)?;
-
-    // Release GIL during parsing (CPU-intensive)
-    let result = py.allow_threads(|| feedparser_rs_core::parse(&data))
-        .map_err(|e| PyValueError::new_err(e.to_string()))?;
-
-    Ok(PyParsedFeed::from(result))
-}
+let parsed = py
+    .detach(|| core::parse_with_options(bytes, options))
+    .map_err(convert_feed_error)?;
+PyParsedFeed::from_core(py, parsed)
 ```
 
 **Why?** Parsing is CPU-bound. Releasing the GIL allows other Python threads to run.
 
-### Lazy Conversion
-
-Don't convert Rust → Python types eagerly:
-
-```rust
-// ❌ BAD - Convert all entries immediately
-#[getter]
-fn entries(&self) -> Vec<PyEntry> {
-    self.inner.entries.iter().map(|e| PyEntry::from(e)).collect()
-}
-
-// ✅ GOOD - Return iterator or convert lazily
-#[getter]
-fn entries(&self) -> Vec<PyEntry> {
-    // Still eager, but with Arc (cheap clones)
-    self.inner.entries.iter().map(|e| PyEntry {
-        inner: Arc::new(e.clone())
-    }).collect()
-}
-```
-
 ## maturin Configuration
 
-**Located in:** `pyproject.toml`
+**Located in:** `crates/feedparser-rs-py/pyproject.toml`
 
 ```toml
-[build-system]
-requires = ["maturin>=1.7,<2.0"]
-build-backend = "maturin"
-
-[project]
-name = "feedparser-rs"
-version = "0.1.8"
-description = "High-performance RSS/Atom feed parser (drop-in feedparser replacement)"
-readme = "README.md"
-requires-python = ">=3.11"
-classifiers = [
-    "Programming Language :: Rust",
-    "Programming Language :: Python :: 3",
-]
-
 [tool.maturin]
-features = ["pyo3/extension-module"]
-module-name = "feedparser_rs"  # Must match #[pymodule] name
+python-source = "python"
+module-name = "feedparser_rs._feedparser_rs"
 ```
 
 ## Development Workflow
 
 ```bash
-# Install development environment
-cd crates/feedparser-rs-py
-python -m venv .venv
-source .venv/bin/activate  # or .venv\Scripts\activate on Windows
-pip install maturin pytest
-
-# Build and install locally
-maturin develop --release
-
-# Run tests
-pytest tests/ -v
-
-# Build wheel
-maturin build --release
+mise run build:python   # build a wheel and install it into the project venv
+mise run test:python    # build and run pytest
+mise run lint:python    # ruff
 ```
 
 The crate enables the pyo3 `abi3-py311` feature, so each platform builds one `cp311-abi3` wheel that installs on CPython 3.11 and later. Do not use CPython APIs outside the stable ABI.
@@ -522,10 +248,9 @@ fn parse(data: &[u8]) -> ParsedFeed {
 
 // ✅ CORRECT - Wrap in PyO3 class
 #[pyfunction]
-fn parse(data: &[u8]) -> PyResult<PyParsedFeed> {
-    let result = feedparser_rs_core::parse(data)
-        .map_err(|e| PyValueError::new_err(e.to_string()))?;
-    Ok(PyParsedFeed::from(result))
+fn parse(py: Python<'_>, data: &[u8]) -> PyResult<PyParsedFeed> {
+    let parsed = core::parse(data).map_err(convert_feed_error)?;
+    PyParsedFeed::from_core(py, parsed)
 }
 ```
 

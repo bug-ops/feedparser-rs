@@ -3,7 +3,7 @@
 [![Crates.io](https://img.shields.io/crates/v/feedparser-rs)](https://crates.io/crates/feedparser-rs)
 [![docs.rs](https://img.shields.io/docsrs/feedparser-rs)](https://docs.rs/feedparser-rs)
 [![MSRV](https://img.shields.io/crates/msrv/feedparser-rs)](https://github.com/bug-ops/feedparser-rs)
-[![License](https://img.shields.io/crates/l/feedparser-rs)](LICENSE)
+[![License](https://img.shields.io/crates/l/feedparser-rs)](https://github.com/bug-ops/feedparser-rs/blob/main/LICENSE-MIT)
 
 High-performance RSS/Atom/JSON Feed parser written in Rust.
 
@@ -33,7 +33,7 @@ Or add to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-feedparser-rs = "0.8"
+feedparser-rs = "0.9"
 ```
 
 > [!IMPORTANT]
@@ -139,7 +139,7 @@ To disable HTTP support and reduce dependencies:
 
 ```toml
 [dependencies]
-feedparser-rs = { version = "0.8", default-features = false }
+feedparser-rs = { version = "0.9", default-features = false }
 ```
 
 ## Character Encoding
@@ -169,17 +169,13 @@ Documents with a UTF-16 BOM, and genuine BOM-less UTF-16 (NUL-interleaved), are 
 
 Decoding with a fallback or replacing a byte sets `bozo`, and `bozo_exception` describes the problem (unless the parser already recorded another one).
 
-## Upgrading to 0.8
+## Upgrading to 0.9
 
-0.8 is a breaking release. The changes that most often need code edits:
+0.9 is a breaking release. The changes that most often need code edits:
 
-- **`#[non_exhaustive]` types.** Output types, `ParserLimits`, `ParseOptions`, `FeedHttpResponse`, `FeedError`, `LimitError`, `FeedVersion` and `GeoType` can no longer be built with struct literals or matched exhaustively. Use `Default`, the `with_*` builders or the new `new` constructors (for example `Image::new`, `Enclosure::new`), and add a wildcard arm when matching enums.
-- **Errors.** `FeedError::Http` is now `FeedError::Fetch(FetchError)`. `FeedError::XmlError` holds an opaque `XmlParseError`; `FeedError::JsonError`, `FeedError::UrlError` and the `From` impls for dependency errors are gone.
-- **Dates.** `chrono::DateTime<Utc>` became `jiff::Timestamp` (see [Dates](#dates)).
-- **Limits.** `max_text_length` and `max_attribute_length` count bytes, XML text over the limit is truncated instead of dropped, and HTTP bodies are capped at 100 MB by default.
-- **Removed.** `ParsedFeed::check_entry_limit`, `FeedHttpResponse::encoding` and `FeedHttpResponse::extract_charset_from_content_type` (use `util::encoding::extract_charset_from_content_type`).
-- **Versions.** `FeedVersion` gains `Rss093`, `Rss094` and `RssUnknown`; `<rss>` without a usable `version` reports `rss`.
-- **MSRV** is 1.100.0.
+- **URL fields** are `Option<Url>` (or `Url`) instead of strings. `Url` derefs to `str`, so `feed.feed.link.as_deref()` still works. Use `.into()` or `Url::new` to assign a string; an unacceptable scheme is stored as the empty string.
+- **Errors.** The parser no longer returns `FeedError::XmlError`; check `bozo` and `bozo_exception` for XML problems.
+- **Output.** Text types, lookalike text, relative URL resolution, RSS `author` and `link` handling and `bozo` behavior changed; see the [upgrade guide](../../README.md#upgrading-to-09).
 
 The [changelog](../../CHANGELOG.md) lists every change with its pull request.
 
@@ -201,7 +197,7 @@ jiff = "1"
 
 ```toml
 [dependencies]
-feedparser-rs = { version = "0.8", features = ["serde"] }
+feedparser-rs = { version = "0.9", features = ["serde"] }
 serde_json = "1"
 ```
 
@@ -211,7 +207,7 @@ let json = serde_json::to_string(&feed)?;
 let restored: feedparser_rs::ParsedFeed = serde_json::from_str(&json)?;
 ```
 
-The serialized layout follows the Rust types and is not a stable format across crate versions. The `serde` feature is not part of the 0.8.0 release.
+The serialized layout follows the Rust types and is not a stable format across crate versions. URLs with an unacceptable scheme are blanked again on deserialization.
 
 ## Error Handling
 
@@ -311,6 +307,8 @@ assert!(title.is_some_and(|t| t.content_type == TextType::Text));
 assert_eq!(feed.feed.title.as_deref(), Some("<script>x</script>")); // escape before rendering
 # Ok::<(), feedparser_rs::FeedError>(())
 ```
+
+To extract text rather than render it, parse with sanitization off and call `util::sanitize::sanitize_feed_keeping_blocks`: it sanitizes like the parser but keeps the block elements listed in `UNWRAPPED_BLOCKS`. Use the parser's own sanitization for rendering.
 
 Fields without a `*_detail` companion, such as author names and tags, need escaping too. HTML that is too expensive to sanitize is returned as escaped text.
 

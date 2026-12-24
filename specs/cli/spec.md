@@ -39,7 +39,7 @@ Names are cheap to change until the first release.
 | State | None: no cache, the caller keeps the validators |
 
 Rejected alternative: a skill with a PEP 723 script over the `feedparser-rs` wheel, run with
-`uv run --script`. It needs no release work, but requires `uv`, and 0.8.0 ships no musl wheels.
+`uv run --script`. It needs no release work, but requires `uv`, and the release workflow builds no musl wheels.
 
 ### Out of Scope
 
@@ -323,7 +323,7 @@ WHEN the crate is first released THE SYSTEM SHALL be installable with `cargo ins
 feedparser-rs-cli` at the workspace version. The first crates.io publication is done by hand with a
 token, after the core crate of the same version, because trusted publishing cannot create a crate;
 `release.yml` keeps one publish step for the core and then the CLI. The first release of the CLI
-is 0.9.0, together with the core, after #748, #759 and #760 are merged; it is not published before. Prebuilt release archives usable
+is 0.9.0, together with the core; #748, #759 and #760, which gate it, are merged. Prebuilt release archives usable
 by `cargo binstall` follow once the output contract is stable.
 
 **Priority**: should

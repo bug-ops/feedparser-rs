@@ -64,7 +64,7 @@ Or add to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-feedparser-rs = "0.8"
+feedparser-rs = "0.9"
 ```
 
 > [!IMPORTANT]
@@ -219,15 +219,32 @@ const remoteFeed = await parseUrl('https://example.com/feed.xml');
 
 See [Node.js API documentation](crates/feedparser-rs-node/README.md) for complete reference.
 
-## Upgrading to 0.8
+## Upgrading to 0.9
 
-0.8 is a breaking release. The main migration points:
+0.9 is a breaking release. Check these points when you move from 0.8:
 
-- **Rust:** public output types, `ParserLimits`, `ParseOptions` and the error enums are `#[non_exhaustive]`: build them with `Default`, `with_*` builders or `new` constructors, and add a wildcard arm when matching. `FeedError::Http` became `FeedError::Fetch(FetchError)`, and `chrono::DateTime<Utc>` became `jiff::Timestamp`. See [`feedparser-rs-core`](crates/feedparser-rs-core#upgrading-to-08).
-- **Python:** `ParserLimits` takes keyword-only arguments, fetch failures raise `FetchError` subclasses (still `RuntimeError`), and `entry["created"]` returns the raw date string. See the [Python README](crates/feedparser-rs-py/README.md#upgrading-to-08).
-- **Node.js:** `ParseOptions.limits` replaces `maxSize`, and `parseUrl` rejects with `FetchError`. See the [Node.js README](crates/feedparser-rs-node/README.md#upgrading-to-08).
+**All packages**
 
-New in 0.8: `Entry::image`, typed `FetchError`, `ParserLimits` and `ParseOptions` builders, UTF-32 decoding, and `json_extensions` on authors, attachments and hubs. The [changelog](CHANGELOG.md) lists every change.
+- **Text types follow the markup.** Plain values, including Atom text without `type`, JSON Feed text and RSS copyright, image and textinput fields, are unescaped `text/plain` and are not sanitized. Escape them before you render them. Sanitized child markup is kept as `xhtml`.
+- **Lookalike text in RSS** (`Vec<Title>`, `if x<y`) is escaped instead of stripped.
+- **URL schemes.** `javascript:`, `data:` and other unacceptable schemes are blanked everywhere, also with sanitization off. A blanked link or enclosure is not stored.
+- **Relative URLs.** Relative Atom ids, URLs inside sanitized HTML and `xml:base` on channel, item and entry children are now resolved, so ids of already seen entries can change once. A fetched feed uses `Content-Location` or the post-redirect URL as its base, so item links can change too.
+- **RSS elements.** The last `author` and `link` win, `<author>` is listed in `authors`, repeated links and tags are collapsed, and RSS 1.0 ignores unknown prefixes on `title`, `link` and `description`.
+- **`bozo`.** Ill-formed XML sets it, and a JSON Feed without `version` is parsed with it. The unresolved entity and nesting depth messages changed, and field-specific reasons take precedence.
+- **Sanitizer budget.** Sanitizer work and output are bounded per field; a value over the budget is returned as escaped text.
+
+**Rust**
+
+- URL fields are `Option<Url>` instead of `Option<String>`. `Url` derefs to `str`, so `as_deref()` still works; use `.into()` to assign a string. See [`feedparser-rs-core`](crates/feedparser-rs-core#upgrading-to-09).
+- The parser no longer returns `FeedError::XmlError`.
+
+**Python**
+
+- Python 3.10 is no longer supported.
+- `d.items` is the mapping method; use `d.entries` or `d["items"]`.
+- The oversize feed error no longer states the actual size. See the [Python README](crates/feedparser-rs-py/README.md#upgrading-to-09).
+
+The [changelog](CHANGELOG.md) lists every change, including the new `fprs` tool, pickle support and the `serde` feature.
 
 ## Character Encoding
 
@@ -263,13 +280,13 @@ Decoding with a fallback or replacing a byte sets `bozo`, and `bozo_exception` d
 | Feature | Description | Default |
 |---------|-------------|---------|
 | `http` | Enable URL fetching with reqwest (gzip/deflate/brotli support) | Yes |
-| `serde` | `Serialize`/`Deserialize` for the core result types (not in 0.8.0) | No |
+| `serde` | `Serialize`/`Deserialize` for the core result types | No |
 
 To disable HTTP support and reduce dependencies:
 
 ```toml
 [dependencies]
-feedparser-rs = { version = "0.8", default-features = false }
+feedparser-rs = { version = "0.9", default-features = false }
 ```
 
 ## Workspace Structure
