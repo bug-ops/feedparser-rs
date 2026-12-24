@@ -21,7 +21,7 @@ use crate::{
         Email, Entry, EntryField, FeedField, FeedMeta, Image, ItunesCategory, ItunesEntryMeta,
         ItunesFeedMeta, ItunesOwner, Person, Tag, Url, parse_explicit,
     },
-    util::{base_url::BaseUrlContext, text::truncate_to_length},
+    util::{base_url::BaseUrlContext, text::truncate_to_length, url_scheme::is_unacceptable},
 };
 
 const ITUNES_SCHEME: &str = "http://www.itunes.com/";
@@ -31,6 +31,20 @@ type Attrs<'a> = &'a [(Vec<u8>, String)];
 /// The `href` of an `itunes:image`; a blank one must not replace an earlier image.
 fn non_blank_href(attrs: Attrs<'_>) -> Option<&str> {
     find_attribute(attrs, b"href").filter(|href| !href.trim().is_empty())
+}
+
+/// Whether `new`, which the scheme check would blank, would replace a URL it keeps (#796).
+fn would_blank(new: &str, kept: Option<&str>) -> bool {
+    let survives = |url: &str| !url.is_empty() && !is_unacceptable(url);
+    !survives(new) && kept.is_some_and(survives)
+}
+
+/// Stores the href of an `itunes:image`, unless it would blank the URL already stored.
+fn store_image_href(slot: &mut Option<Url>, href: &str, max_length: usize) {
+    let url = truncate_to_length(href, max_length);
+    if !would_blank(&url, slot.as_deref()) {
+        *slot = Some(url.into());
+    }
 }
 
 /// Parses one iTunes element at feed (channel) level.
@@ -56,8 +70,8 @@ pub(super) fn parse_feed_itunes(
         "category" => parse_itunes_category(xml, attrs, feed, form),
         "image" => {
             if let Some(href) = non_blank_href(attrs) {
-                let url = truncate_to_length(href, xml.limits.max_attribute_length);
-                itunes_feed_meta(feed).image = Some(url.into());
+                let slot = &mut itunes_feed_meta(feed).image;
+                store_image_href(slot, href, xml.limits.max_attribute_length);
             }
             if !form.is_empty() {
                 skip_element(xml.reader, xml.buf, xml.limits, *depth)?;
@@ -365,9 +379,9 @@ pub(super) fn parse_item_itunes(
         }
         Ok(true)
     } else if local == "image" {
-        if let Some(value) = non_blank_href(attrs) {
-            itunes_entry_meta(entry).image =
-                Some(truncate_to_length(value, ctx.xml.limits.max_attribute_length).into());
+        if let Some(href) = non_blank_href(attrs) {
+            let slot = &mut itunes_entry_meta(entry).image;
+            store_image_href(slot, href, ctx.xml.limits.max_attribute_length);
         }
         if !form.is_empty() {
             skip_element(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, depth)?;
@@ -479,8 +493,10 @@ pub(super) fn apply_itunes_feed_promotions(feed: &mut FeedMeta) {
         let base = feed.bases.own(&FeedField::ItunesSummary);
         feed.set_summary(guessed_construct(s, base));
     }
-    // itunes:image href always wins over RSS <image> (#287).
-    if let Some(url) = image {
+    // itunes:image href always wins over RSS <image> (#287), unless it would blank it.
+    if let Some(url) = image
+        && !would_blank(&url, feed.image.as_ref().map(|i| i.url.as_str()))
+    {
         feed.image = Some(Image::new(url.into()));
         feed.bases.clear(&FeedField::ImageTitle);
         feed.bases.clear(&FeedField::ImageDescription);
@@ -565,6 +581,23 @@ pub(super) fn apply_itunes_entry_promotions(entry: &mut Entry) {
 #[cfg(test)]
 mod tests {
     use crate::types::TextConstruct;
+
+    #[test]
+    fn a_bad_itunes_image_does_not_blank_a_good_atom_one() -> crate::Result<()> {
+        let images = r#"<itunes:image href="http://e.com/a.png"/>
+            <itunes:image href="javascript:x"/>"#;
+        let xml = format!(
+            r#"<feed xmlns="http://www.w3.org/2005/Atom"
+            xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd">
+            {images}<entry>{images}</entry></feed>"#
+        );
+        let feed = crate::parse(xml.as_bytes())?;
+        for image in [&feed.feed.image, &feed.entries[0].image] {
+            let url = image.as_ref().map(|i| i.url.as_str());
+            assert_eq!(url, Some("http://e.com/a.png"));
+        }
+        Ok(())
+    }
 
     #[test]
     fn a_plain_promoted_value_reports_its_own_xml_base() -> crate::Result<()> {

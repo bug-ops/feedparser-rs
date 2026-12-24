@@ -441,22 +441,35 @@ pub fn parse_with_implied_ends(
     scope: ItemScope,
     mut pass: impl FnMut(Option<ImpliedEnds<'_>>) -> (ParsedFeed, Option<Resync>),
 ) -> ParsedFeed {
-    let (first, resync) = pass(Some(ImpliedEnds {
-        scope,
-        resync: None,
-    }));
-    let Some(resync) = resync else {
-        return first;
+    parse_with_late_base(scope, |implied, _| {
+        let (feed, resync) = pass(implied);
+        (feed, resync, None)
+    })
+}
+
+/// [`parse_with_implied_ends`] for a format whose document can declare the base of its
+/// items after some of them.
+///
+/// `pass` also reports such a base. The pass that is kept then runs once more with it as
+/// its second argument, so there are at most three passes.
+pub fn parse_with_late_base(
+    scope: ItemScope,
+    mut pass: impl FnMut(
+        Option<ImpliedEnds<'_>>,
+        Option<&str>,
+    ) -> (ParsedFeed, Option<Resync>, Option<String>),
+) -> ParsedFeed {
+    let implied = |resync| Some(ImpliedEnds { scope, resync });
+    let (first, resync, first_base) = pass(implied(None), None);
+    let second = resync.as_ref().and_then(|resync| {
+        let (second, _, base) = pass(implied(Some(resync)), None);
+        (second.entries.len() > first.entries.len()).then_some((second, base))
+    });
+    let (kept, late_base, resync) = match second {
+        Some((second, base)) => (second, base, resync.as_ref()),
+        None => (first, first_base, None),
     };
-    let (second, _) = pass(Some(ImpliedEnds {
-        scope,
-        resync: Some(&resync),
-    }));
-    if second.entries.len() > first.entries.len() {
-        second
-    } else {
-        first
-    }
+    late_base.map_or(kept, |base| pass(implied(resync), Some(&base)).0)
 }
 
 /// Compares namespace URIs as feeds misspell them: scheme `http` or `https`, with or
@@ -1644,6 +1657,30 @@ mod tests {
             (feed_titled("first", 0), None)
         });
         assert_eq!(feed.feed.title.as_deref(), Some("first"));
+    }
+
+    #[test]
+    fn a_late_base_repeats_only_the_kept_pass() {
+        let passes = |second: usize| {
+            let mut seen = Vec::new();
+            parse_with_late_base(ITEM_SCOPE, |implied, base| {
+                let resynced = implied.is_some_and(|i| i.resync.is_some());
+                seen.push((resynced, base.map(str::to_owned)));
+                let entries = if resynced { second } else { 2 };
+                let resync = (!resynced).then(|| Resync { unclosed: vec![] });
+                (feed_titled("t", entries), resync, Some("b".to_string()))
+            });
+            seen
+        };
+        let repeated = |resynced| {
+            [
+                (false, None),
+                (true, None),
+                (resynced, Some("b".to_string())),
+            ]
+        };
+        assert_eq!(passes(2), repeated(false));
+        assert_eq!(passes(3), repeated(true));
     }
 
     #[test]

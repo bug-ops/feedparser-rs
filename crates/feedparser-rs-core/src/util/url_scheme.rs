@@ -74,7 +74,7 @@ pub fn classify(url: &str) -> SchemeClass {
     SchemeClass::Relative
 }
 
-fn is_unacceptable(url: &str) -> bool {
+pub fn is_unacceptable(url: &str) -> bool {
     classify(url) == SchemeClass::Unacceptable
 }
 
