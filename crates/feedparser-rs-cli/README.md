@@ -14,7 +14,7 @@ cargo install feedparser-rs-cli
 ## Usage
 
 ```bash
-fprs fetch 'https://example.com/feed.xml'           # the 10 newest entries in document order
+fprs fetch 'https://example.com/feed.xml'           # the first 10 entries in document order
 fprs show 'https://example.com/feed.xml' --id ID    # one entry as plain text
 ```
 

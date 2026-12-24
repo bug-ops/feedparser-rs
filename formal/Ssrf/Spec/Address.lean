@@ -1,7 +1,7 @@
 import Ssrf.Model
 import Ssrf.Spec.Registry
 
-/-! FR-018: which IP addresses are rejected, against the IANA registries. -/
+/-! FR-019: which IP addresses are rejected, against the IANA registries. -/
 namespace Ssrf.Spec
 
 /-- Project addition to the IPv4 registry: multicast. -/

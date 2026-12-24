@@ -43,15 +43,47 @@ pub fn body(entry: &Entry) -> Option<(&str, Markup)> {
     })
 }
 
-/// Drops control characters other than newline and tab, and bidirectional overrides.
+/// Drops control characters other than newline and tab, and [`is_invisible`] characters.
+/// The Unicode line and paragraph separators become newlines.
 pub fn clean(value: &str) -> String {
     value
         .chars()
-        .filter(|&c| {
-            (!c.is_control() || c == '\n' || c == '\t')
-                && !matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        .filter_map(|c| match c {
+            '\n' | '\t' => Some(c),
+            '\u{2028}' | '\u{2029}' => Some('\n'),
+            _ => (!c.is_control() && !is_invisible(c)).then_some(c),
         })
         .collect()
+}
+
+/// Characters that change what a value holds without showing: bidirectional controls, tag
+/// characters, zero-width and filler characters, variation selectors. U+200C, U+200D,
+/// U+FE0E and U+FE0F stay, since Persian, Indic scripts and emoji need them.
+const fn is_invisible(c: char) -> bool {
+    matches!(
+        c,
+        '\u{ad}'
+            | '\u{34f}'
+            | '\u{61c}'
+            | '\u{115f}'
+            | '\u{1160}'
+            | '\u{17b4}'
+            | '\u{17b5}'
+            | '\u{180b}'..='\u{180f}'
+            | '\u{200b}'
+            | '\u{200e}'
+            | '\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}'
+            | '\u{3164}'
+            | '\u{fe00}'..='\u{fe0d}'
+            | '\u{feff}'
+            | '\u{ffa0}'
+            | '\u{fff0}'..='\u{fffb}'
+            | '\u{1bca0}'..='\u{1bca3}'
+            | '\u{1d173}'..='\u{1d17a}'
+            | '\u{e0000}'..='\u{e0fff}'
+    )
 }
 
 /// Whether the tag `<...>` ends a line: `br`, or the end of a block element.
@@ -169,6 +201,15 @@ mod tests {
     #[test]
     fn control_and_override_characters_are_dropped() {
         assert_eq!(clean("a\u{1b}[31m\u{9b}b\u{202e}c\r\n\td"), "a[31mbc\n\td");
+    }
+
+    #[test]
+    fn invisible_characters_are_dropped() {
+        let hidden = "a\u{e0001}\u{e0069}\u{e007f}\u{200b}\u{2060}\u{feff}\u{ad}\u{fe01}\u{e0100}b";
+        assert_eq!(clean(hidden), "ab");
+        assert_eq!(clean("a\u{2028}b"), "a\nb");
+        let kept = "\u{645}\u{200c}\u{647} \u{1f468}\u{200d}\u{1f469} \u{2764}\u{fe0f}";
+        assert_eq!(clean(kept), kept);
     }
 
     #[test]

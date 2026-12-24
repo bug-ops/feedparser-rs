@@ -1,21 +1,21 @@
 //! Resolves the relative URLs of a JSON Feed against the document base.
 //!
 //! JSON Feed has no `xml:base`, so the base is known only for a fetched document. This
-//! runs after parsing, so authors an item inherited from the feed are covered too.
+//! runs before entries inherit the feed's authors, which are then already resolved.
 
 use crate::{
-    types::{Entry, FeedMeta, ParsedFeed, Person, Url},
+    types::{Entry, FeedMeta, Person, Url},
     util::base_url::BaseUrlContext,
 };
 
-/// Joins every relative URL member of `feed` to `base` and records the base on the
-/// content blocks. Without a base the feed is left as parsed.
-pub fn resolve_urls(feed: &mut ParsedFeed, base: &BaseUrlContext) {
+/// Joins every relative URL member of `feed` and `entries` to `base` and records the base
+/// on the content blocks. Without a base they are left as parsed.
+pub(super) fn resolve_urls(feed: &mut FeedMeta, entries: &mut [Entry], base: &BaseUrlContext) {
     if base.base().is_none() {
         return;
     }
-    resolve_feed(&mut feed.feed, base);
-    for entry in &mut feed.entries {
+    resolve_feed(feed, base);
+    for entry in entries {
         resolve_entry(entry, base);
     }
 }

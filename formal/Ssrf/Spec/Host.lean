@@ -1,9 +1,9 @@
 import Ssrf.Model
 
-/-! FR-019: which host names are rejected. -/
+/-! FR-020: which host names are rejected. -/
 namespace Ssrf.Spec
 
-/-- The names FR-019 rejects, written for a lower-case name without trailing dots. -/
+/-- The names FR-020 rejects, written for a lower-case name without trailing dots. -/
 def Listed (name : List Char) : Prop :=
   (∃ s ∈ ["localhost", "localhost.localdomain", "127.0.0.1", "::1", "[::1]",
       "metadata.google.internal", "169.254.169.254", "metadata", "metadata.azure.com"],

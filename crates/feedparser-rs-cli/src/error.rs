@@ -69,6 +69,7 @@ impl From<FeedError> for CliError {
 }
 
 impl CliError {
+    /// The `error.code` of this failure, which also decides the exit status.
     pub fn code(&self) -> ErrorCode {
         match self {
             Self::Usage(_) => ErrorCode::Usage,
@@ -97,6 +98,8 @@ impl CliError {
         }
     }
 
+    /// Why the run failed, for reading. It may quote the feed or the server: clean and cap
+    /// it before printing.
     pub fn message(&self) -> String {
         match self {
             Self::Usage(message) => message.clone(),

@@ -1,6 +1,6 @@
 import Ssrf.Spec.Host
 
-/-! Proofs of FR-019. -/
+/-! Proofs of FR-020. -/
 namespace Ssrf.Proofs
 
 open Ssrf Ssrf.Spec

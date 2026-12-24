@@ -20,7 +20,6 @@ use crate::{
     },
 };
 use quick_xml::events::{BytesStart, Event};
-use url::Url;
 
 use super::common::{
     EVENT_BUFFER_CAPACITY, ElementForm, LimitedCollectionExt, MALFORMED_ATTRIBUTES_ERROR,
@@ -217,8 +216,6 @@ fn parse_rss20_pass<'a>(
 }
 
 /// The context under `element`'s `xml:base`.
-// ASSUMPTION: a base that stays relative is not a base: it resolves nothing and would
-// keep the channel link from becoming the base.
 fn scoped_base<'a>(
     base: &'a BaseUrlContext,
     element: &BytesStart<'_>,
@@ -226,7 +223,6 @@ fn scoped_base<'a>(
 ) -> Cow<'a, BaseUrlContext> {
     extract_xml_base(element, max_attribute_length)
         .map(|xml_base| base.child_with_base(&xml_base))
-        .filter(|child| child.base().is_some_and(|url| Url::parse(url).is_ok()))
         .map_or(Cow::Borrowed(base), Cow::Owned)
 }
 
@@ -4417,6 +4413,37 @@ mod tests {
             feed.entries[0].link.as_deref(),
             Some("http://example.com/dir/post")
         );
+    }
+
+    #[test]
+    fn test_parse_rss_channel_atom_link_is_resolved() {
+        let xml = br#"<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
+            <channel xml:base="http://example.com/dir/feed.xml">
+            <atom:link rel="next" href="?page=2"/></channel></rss>"#;
+
+        let feed = parse_rss20(xml).unwrap();
+
+        let expected = "http://example.com/dir/feed.xml?page=2";
+        assert_eq!(feed.feed.next_url.as_deref(), Some(expected));
+        assert_eq!(feed.feed.links[0].href.as_str(), expected);
+    }
+
+    #[test]
+    fn test_parse_rss_unusable_xml_base_keeps_channel_link_as_base() {
+        for xml_base in ["urn:x:y", "http://localhost/"] {
+            let xml = format!(
+                r#"<rss version="2.0" xml:base="{xml_base}"><channel>
+                <link>http://example.com/</link><item><link>p</link></item></channel></rss>"#
+            );
+
+            let feed = parse_rss20(xml.as_bytes()).unwrap();
+
+            assert_eq!(
+                feed.entries[0].link.as_deref(),
+                Some("http://example.com/p"),
+                "{xml_base}"
+            );
+        }
     }
 
     #[test]

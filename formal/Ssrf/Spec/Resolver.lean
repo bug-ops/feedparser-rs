@@ -1,9 +1,9 @@
 import Ssrf.Model
 
-/-! FR-020: which resolved addresses the resolver hands to the connection. -/
+/-! FR-021: which resolved addresses the resolver hands to the connection. -/
 namespace Ssrf.Spec
 
-/-- The classifier of FR-018 gives no reason to reject the address. -/
+/-- The classifier of FR-019 gives no reason to reject the address. -/
 def Allowed : Addr → Prop
   | .v4 ip => classifyV4 ip = none
   | .v6 ip => classifyV6 ip = none

@@ -25,7 +25,8 @@ fprs fetch 'https://example.com/feed.xml' --limit 3
 
 The source is an `http` or `https` URL, a file path, or `-` for standard input. The document has
 the feed `title` and `link`, `total_entries`, `truncated`, and `entries`, each with `id`, `title`,
-`link` and `published`, in the order of the feed. `bozo: true` means the feed is broken in some
+`link` and `published`, in the order of the feed, which need not be newest first: check `published`
+before you call an entry new. `bozo: true` means the feed is broken in some
 way and `bozo_exception` says how; the entries that could be read are still there.
 
 ## Read one entry

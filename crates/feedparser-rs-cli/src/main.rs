@@ -44,10 +44,10 @@ enum Command {
         #[arg(long, default_value_t = 10, value_parser = clap::value_parser!(u8).range(0..=100))]
         limit: u8,
         /// `etag` of an earlier fetch of the same URL
-        #[arg(long)]
+        #[arg(long, allow_hyphen_values = true)]
         etag: Option<String>,
         /// `modified` of an earlier fetch of the same URL
-        #[arg(long)]
+        #[arg(long, allow_hyphen_values = true)]
         modified: Option<String>,
     },
     /// Print one entry as plain text
@@ -119,5 +119,24 @@ fn main() -> ExitCode {
             emit(&error.render().to_string(), ExitCode::SUCCESS)
         }
         Err(error) => fail(&CliError::Usage(error.render().to_string())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::assert_matches;
+
+    #[test]
+    fn validators_may_start_with_a_hyphen() {
+        let cli = Cli::try_parse_from(["fprs", "fetch", "u", "--etag", "-a", "--modified", "-1"])
+            .map_err(|error| error.to_string());
+
+        assert_matches!(
+            cli,
+            Ok(Cli {
+                command: Command::Fetch { etag: Some(etag), modified: Some(modified), .. }
+            }) if etag == "-a" && modified == "-1"
+        );
     }
 }

@@ -256,11 +256,7 @@ fn parse_detected(
             Ok(parsed)
         }
 
-        Detected::JsonFeed(_) => {
-            let mut parsed = json::parse_json_feed_with_limits(data, options.limits)?;
-            json::resolve_urls(&mut parsed, base);
-            Ok(parsed)
-        }
+        Detected::JsonFeed(_) => json::parse_json_feed_with_base(data, options.limits, base),
 
         // Unknown format - return a bozo feed since the format is unrecognized.
         // The bozo pattern requires we never panic and always return partial data,

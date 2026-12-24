@@ -1,5 +1,7 @@
 //! The JSON documents, and the caps that bound them.
 
+use std::fmt::Write as _;
+
 use feedparser_rs::{Entry, ParsedFeed};
 use serde::Serialize;
 
@@ -188,8 +190,30 @@ fn reason(feed: &ParsedFeed) -> Option<String> {
 /// A link is dropped rather than cut: a shortened URL would point elsewhere.
 fn link(value: Option<&str>) -> Option<String> {
     value
-        .map(clean)
+        .map(|link| escape_link(&clean(link)))
         .filter(|link| !link.is_empty() && link.len() <= MAX_LINK_BYTES)
+}
+
+/// Percent-encodes what would end a quoted shell word or expand inside one, whitespace, and
+/// the joiners and selectors that [`clean`] keeps for text. The URL stays the same one.
+fn escape_link(link: &str) -> String {
+    let mut escaped = String::with_capacity(link.len());
+    for c in link.chars() {
+        let unsafe_in_link = c.is_whitespace()
+            || matches!(
+                c,
+                '\'' | '"' | '`' | '$' | '\\' | '\u{200c}' | '\u{200d}' | '\u{fe0e}' | '\u{fe0f}'
+            );
+        if unsafe_in_link {
+            for byte in c.encode_utf8(&mut [0; 4]).bytes() {
+                // Writing to a `String` cannot fail.
+                let _ = write!(escaped, "%{byte:02X}");
+            }
+        } else {
+            escaped.push(c);
+        }
+    }
+    escaped
 }
 
 /// A validator that the caller can quote on a shell command line, else nothing.
@@ -319,6 +343,16 @@ mod tests {
             link(Some("https://e.com/\u{1}x")).as_deref(),
             Some("https://e.com/x")
         );
+    }
+
+    #[test]
+    fn a_link_cannot_leave_a_quoted_shell_word() {
+        assert_eq!(
+            link(Some("https://e.com/$(id)`id`';\"\\ a\u{200d}?q=1&r=é#f")).as_deref(),
+            Some("https://e.com/%24(id)%60id%60%27;%22%5C%20a%E2%80%8D?q=1&r=é#f")
+        );
+        // The cap applies to what is printed.
+        assert_eq!(link(Some(&"'".repeat(MAX_LINK_BYTES / 2))), None);
     }
 
     #[test]

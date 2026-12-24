@@ -1,7 +1,7 @@
 import Ssrf.Spec.Address
 
 /-!
-Proofs of FR-018. Every check of the classifier is turned into "the address is in a block", so
+Proofs of FR-019. Every check of the classifier is turned into "the address is in a block", so
 that each statement reduces to a finite comparison of blocks against the registry rows, which
 `decide` runs in the kernel.
 -/

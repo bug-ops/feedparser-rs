@@ -489,6 +489,31 @@ mod tests {
     }
 
     #[cfg(feature = "http")]
+    #[test]
+    fn test_feed_from_response_json_author_cap_counts_resolved_bytes() {
+        let authors = [r#"{"name":"a","url":"u","avatar":"v"}"#; 8].join(",");
+        let body = format!(
+            r#"{{"version":"https://jsonfeed.org/version/1.1","title":"t",
+            "authors":[{authors}],"items":[{{"id":"1","content_text":"x"}}]}}"#
+        );
+        for (directory, inherited) in [(String::new(), 8), ("d".repeat(200), 0)] {
+            let mut response = response("application/feed+json", body.as_bytes());
+            response.url = format!("https://example.com/{directory}/feed.json");
+
+            let feed = feed_from_response(response, &ParseOptions::default()).unwrap();
+
+            assert_eq!(feed.entries[0].authors.len(), inherited, "{directory}");
+            assert!(
+                feed.feed.authors[0]
+                    .uri
+                    .as_deref()
+                    .unwrap()
+                    .starts_with("https://")
+            );
+        }
+    }
+
+    #[cfg(feature = "http")]
     fn response(content_type: &str, body: &[u8]) -> FeedHttpResponse {
         FeedHttpResponse {
             status: 200,

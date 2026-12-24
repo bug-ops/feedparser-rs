@@ -14,8 +14,9 @@
 'component: cli':
   - changed-files:
     - any-glob-to-any-file:
-      - 'crates/feedparser-rs-cli/**/*'
-      - '!crates/feedparser-rs-cli/tests/**'
+      - 'crates/feedparser-rs-cli/src/**'
+      - 'crates/feedparser-rs-cli/Cargo.toml'
+      - 'crates/feedparser-rs-cli/README.md'
       - 'skills/**'
 
 'component: python':

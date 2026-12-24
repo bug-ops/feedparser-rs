@@ -142,8 +142,11 @@ fn add_atom_link(
 ) {
     let max = xml.limits.max_attribute_length;
     let attr = |key| find_attribute(attrs, key).map(|value| truncate_to_length(value, max));
-    let Some(href) =
-        attr(b"href").filter(|href| !href.is_empty() && !base.resolve_safe(href).is_empty())
+    // Empty covers both a missing target and a URL blanked for its scheme.
+    let Some(href) = attr(b"href")
+        .filter(|href| !href.is_empty())
+        .map(|href| base.resolve_safe(&href))
+        .filter(|href| !href.is_empty())
     else {
         return;
     };

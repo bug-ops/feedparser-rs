@@ -1,6 +1,6 @@
 import Ssrf.Spec.Resolver
 
-/-! Proofs of FR-020. -/
+/-! Proofs of FR-021. -/
 namespace Ssrf.Proofs
 
 open Ssrf Ssrf.Spec

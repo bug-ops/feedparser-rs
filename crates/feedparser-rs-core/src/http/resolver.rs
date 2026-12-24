@@ -112,7 +112,7 @@ mod tests {
         ]
     }
 
-    /// FR-020: the filter keeps what the model's resolver keeps, in the same order.
+    /// FR-021: the filter keeps what the model's resolver keeps, in the same order.
     #[test]
     #[ignore = "needs the Lean oracle; the formal-diff CI job runs it with --ignored"]
     fn filter_safe_addrs_agrees_with_the_model() {

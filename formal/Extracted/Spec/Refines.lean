@@ -2,7 +2,7 @@ import Generated.Funs
 import Ssrf.Model
 
 /-!
-L3 of FR-018: the classifier extracted from `util/ssrf.rs` is the model the L2 statements are
+L3 of FR-019: the classifier extracted from `util/ssrf.rs` is the model the L2 statements are
 about. The two translations below are part of the statement: each variant of the Rust enum is
 read as the model's variant of the same meaning.
 -/

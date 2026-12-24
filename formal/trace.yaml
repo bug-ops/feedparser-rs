@@ -1,7 +1,7 @@
 version: 1
 package: Ssrf
 requirements:
-  FR-018:
+  FR-019:
     source: specs/safety/spec.md
     kind: policy
     target: L2
@@ -27,7 +27,7 @@ requirements:
       - prop: Ssrf.Spec.overblocksAreReal
         theorem: Ssrf.Proofs.overblocksAreReal
     witnesses: [Ssrf.Spec.v4NotGlobalRejected_witness, Ssrf.Spec.v4NotApplicableRejected_witness, Ssrf.Spec.v6NotGlobalRejected_witness, Ssrf.Spec.v6NotApplicableRejected_witness, Ssrf.Spec.lowEmbeddingDecides_witness, Ssrf.Spec.sixToFourDecides_witness, Ssrf.Spec.v4RejectedOnlyIfListed_witness, Ssrf.Spec.v6RejectedOnlyIfListed_witness, Ssrf.Spec.overblocksAreReal_witness]
-  FR-019:
+  FR-020:
     source: specs/safety/spec.md
     kind: policy
     target: L2
@@ -41,7 +41,7 @@ requirements:
       - prop: Ssrf.Spec.hostRejectedIffListed
         theorem: Ssrf.Proofs.hostRejectedIffListed
     witnesses: [Ssrf.Spec.hostTrailingDots_witness, Ssrf.Spec.hostAsciiCase_witness, Ssrf.Spec.hostRejectedIffListed_witness]
-  FR-020:
+  FR-021:
     source: specs/safety/spec.md
     kind: invariant
     target: L2

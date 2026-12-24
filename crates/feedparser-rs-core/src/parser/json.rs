@@ -6,8 +6,6 @@ mod extensions;
 mod project;
 mod resolve;
 
-pub(super) use resolve::resolve_urls;
-
 use crate::{
     ParserLimits,
     error::{FeedError, Result},
@@ -17,6 +15,7 @@ use crate::{
         ParseFrom, ParsedFeed, Person, Tag, TextConstruct,
     },
     util::{
+        base_url::BaseUrlContext,
         date::parse_date,
         url_scheme::{SchemeClass, classify},
     },
@@ -38,6 +37,15 @@ pub fn parse_json_feed(data: &[u8]) -> Result<ParsedFeed> {
 
 /// Parse JSON Feed with custom limits
 pub fn parse_json_feed_with_limits(data: &[u8], limits: ParserLimits) -> Result<ParsedFeed> {
+    parse_json_feed_with_base(data, limits, &BaseUrlContext::new())
+}
+
+/// [`parse_json_feed_with_limits`] for a document whose relative URLs resolve against `base`.
+pub fn parse_json_feed_with_base(
+    data: &[u8],
+    limits: ParserLimits,
+    base: &BaseUrlContext,
+) -> Result<ParsedFeed> {
     limits
         .check_feed_size(data.len())
         .map_err(|e| FeedError::InvalidFormat(e.to_string()))?;
@@ -70,6 +78,9 @@ pub fn parse_json_feed_with_limits(data: &[u8], limits: ParserLimits) -> Result<
     feed.feed.json_extensions = projected.extensions.into_map();
 
     feed.entries = projected.entries;
+    // Before inheritance: a feed author is then resolved once, not once per entry, and the
+    // inheritance cap counts the resolved bytes.
+    resolve::resolve_urls(&mut feed.feed, &mut feed.entries, base);
     inherit_feed_defaults(&mut feed.entries, &json, &feed.feed.authors);
 
     // Set last so it overrides the unknown-version message.

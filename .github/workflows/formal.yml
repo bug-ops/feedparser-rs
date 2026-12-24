@@ -228,7 +228,7 @@ jobs:
 
           title="IANA special-purpose registries differ from the formal model"
           body=$(printf 'The nightly comparison with formal/Ssrf/Spec/Registry.lean found:\n\n%s\n' "$report")
-          number=$(gh issue list --state open --search "in:title \"$title\"" --json number --jq '.[0].number // empty')
+          number=$(gh issue list --state open --author "app/github-actions" --search "in:title \"$title\"" --json number --jq '.[0].number // empty')
           if [[ -n $number ]]; then
             gh issue edit "$number" --body "$body"
           else
