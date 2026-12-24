@@ -3,8 +3,6 @@
 //! Feed-level elements, item/entry-level elements and the post-parse promotions into
 //! the standard fields live here once, so RSS and Atom cannot drift apart.
 
-use std::collections::HashMap;
-
 use quick_xml::events::{BytesStart, Event};
 
 use super::{
@@ -14,7 +12,7 @@ use super::{
         read_item_prose, read_item_text, read_prose, read_text, skip_element,
     },
     context::{EntryCtx, XmlCtx, XmlReader},
-    item_ns::{ElementNamespace, ItemFormat, add_last_author, classify_nested},
+    item_ns::{ElementNamespace, ItemFormat, add_last_author, classify},
 };
 use crate::{
     ParserLimits,
@@ -42,7 +40,6 @@ pub(super) fn parse_feed_itunes(
     xml: &mut XmlCtx,
     local: &str,
     attrs: Attrs,
-    namespaces: &HashMap<String, String>,
     feed: &mut FeedMeta,
     depth: &mut usize,
     form: ElementForm,
@@ -55,7 +52,7 @@ pub(super) fn parse_feed_itunes(
                 itunes_feed_meta(feed).owner = Some(owner);
             }
         }
-        "category" => parse_itunes_category(xml, attrs, namespaces, feed, form),
+        "category" => parse_itunes_category(xml, attrs, feed, form),
         "image" => {
             if let Some(href) = non_blank_href(attrs) {
                 let url = truncate_to_length(href, xml.limits.max_attribute_length);
@@ -195,16 +192,12 @@ enum CategoryStep {
 ///
 /// `open_depth` is the reader depth inside the innermost open category. An end tag is not
 /// classified by name: a prefix declared on its element is already out of scope.
-fn next_category_step(
-    xml: &mut XmlCtx,
-    namespaces: &HashMap<String, String>,
-    open_depth: Option<usize>,
-) -> CategoryStep {
+fn next_category_step(xml: &mut XmlCtx, open_depth: Option<usize>) -> CategoryStep {
     xml.buf.clear();
     let event = xml.reader.read_event_into(xml.buf);
     let is_category = |name: &str| {
         name == "category"
-            || classify_nested(name, xml.reader, namespaces) == ElementNamespace::Itunes("category")
+            || classify(name, &[], xml.reader) == ElementNamespace::Itunes("category")
     };
     let (start, form) = match event {
         Event::Start(e) if is_category(e.name().as_ref()) => (e.into_owned(), ElementForm::Start),
@@ -235,13 +228,13 @@ fn next_category_step(
 /// Reads every nested `<itunes:category>` text of an open category, in document order.
 ///
 /// The count is bounded by `max_tags`; categories without `text` are skipped.
-fn read_subcategories(xml: &mut XmlCtx, namespaces: &HashMap<String, String>) -> Vec<String> {
+fn read_subcategories(xml: &mut XmlCtx) -> Vec<String> {
     let max = xml.limits.max_attribute_length;
     let max_tags = xml.limits.max_tags;
     let mut subcategories: Vec<String> = Vec::new();
     let mut open = vec![xml.reader.depth()];
     while !open.is_empty() {
-        match next_category_step(xml, namespaces, open.last().copied()) {
+        match next_category_step(xml, open.last().copied()) {
             CategoryStep::Child(e, form) => {
                 if !form.is_empty() {
                     open.push(xml.reader.depth());
@@ -272,18 +265,14 @@ fn category_text(xml: &XmlCtx, attrs: Attrs) -> String {
 ///
 /// Textless descendants are walked with an explicit counter, not recursion, so the stack
 /// stays flat however deep `max_nesting_depth` allows the chain to go.
-fn parse_orphan_subcategories(
-    xml: &mut XmlCtx,
-    namespaces: &HashMap<String, String>,
-    feed: &mut FeedMeta,
-) {
+fn parse_orphan_subcategories(xml: &mut XmlCtx, feed: &mut FeedMeta) {
     let mut open = vec![xml.reader.depth()];
     while !open.is_empty() {
-        match next_category_step(xml, namespaces, open.last().copied()) {
+        match next_category_step(xml, open.last().copied()) {
             CategoryStep::Child(e, form) => {
                 let text = category_text(xml, &collect_attributes(&e).0);
                 if !text.is_empty() {
-                    push_category(xml, namespaces, feed, text, form);
+                    push_category(xml, feed, text, form);
                 } else if !form.is_empty() {
                     open.push(xml.reader.depth());
                 }
@@ -302,33 +291,21 @@ fn parse_orphan_subcategories(
 /// Every nested subcategory becomes a tag; `ItunesCategory::subcategory` keeps the first.
 /// A category without a `text` attribute adds nothing itself, but its children are
 /// processed as top-level categories.
-fn parse_itunes_category(
-    xml: &mut XmlCtx,
-    attrs: Attrs,
-    namespaces: &HashMap<String, String>,
-    feed: &mut FeedMeta,
-    form: ElementForm,
-) {
+fn parse_itunes_category(xml: &mut XmlCtx, attrs: Attrs, feed: &mut FeedMeta, form: ElementForm) {
     let text = category_text(xml, attrs);
     if !text.is_empty() {
-        push_category(xml, namespaces, feed, text, form);
+        push_category(xml, feed, text, form);
     } else if !form.is_empty() {
-        parse_orphan_subcategories(xml, namespaces, feed);
+        parse_orphan_subcategories(xml, feed);
     }
 }
 
 /// Reads the nested subcategories of a category with `text` and stores its tags and entry.
-fn push_category(
-    xml: &mut XmlCtx,
-    namespaces: &HashMap<String, String>,
-    feed: &mut FeedMeta,
-    text: String,
-    form: ElementForm,
-) {
+fn push_category(xml: &mut XmlCtx, feed: &mut FeedMeta, text: String, form: ElementForm) {
     let subcategories = if form.is_empty() {
         Vec::new()
     } else {
-        read_subcategories(xml, namespaces)
+        read_subcategories(xml)
     };
 
     let max_tags = xml.limits.max_tags;

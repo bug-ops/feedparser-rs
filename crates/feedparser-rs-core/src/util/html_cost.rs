@@ -3,14 +3,18 @@
 //! html5ever's serializer rescans up to the next `<`, `>` or end of the text node for
 //! every `&` and `0xC2` byte, so serializing is quadratic in long text runs (#684). Which
 //! bytes end up in one text node depends on the tree builder, so the fragment is parsed
-//! with a sink that keeps only the tree shape and a running cost per text node.
+//! with a sink that keeps only the tree shape and a running cost per text node. The parse
+//! also holds the markup of the elements, and the formatting elements left open, to a budget.
 //!
 //! The sink mirrors the DOM ammonia builds (`ammonia::rcdom`), in the same `div` context:
 //! adjacent appended text merges, moved nodes never do.
 
-use html5ever::interface::tree_builder::{ElementFlags, NodeOrText, QuirksMode, TreeSink};
+use super::sanitize::{ACTIVE_ELEMENTS, FORMATTING_ELEMENTS, LINK_REL, contains_name_ci};
+use html5ever::interface::tree_builder::{ElementFlags, NodeOrText, QuirksMode, Tracer, TreeSink};
 use html5ever::tendril::{StrTendril, TendrilSink};
-use html5ever::{Attribute, ExpandedName, ParseOpts, QualName, local_name, ns, parse_fragment};
+use html5ever::{
+    Attribute, ExpandedName, ParseOpts, Parser, QualName, local_name, ns, parse_fragment,
+};
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -20,56 +24,308 @@ use std::sync::LazyLock;
 /// Serializer steps allowed per input byte.
 const COST_PER_INPUT_BYTE: u64 = 256;
 
+/// Bytes of element markup allowed per input byte.
+const MARKUP_PER_INPUT_BYTE: u64 = 16;
+
+/// Element markup every fragment may stand for, however short it is.
+const MARKUP_FLOOR: u64 = 4096;
+
 /// Bytes handed to the parser between two looks at the cost, so that an over-budget
-/// fragment is not parsed to its end.
-const CHUNK_LEN: usize = 4096;
+/// fragment is abandoned soon after it passes a limit.
+const CHUNK_LEN: usize = 128;
+
+/// Formatting elements a fragment may hold open at once: the tree builder looks through them
+/// for later tags.
+const MAX_OPEN_FORMATTING: usize = 256;
+
+/// Elements whose tags open and close nothing but themselves.
+const PHRASING_ELEMENTS: &[&str] = &[
+    "abbr", "cite", "del", "ins", "kbd", "mark", "q", "span", "sub", "sup",
+];
+
+/// Void elements that may stand inside a formatting element.
+const VOID_PHRASING_ELEMENTS: &[&str] = &["br", "img", "wbr"];
 
 /// Attribute values below this length are scanned again rather than memoized.
 const MEMO_MIN_LEN: usize = 64;
 
-/// Whether serializing `input` after sanitization stays linear in its length.
+/// Scan results of long attribute values, by buffer.
+type ValueMemo = HashMap<(*const u8, usize), u64>;
+
+/// What serializing a parsed fragment takes, and the limit it is held to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Cost {
+    /// Bytes the serializer rescans in text and attribute values.
+    rescans: u64,
+    /// Bytes of markup the elements of the tree stand for.
+    markup: u64,
+}
+
+impl Cost {
+    fn budget_for(input: &str) -> Self {
+        let len = input.len() as u64;
+        Self {
+            rescans: COST_PER_INPUT_BYTE.saturating_mul(len),
+            markup: MARKUP_PER_INPUT_BYTE.saturating_mul(len).max(MARKUP_FLOOR),
+        }
+    }
+
+    const fn exceeds(self, budget: Self) -> bool {
+        self.rescans > budget.rescans || self.markup > budget.markup
+    }
+}
+
+/// Whether sanitizing `input` stays linear in its length.
 pub(super) fn within_serializer_budget(input: &str) -> bool {
-    let (mut ampersands, mut lead_bytes, mut has_tag_open) = (0u64, 0u64, false);
-    for byte in input.bytes() {
+    let (mut ampersands, mut lead_bytes) = (0u64, 0u64);
+    let (mut has_tag_open, mut has_formatting) = (false, false);
+    for (at, byte) in input.bytes().enumerate() {
         match byte {
             b'&' => ampersands += 1,
             0xC2 => lead_bytes += 1,
-            b'<' => has_tag_open = true,
+            b'<' => {
+                has_tag_open = true;
+                has_formatting =
+                    has_formatting || opens_formatting_element(&input.as_bytes()[at + 1..]);
+            }
             _ => {}
         }
     }
     // A reference yields at most two code points, hence two specials per `&`.
     let specials = ampersands.saturating_mul(2).saturating_add(lead_bytes);
-    if specials == 0 || (!has_tag_open && specials <= COST_PER_INPUT_BYTE) {
+    // Nothing to rescan, and nothing the tree builder would add to what is written.
+    if (specials == 0 && (!has_formatting || keeps_formatting_closed(input.as_bytes())))
+        || (!has_tag_open && specials <= COST_PER_INPUT_BYTE)
+    {
         return true;
     }
-    serialization_cost(
-        input,
-        COST_PER_INPUT_BYTE.saturating_mul(input.len() as u64),
-    )
-    .is_some()
+    serialization_cost(input, Cost::budget_for(input)).is_some()
 }
 
-/// Upper bound of the serializer's work on the tree html5ever builds from `input`, or
-/// `None` once it exceeds `budget`.
-fn serialization_cost(input: &str, budget: u64) -> Option<u64> {
-    let mut parser = parse_fragment(
+/// Whether the bytes after a `<` are the start of a formatting element's start tag.
+fn opens_formatting_element(after_angle: &[u8]) -> bool {
+    FORMATTING_ELEMENTS.iter().any(|name| {
+        after_angle
+            .split_at_checked(name.len())
+            .is_some_and(|(head, tail)| {
+                head.eq_ignore_ascii_case(name.as_bytes())
+                    && tail
+                        .first()
+                        .is_none_or(|&b| b.is_ascii_whitespace() || matches!(b, b'/' | b'>'))
+            })
+    })
+}
+
+/// Whether the tags alone show that the formatting elements of `input` are plainly nested,
+/// each holding only properly nested inline elements until its end tag, and few enough are
+/// open at once. Spares ordinary markup a parse. Syntax this might read differently from
+/// html5ever is a `false`.
+fn keeps_formatting_closed(mut input: &[u8]) -> bool {
+    // The formatting elements still open, and what was opened inside them.
+    let mut open: Vec<&[u8]> = Vec::new();
+    while let Some(at) = input.iter().position(|&b| b == b'<') {
+        let after_angle = &input[at + 1..];
+        let rest = match after_angle {
+            [b'!', b'-', b'-', comment @ ..] => after_comment(comment),
+            [b'!' | b'?', ..] => None,
+            [b'/', tag @ ..] => end_tag(tag, &mut open),
+            [first, ..] if first.is_ascii_alphabetic() => start_tag(after_angle, &mut open),
+            _ => Some(after_angle),
+        };
+        let Some(rest) = rest else {
+            return false;
+        };
+        if open.len() > MAX_OPEN_FORMATTING {
+            return false;
+        }
+        input = rest;
+    }
+    true
+}
+
+/// Splits a tag name of ASCII letters and digits off `tag`.
+fn split_name(tag: &[u8]) -> Option<(&[u8], &[u8])> {
+    let end = tag.iter().position(|b| !b.is_ascii_alphanumeric())?;
+    let (name, rest) = tag.split_at(end);
+    let ended = rest
+        .first()
+        .is_some_and(|&b| b.is_ascii_whitespace() || matches!(b, b'/' | b'>'));
+    (!name.is_empty() && ended).then_some((name, rest))
+}
+
+/// Reads a start tag, returning what follows it unless it leaves the plain nesting.
+fn start_tag<'a>(tag: &'a [u8], open: &mut Vec<&'a [u8]>) -> Option<&'a [u8]> {
+    let (name, attributes) = split_name(tag)?;
+    if contains_name_ci(ACTIVE_ELEMENTS, name) {
+        return None;
+    }
+    if contains_name_ci(FORMATTING_ELEMENTS, name) {
+        // A second `a` or `nobr` closes the first one wherever it is.
+        if contains_name_ci(&["a", "nobr"], name)
+            && open.iter().any(|o| o.eq_ignore_ascii_case(name))
+        {
+            return None;
+        }
+        open.push(name);
+    } else if !open.is_empty() {
+        if contains_name_ci(PHRASING_ELEMENTS, name) {
+            open.push(name);
+        } else if !contains_name_ci(VOID_PHRASING_ELEMENTS, name) {
+            return None;
+        }
+    }
+    after_attributes(attributes)
+}
+
+/// Reads an end tag, which inside a formatting element must close the innermost element.
+fn end_tag<'a>(tag: &'a [u8], open: &mut Vec<&[u8]>) -> Option<&'a [u8]> {
+    let (name, rest) = split_name(tag)?;
+    if open
+        .pop()
+        .is_some_and(|innermost| !innermost.eq_ignore_ascii_case(name))
+    {
+        return None;
+    }
+    rest.trim_ascii_start().strip_prefix(b">")
+}
+
+/// What follows the `>` of a tag, given what follows its name, if all between is plain
+/// attributes.
+fn after_attributes(mut rest: &[u8]) -> Option<&[u8]> {
+    loop {
+        rest = rest.trim_ascii_start();
+        match rest {
+            [b'>', after @ ..] => return Some(after),
+            [b'/', after @ ..] => rest = after,
+            _ => {
+                let end = rest.iter().position(|&b| {
+                    b.is_ascii_whitespace() || matches!(b, b'/' | b'>' | b'=' | b'"' | b'\'' | b'<')
+                })?;
+                if end == 0 {
+                    return None;
+                }
+                rest = rest[end..].trim_ascii_start();
+                if let [b'=', value @ ..] = rest {
+                    rest = after_value(value.trim_ascii_start())?;
+                }
+            }
+        }
+    }
+}
+
+fn after_value(value: &[u8]) -> Option<&[u8]> {
+    match value {
+        [quote @ (b'"' | b'\''), quoted @ ..] => {
+            let end = quoted.iter().position(|b| b == quote)?;
+            let after = &quoted[end + 1..];
+            after
+                .first()
+                .is_some_and(|&b| b.is_ascii_whitespace() || matches!(b, b'/' | b'>'))
+                .then_some(after)
+        }
+        [b'>', ..] => None,
+        _ => {
+            let end = value
+                .iter()
+                .position(|&b| b.is_ascii_whitespace() || b == b'>')?;
+            Some(&value[end..])
+        }
+    }
+}
+
+/// What follows the `-->` of a comment, given what follows its `<!--`.
+fn after_comment(comment: &[u8]) -> Option<&[u8]> {
+    // `<!-->` and `<!--->` are complete comments.
+    if let Some(after) = comment
+        .strip_prefix(b">")
+        .or_else(|| comment.strip_prefix(b"->"))
+    {
+        return Some(after);
+    }
+    let end = comment.windows(3).position(|w| w == b"-->")?;
+    // `--!>` ends a comment too.
+    (!comment[..end].windows(4).any(|w| w == b"--!>")).then(|| &comment[end + 3..])
+}
+
+/// Finds how many formatting elements the tree builder holds both open and listed as
+/// active, the list it walks for each later formatting tag.
+#[derive(Default)]
+struct OpenFormatting {
+    /// The recount that last traced each node, by node id.
+    traced: RefCell<Vec<usize>>,
+    count: Cell<usize>,
+    /// Formatting elements that had been created when `count` was taken.
+    created: usize,
+    recounts: usize,
+}
+
+impl OpenFormatting {
+    /// Whether the count is past [`MAX_OPEN_FORMATTING`]. A recount walks every open element,
+    /// and only an element created since the last one can have raised the count, so there is
+    /// none until those could have taken it past the cap.
+    fn exceeds_cap(&mut self, parser: &Parser<CostSink>) -> bool {
+        let created = parser.tokenizer.sink.sink.formatting.get();
+        if self.count.get() + (created - self.created) <= MAX_OPEN_FORMATTING {
+            return false;
+        }
+        self.created = created;
+        self.recounts += 1;
+        self.count.set(0);
+        parser.tokenizer.sink.trace_handles(self);
+        self.count.get() > MAX_OPEN_FORMATTING
+    }
+}
+
+impl Tracer for OpenFormatting {
+    type Handle = Handle;
+
+    // A handle is traced once by each list that holds it.
+    fn trace_handle(&self, node: &Handle) {
+        if !node.formatting {
+            return;
+        }
+        let mut traced = self.traced.borrow_mut();
+        if node.id >= traced.len() {
+            traced.resize(node.id + 1, 0);
+        }
+        if std::mem::replace(&mut traced[node.id], self.recounts) == self.recounts {
+            self.count.set(self.count.get() + 1);
+        }
+    }
+}
+
+fn is_formatting(name: &QualName) -> bool {
+    name.ns == ns!(html) && FORMATTING_ELEMENTS.contains(&&*name.local)
+}
+
+/// Upper bound of the cost of the tree html5ever builds from `input`, or `None` once it
+/// exceeds `budget` or holds more than [`MAX_OPEN_FORMATTING`] formatting elements open.
+fn serialization_cost(input: &str, budget: Cost) -> Option<Cost> {
+    cost_within(input, budget, &mut OpenFormatting::default())
+}
+
+fn cost_within(input: &str, budget: Cost, open: &mut OpenFormatting) -> Option<Cost> {
+    let mut parser = cost_parser();
+    let mut rest = input;
+    while !rest.is_empty() {
+        let (chunk, tail) = rest.split_at(rest.floor_char_boundary(CHUNK_LEN));
+        parser.process(StrTendril::from_slice(chunk));
+        if parser.tokenizer.sink.sink.running_cost().exceeds(budget) || open.exceeds_cap(&parser) {
+            return None;
+        }
+        rest = tail;
+    }
+    Some(parser.finish()).filter(|cost| !cost.exceeds(budget))
+}
+
+fn cost_parser() -> Parser<CostSink> {
+    parse_fragment(
         CostSink::new(),
         ParseOpts::default(),
         QualName::new(None, ns!(html), local_name!("div")),
         vec![],
         false,
-    );
-    let mut rest = input;
-    while !rest.is_empty() {
-        let (chunk, tail) = rest.split_at(rest.floor_char_boundary(CHUNK_LEN));
-        parser.process(StrTendril::from_slice(chunk));
-        if parser.tokenizer.sink.sink.text_cost.get() > budget {
-            return None;
-        }
-        rest = tail;
-    }
-    Some(parser.finish()).filter(|&cost| cost <= budget)
+    )
 }
 
 /// Ammonia drops these elements together with their content.
@@ -242,7 +498,7 @@ impl Arena {
                     }
                     stack.extend(*template_contents);
                     attrs.iter().fold(1u64, |sum, attr| {
-                        sum.saturating_add(attribute_cost(&attr.value, &mut memo))
+                        sum.saturating_add(memoized(&attr.value, &mut memo, rescan_cost))
                     })
                 }
                 NodeKind::Document | NodeKind::Other => 0,
@@ -258,30 +514,51 @@ impl Arena {
     }
 }
 
-/// `specials * len`. Reconstructed formatting elements share one value buffer, so long
-/// values are scanned once however often they are cloned.
-fn attribute_cost(value: &StrTendril, memo: &mut HashMap<(*const u8, usize), u64>) -> u64 {
-    let scan = || {
-        let specials = value.bytes().filter(|&b| is_special(b)).count() as u64;
-        specials.saturating_mul(value.len() as u64)
-    };
+/// `scan` of `value`, run once per buffer for long values: elements may share one.
+fn memoized(value: &StrTendril, memo: &mut ValueMemo, scan: fn(&str) -> u64) -> u64 {
     if value.len() < MEMO_MIN_LEN {
-        return scan();
+        return scan(value);
     }
     *memo
         .entry((value.as_ptr(), value.len()))
-        .or_insert_with(scan)
+        .or_insert_with(|| scan(value))
+}
+
+/// Bytes the serializer rescans for an attribute value: `specials * len`.
+fn rescan_cost(value: &str) -> u64 {
+    let specials = value.bytes().filter(|&b| is_special(b)).count() as u64;
+    specials.saturating_mul(value.len() as u64)
+}
+
+/// Bytes the serializer writes for an attribute value.
+fn serialized_len(value: &str) -> u64 {
+    let len: usize = value
+        .chars()
+        .map(|c| match c {
+            '&' => "&amp;".len(),
+            '"' => "&quot;".len(),
+            '<' | '>' => "&lt;".len(),
+            '\u{a0}' => "&nbsp;".len(),
+            _ => c.len_utf8(),
+        })
+        .sum();
+    len as u64
 }
 
 #[derive(Clone)]
 struct Handle {
     id: usize,
     name: Option<Rc<QualName>>,
+    formatting: bool,
 }
 
 impl Handle {
     const fn unnamed(id: usize) -> Self {
-        Self { id, name: None }
+        Self {
+            id,
+            name: None,
+            formatting: false,
+        }
     }
 }
 
@@ -292,6 +569,11 @@ struct CostSink {
     arena: RefCell<Arena>,
     /// Running cost of serialized text. It only grows, so it can end the parse early.
     text_cost: Cell<u64>,
+    /// Markup of every element created so far.
+    markup: Cell<u64>,
+    /// Formatting elements created so far.
+    formatting: Cell<usize>,
+    lengths: RefCell<ValueMemo>,
 }
 
 impl CostSink {
@@ -301,7 +583,36 @@ impl CostSink {
         Self {
             arena: RefCell::new(arena),
             text_cost: Cell::new(0),
+            markup: Cell::new(0),
+            formatting: Cell::new(0),
+            lengths: RefCell::default(),
         }
+    }
+
+    const fn running_cost(&self) -> Cost {
+        Cost {
+            rescans: self.text_cost.get(),
+            markup: self.markup.get(),
+        }
+    }
+
+    /// Counts the tags and attributes a new element is serialized with.
+    fn charge(&self, name: &QualName, attrs: &[Attribute]) {
+        let lengths = &mut *self.lengths.borrow_mut();
+        // ` name="value"`
+        let attribute = |name: &str, value: u64| (name.len() as u64 + 4).saturating_add(value);
+        let rel = if name.local == local_name!("a") {
+            attribute("rel", LINK_REL.len() as u64)
+        } else {
+            0
+        };
+        // `<name></name>`
+        let tags = 2 * name.local.len() as u64 + 5 + rel;
+        let markup = attrs.iter().fold(tags, |sum, attr| {
+            let value = memoized(&attr.value, lengths, serialized_len);
+            sum.saturating_add(attribute(&attr.name.local, value))
+        });
+        self.markup.set(self.markup.get().saturating_add(markup));
     }
 
     fn add(&self, kind: NodeKind) -> Handle {
@@ -316,11 +627,14 @@ impl CostSink {
 
 impl TreeSink for CostSink {
     type Handle = Handle;
-    type Output = u64;
+    type Output = Cost;
     type ElemName<'a> = ExpandedName<'a>;
 
-    fn finish(self) -> u64 {
-        self.arena.into_inner().cost()
+    fn finish(self) -> Cost {
+        Cost {
+            markup: self.markup.get(),
+            rescans: self.arena.into_inner().cost(),
+        }
     }
 
     fn parse_error(&self, _msg: Cow<'static, str>) {}
@@ -350,6 +664,11 @@ impl TreeSink for CostSink {
     }
 
     fn create_element(&self, name: QualName, attrs: Vec<Attribute>, flags: ElementFlags) -> Handle {
+        self.charge(&name, &attrs);
+        let formatting = is_formatting(&name);
+        if formatting {
+            self.formatting.set(self.formatting.get() + 1);
+        }
         let name = Rc::new(name);
         let mut arena = self.arena.borrow_mut();
         let template_contents = flags.template.then(|| arena.add(NodeKind::Document));
@@ -362,6 +681,7 @@ impl TreeSink for CostSink {
         Handle {
             id,
             name: Some(name),
+            formatting,
         }
     }
 
@@ -449,6 +769,15 @@ mod tests {
     use markup5ever_rcdom::{Handle as DomHandle, NodeData, RcDom};
     use proptest::prelude::*;
 
+    const UNLIMITED: Cost = Cost {
+        rescans: u64::MAX,
+        markup: u64::MAX,
+    };
+
+    fn rescans(input: &str) -> Option<u64> {
+        serialization_cost(input, UNLIMITED).map(|cost| cost.rescans)
+    }
+
     /// The same cost computed from a real DOM of the same input and context.
     fn dom_cost(input: &str) -> u64 {
         let dom: RcDom = parse_fragment(
@@ -493,6 +822,7 @@ mod tests {
         total
     }
 
+    // No fragment may carry `selected`: see `the_oracle_does_not_clone_a_selected_option_yet`.
     const FRAGMENTS: &[&str] = &[
         "&",
         "& ",
@@ -598,7 +928,7 @@ mod tests {
 
         #[test]
         fn sink_cost_equals_the_cost_of_a_real_dom(input in soup()) {
-            prop_assert_eq!(serialization_cost(&input, u64::MAX), Some(dom_cost(&input)));
+            prop_assert_eq!(rescans(&input), Some(dom_cost(&input)));
         }
     }
 
@@ -612,13 +942,331 @@ mod tests {
             "<table><tr><td></tr><!---->&",
             "<select><option>&<x>&</select>",
             "<template><td>&</template>&",
+            "<html a='&'><html a='&&' c='&&&'>",
+            "<b><p>&&</b>&&",
+            "<math><annotation-xml encoding='text/html'><p>&</p>&</math>&",
         ] {
+            assert_eq!(rescans(input), Some(dom_cost(input)), "{input}");
+        }
+    }
+
+    /// `RcDom` means to copy a selected option into `<selectedcontent>`, which ammonia's DOM
+    /// and the sink never do, but 0.40.1 looks for the target on the `<select>` itself (#728).
+    /// A failure here after an upgrade means the oracle began cloning, not that the sink is
+    /// wrong.
+    #[test]
+    fn the_oracle_does_not_clone_a_selected_option_yet() {
+        let input = "<select><button><selectedcontent></selectedcontent></button>\
+                     <option selected>&&&</option></select>";
+        assert_eq!(rescans(input), Some(dom_cost(input)));
+    }
+
+    #[test]
+    fn running_cost_counts_only_the_text_ammonia_keeps() {
+        for (input, expected) in [
+            ("<p>& & &</p>", 9),
+            ("<p>&amp;&amp;&amp;</p>", 6),
+            ("<table>&&</table>", 3),
+            ("<script>&&&</script>", 0),
+            ("<style>&&&</style>", 0),
+        ] {
+            let mut parser = cost_parser();
+            parser.process(StrTendril::from_slice(input));
             assert_eq!(
-                serialization_cost(input, u64::MAX),
-                Some(dom_cost(input)),
+                parser.tokenizer.sink.sink.text_cost.get(),
+                expected,
                 "{input}"
             );
         }
+    }
+
+    #[test]
+    fn markup_charges_every_element_with_its_attributes() {
+        // The fragment's `div` context and `html` root are 24, `<p></p>` is 7 and
+        // `<b id="1"></b>` is 14.
+        let cost = serialization_cost("<p><b id=1>x</b></p>", UNLIMITED);
+        assert_eq!(cost.map(|cost| cost.markup), Some(24 + 7 + 14));
+    }
+
+    #[test]
+    fn markup_past_its_budget_is_refused() {
+        let budget = |markup| Cost {
+            rescans: u64::MAX,
+            markup,
+        };
+        assert!(serialization_cost("<p>x</p>", budget(31)).is_some());
+        assert_eq!(serialization_cost("<p>x</p>", budget(30)), None);
+    }
+
+    #[test]
+    fn budgets_grow_with_the_input_above_a_floor() {
+        let long = Cost::budget_for(&"x".repeat(1_000));
+        assert_eq!((long.rescans, long.markup), (256_000, 16_000));
+        assert_eq!(Cost::budget_for("x").markup, MARKUP_FLOOR);
+    }
+
+    fn distinct_formatting(count: usize) -> String {
+        Vec::from_fn(count, |i| format!("<b id={i}>")).concat()
+    }
+
+    #[test]
+    fn open_formatting_is_capped() {
+        let allowed = distinct_formatting(MAX_OPEN_FORMATTING);
+        assert!(keeps_formatting_closed(allowed.as_bytes()));
+        assert!(within_serializer_budget(&allowed));
+        assert!(serialization_cost(&allowed, UNLIMITED).is_some());
+        // A closed element past the cap forces a recount that finds the cap, no more.
+        let at_cap = format!("{allowed}<i></i>");
+        assert!(serialization_cost(&at_cap, UNLIMITED).is_some());
+        let over = distinct_formatting(MAX_OPEN_FORMATTING + 1);
+        assert!(!within_serializer_budget(&over));
+        assert_eq!(serialization_cost(&over, UNLIMITED), None);
+    }
+
+    #[test]
+    fn open_elements_are_recounted_only_when_new_ones_could_pass_the_cap() {
+        let recounts = |input: &str| {
+            let mut open = OpenFormatting::default();
+            assert!(cost_within(input, UNLIMITED, &mut open).is_some());
+            open.recounts
+        };
+        assert_eq!(recounts(&distinct_formatting(MAX_OPEN_FORMATTING)), 0);
+        // Identical elements stay open but only three are listed, so each recount leaves
+        // room for about a cap's worth of new ones, and text creates none.
+        let identical = "<b>".repeat(2 * MAX_OPEN_FORMATTING);
+        let text = "x".repeat(100 * CHUNK_LEN);
+        assert_eq!(recounts(&identical), 1);
+        assert_eq!(recounts(&(identical + &text)), 1);
+        assert_eq!(recounts(&"<p></p>".repeat(2 * MAX_OPEN_FORMATTING)), 0);
+    }
+
+    #[test]
+    fn ordinary_markup_stays_under_the_formatting_cap() {
+        let count = 2 * MAX_OPEN_FORMATTING;
+        let numbered = |make: fn(usize) -> String| Vec::from_fn(count, make).concat();
+        let cells = numbered(|i| format!("<tr><td><font id={i}>x</td>"));
+        for (case, input) in [
+            numbered(|i| format!("<p><a href=/{i}>x</a> <b id={i}>y</b></p>")),
+            numbered(|_| "<p><font size=2><b><i>x</p>".to_string()),
+            numbered(|i| format!("<p><a name={i}>x</p>")),
+            numbered(|_| "<b>".to_string()),
+            format!("<table>{cells}</table>"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            // The reference makes the fragment take the parse.
+            assert!(within_serializer_budget(&(input + "&amp;")), "case {case}");
+        }
+    }
+
+    #[test]
+    fn budget_is_exceeded_only_past_each_limit() {
+        let budget = Cost {
+            rescans: 1,
+            markup: 2,
+        };
+        assert!(!budget.exceeds(budget));
+        for over in [
+            Cost {
+                rescans: 2,
+                ..budget
+            },
+            Cost {
+                markup: 3,
+                ..budget
+            },
+        ] {
+            assert!(over.exceeds(budget), "{over:?}");
+        }
+    }
+
+    #[test]
+    fn formatting_start_tags_are_told_from_longer_names_and_end_tags() {
+        for after in ["b>", "B id=1>", "font\t>", "a/>", "nobr\n", "strong"] {
+            assert!(opens_formatting_element(after.as_bytes()), "{after:?}");
+        }
+        for after in ["br>", "body>", "/b>", "abbr>", "em-x>", "", "fon"] {
+            assert!(!opens_formatting_element(after.as_bytes()), "{after:?}");
+        }
+    }
+
+    fn formatting_elements_created(input: &str) -> usize {
+        let mut parser = cost_parser();
+        parser.process(StrTendril::from_slice(input));
+        let arena = parser.tokenizer.sink.sink.arena.borrow();
+        arena
+            .0
+            .iter()
+            .filter(|node| {
+                matches!(&node.kind, NodeKind::Element { name, .. }
+                    if FORMATTING_ELEMENTS.contains(&&*name.local))
+            })
+            .count()
+    }
+
+    fn formatting_openers(input: &str) -> usize {
+        input
+            .match_indices('<')
+            .filter(|(at, _)| opens_formatting_element(&input.as_bytes()[at + 1..]))
+            .count()
+    }
+
+    const TAGS: &[&str] = &[
+        "x",
+        " ",
+        "<b>",
+        "</b>",
+        "<B\tid=1>",
+        "<i/>",
+        "</i >",
+        "<a href=x/>",
+        "<a title='</a>'>",
+        "</a>",
+        "<nobr>",
+        "</nobr>",
+        "<span class=\"<p>\">",
+        "</span>",
+        "<br>",
+        "</br>",
+        "<img alt=\">\">",
+        "<p>",
+        "</p>",
+        "<div>",
+        "</div>",
+        "<li>",
+        "<h2>",
+        "<table>",
+        "</table>",
+        "<tr>",
+        "<td>",
+        "<caption>",
+        "<colgroup>",
+        "<select>",
+        "</select>",
+        "<option>",
+        "<form>",
+        "</form>",
+        "<button>",
+        "<object>",
+        "<hr>",
+        "<frameset>",
+        "<template>",
+        "<svg>",
+        "<textarea>",
+        "</textarea>",
+        "<!--",
+        "-->",
+        "--!>",
+        "<!-->",
+        "<!x>",
+        "<?",
+        "</ ",
+        "<",
+        ">",
+        "=",
+        "\"",
+        "'",
+    ];
+
+    /// The few tags whose combinations close elements implicitly, drawn often enough to meet.
+    const NESTING_TAGS: &[&str] = &[
+        "x", "<p>", "</p>", "<b>", "</b>", "<a>", "</a>", "<div>", "</div>", "<span>", "</span>",
+    ];
+
+    fn markup() -> impl Strategy<Value = String> {
+        let tag = prop_oneof![
+            3 => proptest::sample::select(NESTING_TAGS),
+            1 => proptest::sample::select(TAGS),
+        ];
+        proptest::collection::vec(tag, 0..14).prop_map(|parts| parts.concat())
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(16_384))]
+
+        #[test]
+        fn plainly_nested_formatting_is_built_as_written(input in markup()) {
+            if keeps_formatting_closed(input.as_bytes()) {
+                prop_assert!(formatting_elements_created(&input) <= formatting_openers(&input));
+            }
+        }
+    }
+
+    #[test]
+    fn ordinary_inline_markup_is_plainly_nested() {
+        for input in [
+            "<p>a <a href=\"/x?q='>'\" rel=me><em>b</em></a> <STRONG><span class='c'>d</span></STRONG></p>",
+            "<!-- wp:p --><p><a href=/c><img src=i.png alt=\"\" /></a><br/>1 < 2</p><!---->",
+            "<div><b>a<br>b</b ></div><p>unmatched</i></p><!--> <i>x</i>",
+            "<a href=/s?q=\"x\">y</a>",
+            "<b a=x\"y>z</b>",
+        ] {
+            assert!(keeps_formatting_closed(input.as_bytes()), "{input}");
+        }
+    }
+
+    #[test]
+    fn formatting_that_is_not_plainly_nested_is_parsed() {
+        for input in [
+            "<p><b>a</p>",
+            "<b><div></div></b>",
+            "<b><i></b></i>",
+            "<a><a></a></a>",
+            "<nobr><nobr></nobr></nobr>",
+            "<span><b></span></b>",
+            "<b><table></table></b>",
+            "<title><!--</title><b><p></b>",
+            "<!x><b></b>",
+            "<?x><b></b>",
+            "</ x><b></b>",
+            "<!--a--!><p><b></p>-->",
+            "<!--",
+            "<b\u{0}></b>",
+            "<b a=\"1\"b></b>",
+            "<b \"></b>",
+            "<b a=></b>",
+            "<b </b>",
+        ] {
+            assert!(!keeps_formatting_closed(input.as_bytes()), "{input:?}");
+        }
+    }
+
+    #[test]
+    fn markup_charges_what_the_serializer_writes() {
+        let input = "<a title='\"&amp;&lt;&gt;&nbsp;x'>y</a>";
+        let cost = serialization_cost(input, UNLIMITED);
+        // 24 for the fragment's own elements; the text `y` is not markup.
+        let written = crate::util::sanitize::sanitize_html(input).len() - 1;
+        assert_eq!(cost.map(|cost| cost.markup), Some(24 + written as u64));
+    }
+
+    #[test]
+    fn only_long_attribute_values_are_memoized() {
+        let mut memo = HashMap::new();
+        let short = StrTendril::from("&".repeat(MEMO_MIN_LEN - 1).as_str());
+        assert_eq!(memoized(&short, &mut memo, rescan_cost), 63 * 63);
+        assert!(memo.is_empty());
+        let long = StrTendril::from("&".repeat(MEMO_MIN_LEN).as_str());
+        assert_eq!(memoized(&long, &mut memo, rescan_cost), 64 * 64);
+        assert_eq!(memo.len(), 1);
+    }
+
+    #[test]
+    fn budget_rejects_long_special_runs_without_markup() {
+        for special in ["& ", "\u{ab} "] {
+            assert!(!within_serializer_budget(&special.repeat(4_000)));
+            assert!(!within_serializer_budget(&format!(
+                "<p>{}",
+                special.repeat(4_000)
+            )));
+        }
+    }
+
+    #[test]
+    fn budget_ignores_the_text_of_dropped_elements() {
+        let input = format!("<script>{}</script>", "& ".repeat(4_000));
+        assert!(within_serializer_budget(&input));
     }
 
     #[test]
@@ -631,7 +1279,7 @@ mod tests {
     #[test]
     fn feeding_in_chunks_does_not_change_the_cost() {
         let input = "<p>\u{ab}x&amp;</p>\r\n".repeat(CHUNK_LEN / 4);
-        assert_eq!(serialization_cost(&input, u64::MAX), Some(dom_cost(&input)));
+        assert_eq!(rescans(&input), Some(dom_cost(&input)));
     }
 
     #[test]

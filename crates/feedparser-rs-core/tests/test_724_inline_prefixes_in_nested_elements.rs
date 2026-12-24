@@ -58,11 +58,11 @@ fn media_content_thumbnail_with_inline_prefix_is_read() -> Result<()> {
 }
 
 #[test]
-fn media_group_child_with_rebound_prefix_is_ignored() -> Result<()> {
+fn media_group_child_with_rebound_prefix_keeps_its_conventional_meaning() -> Result<()> {
     let feed = item(
         "<media:group><media:content xmlns:media=\"urn:other\" url=\"http://a/x\"/></media:group>",
     )?;
-    assert!(content_urls(&feed).is_empty());
+    assert_eq!(content_urls(&feed), ["http://a/x"]);
     Ok(())
 }
 

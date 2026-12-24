@@ -1,7 +1,5 @@
 //! RSS 2.0 parser implementation
 
-use std::collections::HashMap;
-
 use crate::{
     ParseOptions, ParserLimits,
     error::{FeedError, Result},
@@ -423,9 +421,7 @@ fn dispatch_channel_tag(
             parse_channel_item(ctx, item_lang, feed, depth, form);
         }
         _ => {
-            let namespace = classify(name.as_ref(), RSS2_NAMESPACES, |prefix| {
-                ctx.xml.reader.namespace_of(prefix)
-            });
+            let namespace = classify(name.as_ref(), RSS2_NAMESPACES, ctx.xml.reader);
             if let Err(e) = dispatch_feed_namespace(
                 &mut ctx.xml,
                 ctx.base,
@@ -477,14 +473,7 @@ fn parse_channel_item(
     let effective_lang = item_lang.or(ctx.lang).filter(|s| !s.is_empty());
     let depth_before = *depth;
 
-    match parse_item(
-        &mut ctx.xml,
-        depth,
-        ctx.base,
-        effective_lang,
-        &feed.namespaces,
-        form,
-    ) {
+    match parse_item(&mut ctx.xml, depth, ctx.base, effective_lang, form) {
         Ok((mut entry, has_attr_errors, bozo_reason)) => {
             if has_attr_errors {
                 feed.bozo = true;
@@ -955,7 +944,6 @@ fn parse_item(
     depth: &mut usize,
     base_ctx: &BaseUrlContext,
     item_lang: Option<&str>,
-    namespaces: &HashMap<String, String>,
     form: ElementForm,
 ) -> Result<(Entry, bool, Option<&'static str>)> {
     let mut entry = Entry::with_capacity();
@@ -965,7 +953,6 @@ fn parse_item(
         xml: xml.reborrow(),
         base: base_ctx,
         lang: item_lang,
-        namespaces,
         bozo_reason: None,
     };
 
@@ -1019,9 +1006,7 @@ fn dispatch_item_tag(
 ) -> Result<()> {
     let name = element.name();
     let qname = name.as_ref();
-    let namespace = classify(qname, RSS2_NAMESPACES, |prefix| {
-        ctx.xml.reader.namespace_of(prefix)
-    });
+    let namespace = classify(qname, RSS2_NAMESPACES, ctx.xml.reader);
     match core_name(qname, &namespace) {
         core @ ("title" | "link" | "description" | "guid" | "pubDate" | "author" | "category"
         | "comments") => {

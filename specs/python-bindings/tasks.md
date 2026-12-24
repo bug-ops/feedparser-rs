@@ -48,6 +48,10 @@ related:
 
 - [x] T024: Pickle and copy nested result objects (FR-013) (#725, #742)
 
+## Backlog batch
+
+- [x] T025: Build child objects once per parent (FR-016) (#690)
+
 ## See Also
 
 - [[MOC-specs]]

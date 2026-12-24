@@ -15,9 +15,9 @@ status: moc
 > release v0.8.0 (branch `release/v0.8.0`, changes since v0.7.2 up to #676) with the
 > `harden-decoding-and-lints`, `feed-correctness-and-limits`, `feed-text-and-language-fixes`,
 > `text-limits-and-release-ci`, `values-limits-ci`, `parity-fetch-errors-and-packaging`, `npm-glibc-floor-and-parser-fixes` `rss10-bozo-itunes-parity`, `parser-recovery-json-bindings`, `parser-recovery-json-python`,
-> `plain-text-parity` and `parser-parity-ci-mise` (unreleased) changes applied. Where a spec and the code disagree,
-> the code wins and the discrepancy is recorded in the spec. Packages under
-> "Planned capabilities" are the exception: they describe code that does not exist yet.
+`plain-text-parity`, `parser-parity-ci-mise` and `backlog-batch` (unreleased) changes applied. Where a spec and the code disagree,
+the code wins and the discrepancy is recorded in the spec. Packages under
+"Planned capabilities" are the exception: they describe code that does not exist yet.
 
 ## Foundation
 
@@ -27,16 +27,16 @@ status: moc
 
 | Capability | Spec | Plan | Tasks | Open issues |
 |------------|------|------|-------|-------------|
-| Entry points, format detection, RSS/Atom parsing, bozo | [[core-parsing/spec\|spec]] | [[core-parsing/plan\|plan]] | [[core-parsing/tasks\|tasks]] | #686 |
+| Entry points, format detection, RSS/Atom parsing, bozo | [[core-parsing/spec\|spec]] | [[core-parsing/plan\|plan]] | [[core-parsing/tasks\|tasks]] | #762, #763 |
 | JSON Feed and extension objects | [[json-feed/spec\|spec]] | [[json-feed/plan\|plan]] | [[json-feed/tasks\|tasks]] | none |
-| XML namespace extensions | [[namespaces/spec\|spec]] | [[namespaces/plan\|plan]] | [[namespaces/tasks\|tasks]] | #741 |
+| XML namespace extensions | [[namespaces/spec\|spec]] | [[namespaces/plan\|plan]] | [[namespaces/tasks\|tasks]] | none |
 | iTunes and Podcast 2.0 | [[podcast/spec\|spec]] | [[podcast/plan\|plan]] | [[podcast/tasks\|tasks]] | none |
-| Encoding, dates, text and URL resolution | [[text-processing/spec\|spec]] | [[text-processing/plan\|plan]] | [[text-processing/tasks\|tasks]] | #705, #739, #740 |
-| HTML sanitization, parser limits, URL safety | [[safety/spec\|spec]] | [[safety/plan\|plan]] | [[safety/tasks\|tasks]] | #720, #721, #722, #727, #728, #739, #740 |
+| Encoding, dates, text and URL resolution | [[text-processing/spec\|spec]] | [[text-processing/plan\|plan]] | [[text-processing/tasks\|tasks]] | #739 |
+| HTML sanitization, parser limits, URL safety | [[safety/spec\|spec]] | [[safety/plan\|plan]] | [[safety/tasks\|tasks]] | #720, #721, #722, #739 |
 | HTTP fetching | [[http-fetching/spec\|spec]] | [[http-fetching/plan\|plan]] | [[http-fetching/tasks\|tasks]] | #692 |
-| Python bindings | [[python-bindings/spec\|spec]] | [[python-bindings/plan\|plan]] | [[python-bindings/tasks\|tasks]] | #690 |
-| Node.js bindings | [[node-bindings/spec\|spec]] | [[node-bindings/plan\|plan]] | [[node-bindings/tasks\|tasks]] | #745 |
-| CI and developer tooling | [[ci-tooling/spec\|spec]] | [[ci-tooling/plan\|plan]] | [[ci-tooling/tasks\|tasks]] | #743, #744, #745 |
+| Python bindings | [[python-bindings/spec\|spec]] | [[python-bindings/plan\|plan]] | [[python-bindings/tasks\|tasks]] | #764 |
+| Node.js bindings | [[node-bindings/spec\|spec]] | [[node-bindings/plan\|plan]] | [[node-bindings/tasks\|tasks]] | none |
+| CI and developer tooling | [[ci-tooling/spec\|spec]] | [[ci-tooling/plan\|plan]] | [[ci-tooling/tasks\|tasks]] | #765 |
 
 ## Planned capabilities
 
@@ -46,8 +46,7 @@ Not implemented: these packages describe target behaviour, not the code.
 |------------|------|------|-------|--------|-------------|
 | Command line tool `fprs` and agent skill | [[cli/spec\|spec]] | [[cli/plan\|plan]] | [[cli/tasks\|tasks]] | planned, no task started | #759 |
 
-Project-wide open issues: #692 (post-quantum risk), #711 (fuzz seed corpora), #713 (Dependabot
-auto-merge).
+Project-wide open issues: #692 (post-quantum risk).
 
 ## Maintenance
 

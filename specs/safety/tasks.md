@@ -52,6 +52,15 @@ related:
 - [x] T010: Count limit for GeoRSS and GML points (FR-006) (#596)
 - [x] T017: Remove the last `unsafe` block and forbid `unsafe_code` in the core and Python crates (#571)
 
+## Backlog batch
+
+- [x] T026: Keep sanitizer output and work proportional to the input (FR-018)
+- [x] T027: Destructure cloud, podcast chat and location in the URL scrub (FR-009) (#727)
+- [x] T028: Pin the cost oracle behaviour and add tests for reported mutation survivors (#728, #740)
+- [x] T029: Per-target fuzz seeds (NFR-REL-001) (#711)
+- [x] T030: `ammonia` 4.2.7 (FR-004)
+- [x] T031: Complete the mutation run over `util/url_scheme.rs` and `util/html_cost.rs`; accepted survivors in [[safety/spec]] section 9 (#740)
+
 ## See Also
 
 - [[MOC-specs]]

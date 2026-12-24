@@ -5,12 +5,12 @@
 //! every result type apart without `..`, so a new field has to be classified to compile.
 
 use crate::types::{
-    Content, Enclosure, Entry, FeedMeta, Generator, Image, InReplyTo, ItunesEntryMeta,
+    Cloud, Content, Enclosure, Entry, FeedMeta, Generator, Image, InReplyTo, ItunesEntryMeta,
     ItunesFeedMeta, Link, MediaContent, MediaCopyright, MediaThumbnail, ParsedFeed, Person,
-    PodcastAlternateEnclosure, PodcastAlternateEnclosureSource, PodcastChapters, PodcastEntryMeta,
-    PodcastFollow, PodcastFunding, PodcastMeta, PodcastPerson, PodcastRemoteItem,
-    PodcastSocialInteract, PodcastTranscript, PodcastValue, PodcastValueTimeSplit, Source,
-    TextConstruct, TextInput, Url,
+    PodcastAlternateEnclosure, PodcastAlternateEnclosureSource, PodcastChapters, PodcastChat,
+    PodcastEntryMeta, PodcastFollow, PodcastFunding, PodcastLocation, PodcastMeta, PodcastPerson,
+    PodcastRemoteItem, PodcastSocialInteract, PodcastTranscript, PodcastValue,
+    PodcastValueTimeSplit, Source, TextConstruct, TextInput, Url,
 };
 
 /// Python feedparser's `ACCEPTABLE_URI_SCHEMES`, plus `tel`.
@@ -176,7 +176,15 @@ fn feed_meta(meta: &mut FeedMeta) {
         media_content,
         media_rating: _,
         media_keywords: _,
-        cloud: _,
+        cloud:
+            None
+            | Some(Cloud {
+                domain: _,
+                port: _,
+                path: _,
+                register_procedure: _,
+                protocol: _,
+            }),
         textinput,
         skiphours: _,
         skipdays: _,
@@ -492,12 +500,18 @@ fn podcast_meta(podcast: &mut PodcastMeta) {
         medium: _,
         locked: _,
         locked_owner: _,
-        location: _,
+        location:
+            None
+            | Some(PodcastLocation {
+                name: _,
+                geo: _,
+                osm: _,
+            }),
         podroll,
         txt: _,
         update_frequency: _,
         follow,
-        chat: _,
+        chat,
         podping_uses_podping: _,
     } = podcast;
     each(transcripts, transcript);
@@ -506,6 +520,17 @@ fn podcast_meta(podcast: &mut PodcastMeta) {
     optionally(value.as_mut(), podcast_value);
     each(podroll, remote_item);
     each(follow, scrub_follow);
+    chat.iter().for_each(inert_chat);
+}
+
+/// Holds no URL; taken apart so that a new field has to be classified.
+const fn inert_chat(chat: &PodcastChat) {
+    let PodcastChat {
+        server: _,
+        protocol: _,
+        account_id: _,
+        space: _,
+    } = chat;
 }
 
 fn podcast_entry(podcast: &mut PodcastEntryMeta) {
@@ -519,11 +544,17 @@ fn podcast_entry(podcast: &mut PodcastEntryMeta) {
         episode: _,
         alternate_enclosures,
         value,
-        location: _,
+        location:
+            None
+            | Some(PodcastLocation {
+                name: _,
+                geo: _,
+                osm: _,
+            }),
         social_interact,
         txt: _,
         follow,
-        chat: _,
+        chat,
     } = podcast;
     each(transcripts, transcript);
     optionally(chapters.as_mut(), scrub_chapters);
@@ -532,6 +563,7 @@ fn podcast_entry(podcast: &mut PodcastEntryMeta) {
     optionally(value.as_mut(), podcast_value);
     each(social_interact, social);
     each(follow, scrub_follow);
+    chat.iter().for_each(inert_chat);
 }
 
 fn transcript(transcript: &mut PodcastTranscript) {

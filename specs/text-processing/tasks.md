@@ -47,6 +47,10 @@ related:
 
 (none)
 
+## Backlog batch
+
+- [x] T019: Basic ISO 8601, ordinal and `Sept` dates, with tests for mutation survivors (FR-003) (#705, #740)
+
 ## See Also
 
 - [[MOC-specs]]

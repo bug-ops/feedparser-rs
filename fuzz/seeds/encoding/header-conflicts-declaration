@@ -1,0 +1,4 @@
+application/rss+xml; charset=utf-8
+<?xml version="1.0" encoding="iso-8859-1"?><rss version="2.0"><channel><title>T</title>
+<item><title>é</title></item>
+</channel></rss>

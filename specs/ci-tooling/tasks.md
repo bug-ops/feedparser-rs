@@ -28,6 +28,11 @@ related:
 - [ ] T007: Green `full-ci` run, Windows and free-threaded legs included (SC-002)
 - [ ] T008: Green release build jobs on the pull request (SC-003)
 
+## Backlog batch
+
+- [x] T009: Gate auto-merge on author, head repository and actor (FR-008) (#713)
+- [x] T010: Ignore rules, binding README development sections and biome configuration (FR-009) (#743, #744, #745)
+
 ## See Also
 
 - [[MOC-specs]]

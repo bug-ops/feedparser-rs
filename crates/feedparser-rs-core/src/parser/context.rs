@@ -7,6 +7,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::mem::{Discriminant, discriminant};
+use std::rc::Rc;
 
 use quick_xml::{
     Reader,
@@ -67,8 +68,10 @@ pub struct XmlReader<'d> {
     /// The elements that the first pass found left open.
     unclosed: Vec<usize>,
     max_tracked: usize,
-    /// Open elements nested deeper than `max_tracked`; their names are not kept.
+    /// Open elements nested deeper than `max_tracked`.
     untracked: usize,
+    /// The outermost `MAX_UNCLOSED` of the untracked elements.
+    deep: DeepStack,
     /// Synthesized end events still to emit for a resynchronisation.
     pending_ends: usize,
     /// Bit set of the [`Defect`]s recorded so far.
@@ -231,6 +234,53 @@ impl NamespaceStack {
     }
 }
 
+/// Elements nested beyond the tracked levels, indexed by name so that an end tag finds
+/// its element in constant time and the elements left open can still be recorded.
+#[derive(Default)]
+struct DeepStack {
+    /// Start tag offset and name of each element, outermost first.
+    open: Vec<(usize, Rc<str>)>,
+    /// Indexes into `open` of the elements of each name.
+    by_name: HashMap<Rc<str>, Vec<usize>>,
+}
+
+impl DeepStack {
+    const fn len(&self) -> usize {
+        self.open.len()
+    }
+
+    fn push(&mut self, name: &str, at: usize) {
+        let name = self
+            .by_name
+            .get_key_value(name)
+            .map_or_else(|| Rc::from(name), |(known, _)| Rc::clone(known));
+        self.by_name
+            .entry(Rc::clone(&name))
+            .or_default()
+            .push(self.open.len());
+        self.open.push((at, name));
+    }
+
+    fn truncate(&mut self, len: usize) {
+        while self.open.len() > len
+            && let Some((_, name)) = self.open.pop()
+        {
+            if let Some(indexes) = self.by_name.get_mut(&name) {
+                indexes.pop();
+                if indexes.is_empty() {
+                    self.by_name.remove(&name);
+                }
+            }
+        }
+    }
+
+    /// Number of elements inside the innermost one called `name`.
+    fn above(&self, name: &str) -> Option<usize> {
+        let index = self.by_name.get(name)?.last()?;
+        Some(self.open.len() - 1 - index)
+    }
+}
+
 /// What the reader has learned about the items of the document.
 #[derive(Default)]
 struct ItemLookout {
@@ -301,11 +351,39 @@ fn find_boundary(
 }
 
 /// Whether `text` holds a character that XML 1.0 disallows.
+///
+/// Runs on every text event, so it scans fixed chunks without an early exit inside
+/// them, which the compiler vectorizes.
 fn has_disallowed_char(text: &str) -> bool {
-    text.bytes()
-        .any(|b| b < 0x20 && !matches!(b, b'\t' | b'\n' | b'\r'))
-        || text.contains('\u{FFFE}')
-        || text.contains('\u{FFFF}')
+    let (chunks, rest) = text.as_bytes().as_chunks::<32>();
+    let mut has_lead = false;
+    for chunk in chunks {
+        let (control, lead) = scan_bytes(chunk);
+        if control {
+            return true;
+        }
+        has_lead |= lead;
+    }
+    let (control, lead) = scan_bytes(rest);
+    // 0xEF is the UTF-8 lead byte of both noncharacters.
+    control || (has_lead | lead) && (text.contains('\u{FFFE}') || text.contains('\u{FFFF}'))
+}
+
+/// Whether `bytes` hold a disallowed control byte, and whether they hold 0xEF.
+#[inline]
+fn scan_bytes(bytes: &[u8]) -> (bool, bool) {
+    // Accumulating integers, not bools, is what lets this loop vectorize.
+    let (control, lead) = bytes.iter().fold((0u8, 0u8), |(control, lead), &b| {
+        let disallowed = b < 0x20 && !matches!(b, b'\t' | b'\n' | b'\r');
+        (control | u8::from(disallowed), lead | u8::from(b == 0xEF))
+    });
+    (control != 0, lead != 0)
+}
+
+/// Whether `text` holds the CDATA terminator, which XML forbids in text.
+fn has_cdata_end(text: &str) -> bool {
+    // Searching for the single `>` is much cheaper than for the three byte pattern.
+    text.split_inclusive('>').any(|part| part.ends_with("]]>"))
 }
 
 /// Whether `text` may stand outside the root. A replacement character may too: it marks
@@ -419,6 +497,7 @@ impl<'d> XmlReader<'d> {
             unclosed: Vec::new(),
             max_tracked: limits.max_nesting_depth,
             untracked: 0,
+            deep: DeepStack::default(),
             pending_ends: 0,
             defects: 0,
             truncated_at: 0,
@@ -561,7 +640,7 @@ impl<'d> XmlReader<'d> {
                 if has_disallowed_char(text) {
                     self.record(Defect::ControlCharacter);
                 }
-                if text.contains("]]>") {
+                if has_cdata_end(text) {
                     self.record(Defect::CdataEndInText);
                 }
                 if text.starts_with('&') {
@@ -617,7 +696,7 @@ impl<'d> XmlReader<'d> {
             }
             EndAction::Resync(unclosed) => {
                 self.record_unclosed(unclosed);
-                self.resync(self.untracked + unclosed + 1);
+                self.resync(unclosed + 1);
                 Some(Event::End(self.synthesized_end()))
             }
             // An empty text event stands in for the dropped tag.
@@ -743,7 +822,7 @@ impl<'d> XmlReader<'d> {
         }
         self.record(Defect::UnclosedRoot);
         if std::mem::take(&mut self.lookout.nested) {
-            self.record_unclosed(self.ends.len());
+            self.record_unclosed(self.depth());
             self.resynced = true;
         }
     }
@@ -830,15 +909,21 @@ impl<'d> XmlReader<'d> {
         self.pending_ends = ends - 1;
     }
 
-    /// Records the `levels` innermost tracked elements as left open, in the first pass.
+    /// Records the `levels` innermost open elements as left open, in the first pass.
     fn record_unclosed(&mut self, levels: usize) {
         if self.implied_ends.is_some_and(|i| i.resync.is_some()) {
             return;
         }
         let room = MAX_UNCLOSED - self.unclosed.len();
-        let left_open = &self.starts[self.starts.len() - levels..];
-        self.unclosed
-            .extend_from_slice(&left_open[..levels.min(room)]);
+        let outermost = self.depth() - levels;
+        let tracked = self.starts.iter().skip(outermost);
+        let deep = self
+            .deep
+            .open
+            .iter()
+            .skip(outermost.saturating_sub(self.starts.len()))
+            .map(|(at, _)| at);
+        self.unclosed.extend(tracked.chain(deep).take(room));
     }
 
     /// Number of open elements to close before an item or entry start tag, 0 if none.
@@ -944,27 +1029,42 @@ impl<'d> XmlReader<'d> {
             self.ends.push(self.names.len());
             self.starts.push(at);
         } else {
+            if self.untracked < MAX_UNCLOSED {
+                self.deep.push(name, at);
+            }
             self.untracked += 1;
         }
     }
 
+    fn close_untracked(&mut self) {
+        self.untracked -= 1;
+        self.deep.truncate(self.untracked);
+    }
+
     /// Decides what to do with an end tag named `name` and updates the stack.
     ///
-    /// Elements nested beyond the cap have no recorded name, so an end tag that names a
-    /// tracked element other than the innermost one is taken to close everything inside
-    /// it; any other end tag closes one untracked element.
+    /// Untracked elements beyond `deep` have no recorded name, so while there are any, an
+    /// end tag that names a tracked element other than the innermost one is taken to close
+    /// everything inside it, and any other end tag closes one untracked element.
     fn close(&mut self, name: &str) -> EndAction {
-        let matched = (0..self.ends.len()).find(|&from_top| self.name_from_top(from_top) == name);
-        match matched {
-            Some(unclosed) if unclosed > 0 => EndAction::Resync(unclosed),
-            _ if self.untracked > 0 => {
-                self.untracked -= 1;
-                EndAction::Pass
+        let all_named = self.untracked == self.deep.len();
+        if all_named && let Some(above) = self.deep.above(name) {
+            if above > 0 {
+                return EndAction::Resync(above);
             }
-            Some(_) => {
+            self.close_untracked();
+            return EndAction::Pass;
+        }
+        match (0..self.ends.len()).find(|&from_top| self.name_from_top(from_top) == name) {
+            Some(0) if self.untracked == 0 => {
                 self.pop_name();
                 EndAction::Pass
             }
+            Some(0) | None if !all_named => {
+                self.close_untracked();
+                EndAction::Pass
+            }
+            Some(unclosed) => EndAction::Resync(self.untracked + unclosed),
             None => EndAction::Drop,
         }
     }
@@ -995,7 +1095,7 @@ impl<'d> XmlReader<'d> {
     /// An untracked element has no name; its end event carries an empty one.
     fn synthesized_end(&mut self) -> BytesEnd<'static> {
         if self.untracked > 0 {
-            self.untracked -= 1;
+            self.close_untracked();
             return BytesEnd::new("");
         }
         let name = self.name_from_top(0).to_owned();
@@ -1083,7 +1183,8 @@ impl<'d> XmlReader<'d> {
 enum EndAction {
     /// The tag closes the innermost open element.
     Pass,
-    /// The tag closes an element this many levels down; the levels above are unclosed.
+    /// The tag closes an element this many levels down, untracked ones included; the
+    /// levels above are unclosed.
     Resync(usize),
     /// The tag matches no open element.
     Drop,
@@ -1120,11 +1221,9 @@ impl<'d> XmlCtx<'_, 'd> {
 
 /// Per-item (RSS/RSS 1.0) or per-entry (Atom) parsing context.
 ///
-/// Built at the top of `parse_item`/`parse_entry` — never by the caller,
-/// since the caller holds `feed: &mut ParsedFeed` and this context borrows
-/// `&feed.namespaces` for its lifetime. Carries the read-only context
-/// (namespaces, xml:base, xml:lang) plus accumulators written while walking
-/// an item/entry's children.
+/// Built at the top of `parse_item`/`parse_entry`. Carries the read-only context
+/// (xml:base, xml:lang) plus accumulators written while walking an item/entry's
+/// children.
 pub struct EntryCtx<'r, 'd, 'p> {
     /// XML event-loop plumbing (reader, buffer, limits).
     pub xml: XmlCtx<'r, 'd>,
@@ -1132,8 +1231,6 @@ pub struct EntryCtx<'r, 'd, 'p> {
     pub base: &'p BaseUrlContext,
     /// The effective xml:lang for this item/entry, if any.
     pub lang: Option<&'p str>,
-    /// Declared namespace prefix -> URI mapping for the whole feed.
-    pub namespaces: &'p HashMap<String, String>,
     /// The first bozo cause the reader cannot see itself (`GeoRSS` GML
     /// `srsDimension` mismatch, malformed attributes), reported once the
     /// item/entry has been fully parsed.
@@ -1143,6 +1240,32 @@ pub struct EntryCtx<'r, 'd, 'p> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn disallowed_chars_are_found_at_every_chunk_position() {
+        for at in 0..=96 {
+            let around = |c| format!("{}{c}{}", "a".repeat(at), "b".repeat(at % 40));
+            for bad in ['\0', '\u{1}', '\u{B}', '\u{1F}', '\u{FFFE}', '\u{FFFF}'] {
+                assert!(has_disallowed_char(&around(bad)), "{bad:?} at {at}");
+            }
+            // U+FEFF, U+FFFD and U+FF21 share the lead byte of the noncharacters.
+            for good in ['\t', '\n', '\r', ' ', '\u{FEFF}', '\u{FFFD}', '\u{FF21}'] {
+                assert!(!has_disallowed_char(&around(good)), "{good:?} at {at}");
+            }
+        }
+    }
+
+    #[test]
+    fn cdata_end_is_found_only_when_complete() {
+        for at in 0..=64 {
+            let pad = "a".repeat(at);
+            assert!(has_cdata_end(&format!("{pad}]]>")), "at {at}");
+            assert!(has_cdata_end(&format!(">{pad}]]]>b")), "at {at}");
+        }
+        for text in ["", ">", "]>", "]] >", "]]", "a>]]", "]>]>", "]>]"] {
+            assert!(!has_cdata_end(text), "{text:?}");
+        }
+    }
 
     /// Reads every event of `xml` and renders start tags as `<n>`, end tags as `</n>`.
     fn trace<'d>(xml: &'d [u8], limits: &ParserLimits) -> (String, XmlReader<'d>) {
@@ -1199,6 +1322,18 @@ mod tests {
         assert_eq!(out, "<a><b><c><c></></></b></a>");
         assert!(reader.has_mismatched_end_tag());
         assert_eq!(reader.depth(), 0);
+    }
+
+    #[test]
+    fn end_tags_beyond_the_cap_match_their_own_element() {
+        let limits = ParserLimits::default().with_max_nesting_depth(1);
+        let (out, reader) = trace(b"<a><a><b></b></a></a>", &limits);
+        assert_eq!(out, "<a><a><b></b></a></a>");
+        assert!(!reader.has_mismatched_end_tag());
+
+        let (stray, reader) = trace(b"<a><b></x></b></a>", &limits);
+        assert_eq!(stray, "<a><b></b></a>");
+        assert!(reader.has_mismatched_end_tag());
     }
 
     #[test]

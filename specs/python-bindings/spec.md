@@ -172,6 +172,16 @@ that is not listed with a reason and on a listed difference that no longer occur
 
 **Priority**: should
 
+### FR-016
+
+WHEN `links`, `authors`, `contributors`, `enclosures` or a `*_detail` object of one `Entry` or
+`FeedMeta` is read THE SYSTEM SHALL build the objects on first access and return the same ones
+afterwards (a list getter returns a new list of them), so changes persist on that parent and survive
+pickle and `deepcopy`; `copy.copy` shares them (#690). `*_detail` text and generator objects are
+immutable and are rebuilt after unpickling.
+
+**Priority**: should
+
 ## 4. Non-Functional Requirements
 
 ### NFR-USE-001
@@ -209,7 +219,7 @@ Wrapper classes mirroring the core types (`src/types/`).
 ## 7. Success Criteria
 
 `pytest` suite in `crates/feedparser-rs-py/tests/`, including `test_acceptance_str_input.py`, `test_acceptance_630_gil.py`, `test_acceptance_633_limits.py`, `test_acceptance_634_fetch_errors.py` and `test_acceptance_635_entry_image.py` and `test_674_json_extensions_identity.py`, `test_691_free_threaded.py`, `test_695_contains_iter.py`,
-`test_707_pickle.py`, `test_725_nested_pickle.py`, `test_725_unregistered_pickle.py`, `test_708_file_like.py` and `test_715_differential.py`, passes
+`test_707_pickle.py`, `test_725_nested_pickle.py`, `test_725_unregistered_pickle.py`, `test_708_file_like.py`, `test_690_cached_children.py` and `test_715_differential.py`, passes
 in CI.
 
 ## 8. Agent Boundaries
@@ -226,7 +236,8 @@ in CI.
 ## 9. Known Discrepancies and Open Items
 
 - `parse_url` accepts no `limits`; use `parse_url_with_limits`.
-- List and `*_detail` getters build new objects on every access, so changes made through them are lost (#690).
+- `where`, `in-reply-to`, `media_rating` and the `source` and `image` link getters still build new
+  objects on every access, so changes made through them are lost (#764).
 - `ParserLimits` is keyword-only: positional construction raises `TypeError`.
 - No stub file lists signatures. [NEEDS CLARIFICATION: the exact attribute set of each wrapper is
   not enumerated here; the source is authoritative.]

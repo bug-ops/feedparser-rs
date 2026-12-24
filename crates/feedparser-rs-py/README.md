@@ -416,11 +416,24 @@ Each platform has one stable ABI (`abi3`) wheel, tagged `cp311-abi3`, that serve
 
 ## Development
 
+The tasks use [mise](https://mise.jdx.dev) for the locked Python and uv versions and need a Rust toolchain from [rustup](https://rustup.rs). See the [Contributing Guide](https://github.com/bug-ops/feedparser-rs/blob/main/CONTRIBUTING.md) for setup.
+
 ```bash
 git clone https://github.com/bug-ops/feedparser-rs
-cd feedparser-rs/crates/feedparser-rs-py
-pip install maturin
-maturin develop
+cd feedparser-rs
+
+# Install the locked tools
+mise trust
+mise install --locked
+
+# Build a wheel and install it into the project venv with the locked dev group
+mise run build:python
+
+# Build and run tests
+mise run test:python
+
+# Build and run tests with coverage
+mise run coverage:python
 ```
 
 ## License

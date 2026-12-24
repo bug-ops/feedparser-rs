@@ -1,6 +1,6 @@
 //! Atom 1.0 parser implementation
 
-use std::{borrow::Cow, collections::HashMap, ops::ControlFlow};
+use std::{borrow::Cow, ops::ControlFlow};
 
 use jiff::Timestamp;
 
@@ -358,9 +358,7 @@ fn dispatch_feed_tag(
 
     let name = element.name();
     let qname = name.as_ref();
-    let namespace = classify(qname, ATOM_NAMESPACES, |prefix| {
-        ctx.xml.reader.namespace_of(prefix)
-    });
+    let namespace = classify(qname, ATOM_NAMESPACES, ctx.xml.reader);
     match core_name(qname, &namespace) {
         local @ ("title" | "subtitle" | "tagline" | "id" | "updated" | "modified" | "published"
         | "issued" | "rights" | "copyright" | "generator" | "icon" | "logo")
@@ -611,14 +609,7 @@ fn parse_feed_entry(
     let effective_lang = entry_lang_owned.as_deref().or(ctx.lang);
 
     let depth_before = *depth;
-    match parse_entry(
-        &mut ctx.xml,
-        depth,
-        &entry_ctx,
-        effective_lang,
-        &feed.namespaces,
-        form,
-    ) {
+    match parse_entry(&mut ctx.xml, depth, &entry_ctx, effective_lang, form) {
         Ok((mut entry, bozo_reason)) => {
             if let Some(reason) = bozo_reason
                 && !feed.bozo
@@ -672,7 +663,6 @@ fn parse_entry(
     depth: &mut usize,
     base_ctx: &BaseUrlContext,
     entry_lang: Option<&str>,
-    namespaces: &HashMap<String, String>,
     form: ElementForm,
 ) -> Result<(Entry, Option<&'static str>)> {
     let mut entry = Entry::with_capacity();
@@ -680,7 +670,6 @@ fn parse_entry(
         xml: xml.reborrow(),
         base: base_ctx,
         lang: entry_lang,
-        namespaces,
         bozo_reason: None,
     };
 
@@ -714,9 +703,7 @@ fn parse_entry_child(
 ) -> Result<()> {
     let name = element.name();
     let qname = name.as_ref();
-    let namespace = classify(qname, ATOM_NAMESPACES, |prefix| {
-        ctx.xml.reader.namespace_of(prefix)
-    });
+    let namespace = classify(qname, ATOM_NAMESPACES, ctx.xml.reader);
     match core_name(qname, &namespace) {
         local @ ("title" | "id" | "updated" | "modified" | "published" | "issued" | "created"
         | "subtitle" | "tagline" | "rights" | "copyright" | "summary")
@@ -1451,9 +1438,7 @@ fn parse_atom_source(
 
                 let element = e.to_owned();
                 let name = element.name();
-                let namespace = classify(name.as_ref(), ATOM_NAMESPACES, |prefix| {
-                    reader.namespace_of(prefix)
-                });
+                let namespace = classify(name.as_ref(), ATOM_NAMESPACES, reader);
                 match core_name(name.as_ref(), &namespace).as_bytes() {
                     b"title" if !form.is_empty() => {
                         let text = read_source_prose(reader, buf, limits, &element);
