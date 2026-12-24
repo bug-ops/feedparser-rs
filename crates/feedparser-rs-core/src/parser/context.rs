@@ -67,10 +67,12 @@ pub struct XmlReader<'d> {
     lookout: ItemLookout,
     /// The elements that the first pass found left open.
     unclosed: Vec<usize>,
+    /// Upper bound of `unclosed` and of `deep`, from [`evidence_cap`].
+    max_evidence: usize,
     max_tracked: usize,
     /// Open elements nested deeper than `max_tracked`.
     untracked: usize,
-    /// The outermost `MAX_UNCLOSED` of the untracked elements.
+    /// The outermost `max_evidence` of the untracked elements.
     deep: DeepStack,
     /// Synthesized end events still to emit for a resynchronisation.
     pending_ends: usize,
@@ -242,6 +244,9 @@ struct DeepStack {
     open: Vec<(usize, Rc<str>)>,
     /// Indexes into `open` of the elements of each name.
     by_name: HashMap<Rc<str>, Vec<usize>>,
+    /// Indexes into `open` of the elements not known to be left open, ascending, so that
+    /// asking whether there is any takes constant time.
+    not_left_open: Vec<usize>,
 }
 
 impl DeepStack {
@@ -249,7 +254,10 @@ impl DeepStack {
         self.open.len()
     }
 
-    fn push(&mut self, name: &str, at: usize) {
+    fn push(&mut self, name: &str, at: usize, left_open: bool) {
+        if !left_open {
+            self.not_left_open.push(self.open.len());
+        }
         let name = self
             .by_name
             .get_key_value(name)
@@ -262,6 +270,7 @@ impl DeepStack {
     }
 
     fn truncate(&mut self, len: usize) {
+        while self.not_left_open.pop_if(|i| *i >= len).is_some() {}
         while self.open.len() > len
             && let Some((_, name)) = self.open.pop()
         {
@@ -393,8 +402,19 @@ fn is_xml_blank(text: &str) -> bool {
         .all(|c| matches!(c, ' ' | '\t' | '\n' | '\r' | '\u{FEFF}' | '\u{FFFD}'))
 }
 
-/// Upper bound of the left-open elements that a first pass records.
-const MAX_UNCLOSED: usize = 4096;
+const MIN_EVIDENCE: usize = 4096;
+const MAX_EVIDENCE: usize = 1 << 20;
+/// Room for each item and the elements it leaves open.
+const EVIDENCE_PER_ENTRY: usize = 8;
+
+/// Upper bound of the elements whose start a reader remembers for the recovery: it grows
+/// with the number of items the caller accepts, and is capped to bound memory.
+fn evidence_cap(limits: &ParserLimits) -> usize {
+    limits
+        .max_entries
+        .saturating_mul(EVIDENCE_PER_ENTRY)
+        .clamp(MIN_EVIDENCE, MAX_EVIDENCE)
+}
 
 /// The elements of one document that the first pass closed because they were left open.
 ///
@@ -495,6 +515,7 @@ impl<'d> XmlReader<'d> {
             seen_root: false,
             lookout: ItemLookout::default(),
             unclosed: Vec::new(),
+            max_evidence: evidence_cap(limits),
             max_tracked: limits.max_nesting_depth,
             untracked: 0,
             deep: DeepStack::default(),
@@ -914,7 +935,7 @@ impl<'d> XmlReader<'d> {
         if self.implied_ends.is_some_and(|i| i.resync.is_some()) {
             return;
         }
-        let room = MAX_UNCLOSED - self.unclosed.len();
+        let room = self.max_evidence - self.unclosed.len();
         let outermost = self.depth() - levels;
         let tracked = self.starts.iter().skip(outermost);
         let deep = self
@@ -930,7 +951,8 @@ impl<'d> XmlReader<'d> {
     ///
     /// An item below another open item is a sibling of it only if the first pass found
     /// that item and every element above it left open; otherwise it may belong to
-    /// foreign or xhtml content and closes nothing.
+    /// foreign or xhtml content and closes nothing. Past the evidence cap that cannot
+    /// be told, so it closes nothing either.
     fn implied_closes(&self, start: &BytesStart<'_>) -> usize {
         let Some(ImpliedEnds {
             scope,
@@ -965,9 +987,14 @@ impl<'d> XmlReader<'d> {
         // The innermost element, when it is an item, is the direct parent of nothing else.
         let first = usize::from(self.untracked == 0);
         match (first..container).find(|&from_top| self.is_item(scope, name_at(from_top))) {
-            Some(item) if self.untracked > 0 || !(0..=item).all(left_open) => 0,
+            Some(item) if !self.untracked_left_open() || !(0..=item).all(left_open) => 0,
             _ => container + self.untracked,
         }
+    }
+
+    /// Whether every untracked element is known to be left open.
+    const fn untracked_left_open(&self) -> bool {
+        self.untracked == self.deep.len() && self.deep.not_left_open.is_empty()
     }
 
     /// Turns the text of a bare ampersand into an `amp` reference followed by the rest.
@@ -1029,8 +1056,12 @@ impl<'d> XmlReader<'d> {
             self.ends.push(self.names.len());
             self.starts.push(at);
         } else {
-            if self.untracked < MAX_UNCLOSED {
-                self.deep.push(name, at);
+            if self.untracked < self.max_evidence {
+                let left_open = self
+                    .implied_ends
+                    .and_then(|i| i.resync)
+                    .is_some_and(|r| r.unclosed.binary_search(&at).is_ok());
+                self.deep.push(name, at, left_open);
             }
             self.untracked += 1;
         }
@@ -1092,11 +1123,18 @@ impl<'d> XmlReader<'d> {
 
     /// An end event for the innermost open element.
     ///
-    /// An untracked element has no name; its end event carries an empty one.
+    /// Parsers match ends by name, so an untracked element keeps its recorded one; past
+    /// the evidence cap it has none and its end event carries an empty name.
     fn synthesized_end(&mut self) -> BytesEnd<'static> {
         if self.untracked > 0 {
+            let name = self
+                .deep
+                .open
+                .last()
+                .filter(|_| self.untracked == self.deep.len())
+                .map_or_else(String::new, |(_, name)| name.to_string());
             self.close_untracked();
-            return BytesEnd::new("");
+            return BytesEnd::new(name);
         }
         let name = self.name_from_top(0).to_owned();
         self.pop_name();
@@ -1319,7 +1357,7 @@ mod tests {
     fn end_tag_of_an_outer_element_closes_untracked_levels_too() {
         let limits = ParserLimits::default().with_max_nesting_depth(2);
         let (out, reader) = trace(b"<a><b><c><c></a>", &limits);
-        assert_eq!(out, "<a><b><c><c></></></b></a>");
+        assert_eq!(out, "<a><b><c><c></c></c></b></a>");
         assert!(reader.has_mismatched_end_tag());
         assert_eq!(reader.depth(), 0);
     }
@@ -1342,9 +1380,9 @@ mod tests {
         // Both levels are tracked at the cap, so the names are recovered.
         let (at_cap, _) = trace(b"<a><b></a>", &limits);
         assert_eq!(at_cap, "<a><b></b></a>");
-        // The third level is untracked: its end is synthesized without a name.
+        // The third level is untracked: its end is synthesized from the recorded name.
         let (beyond, _) = trace(b"<a><b><c></a>", &limits);
-        assert_eq!(beyond, "<a><b><c></></b></a>");
+        assert_eq!(beyond, "<a><b><c></c></b></a>");
     }
 
     const ITEM_SCOPE: ItemScope = ItemScope {
@@ -1409,8 +1447,39 @@ mod tests {
     fn implied_ends_count_untracked_levels() {
         let limits = ParserLimits::default().with_max_nesting_depth(2);
         let (out, resynced) = trace_implied(b"<channel><a><b><item></item></channel>", &limits);
-        assert_eq!(out, "<channel><a><b></></a><item></item></channel>");
+        assert_eq!(out, "<channel><a><b></b></a><item></item></channel>");
         assert!(resynced);
+    }
+
+    #[test]
+    fn item_in_closed_content_past_the_cap_closes_nothing() {
+        let xml = b"<channel><item><a><b><item></item></b><item></item></channel>";
+        let limits = ParserLimits::default().with_max_nesting_depth(3);
+        let read = |resync| {
+            let mut reader =
+                XmlReader::with_limits(xml, &limits).with_implied_ends(Some(ImpliedEnds {
+                    scope: ITEM_SCOPE,
+                    resync,
+                }));
+            let mut buf = Vec::new();
+            let mut tags = Vec::new();
+            loop {
+                buf.clear();
+                match reader.read_event_into(&mut buf) {
+                    Event::Start(e) => tags.push(format!("<{}>", e.name().as_ref())),
+                    Event::End(e) => tags.push(format!("</{}>", e.name().as_ref())),
+                    Event::Eof => break,
+                    _ => {}
+                }
+            }
+            (tags.concat(), reader.into_resync())
+        };
+
+        let resync = read(None).1.expect("the container end resynchronises");
+        assert_eq!(
+            read(Some(&resync)).0,
+            "<channel><item><a><b><item></item></b></a></item><item></item></channel>"
+        );
     }
 
     #[test]
@@ -1439,11 +1508,34 @@ mod tests {
 
     #[test]
     fn recorded_evidence_is_capped() {
-        let xml = format!("<a>{}</a>", "<b>".repeat(MAX_UNCLOSED + 100));
-        let limits = ParserLimits::default().with_max_nesting_depth(MAX_UNCLOSED * 2);
+        let xml = format!("<a>{}</a>", "<b>".repeat(MIN_EVIDENCE + 100));
+        let limits = ParserLimits::default()
+            .with_max_entries(1)
+            .with_max_nesting_depth(MIN_EVIDENCE * 2);
         let (_, reader) = trace(xml.as_bytes(), &limits);
         let resync = reader.into_resync();
-        assert_eq!(resync.map(|r| r.unclosed.len()), Some(MAX_UNCLOSED));
+        assert_eq!(resync.map(|r| r.unclosed.len()), Some(MIN_EVIDENCE));
+    }
+
+    #[test]
+    fn evidence_cap_follows_max_entries_within_bounds() {
+        let cap = |entries| evidence_cap(&ParserLimits::default().with_max_entries(entries));
+        assert_eq!(cap(0), MIN_EVIDENCE);
+        assert_eq!(cap(10_000), 10_000 * EVIDENCE_PER_ENTRY);
+        assert_eq!(cap(usize::MAX), MAX_EVIDENCE);
+    }
+
+    #[test]
+    fn deep_elements_closed_later_block_the_implied_close_until_they_close() {
+        let mut deep = DeepStack::default();
+        deep.push("a", 0, true);
+        deep.push("b", 3, false);
+        deep.push("c", 6, true);
+        assert_eq!(deep.not_left_open, [1]);
+        deep.truncate(2);
+        assert_eq!(deep.not_left_open, [1]);
+        deep.truncate(1);
+        assert!(deep.not_left_open.is_empty());
     }
 
     #[test]
