@@ -98,10 +98,8 @@ fn parse_feed_itunes_text(
     };
     if !text.is_empty() {
         match local {
-            "subtitle" => feed
-                .bases
-                .set(FeedField::ItunesSubtitle, &text, base.base()),
-            "summary" => feed.bases.set(FeedField::ItunesSummary, &text, base.base()),
+            "subtitle" => feed.bases.record(FeedField::ItunesSubtitle, base.base()),
+            "summary" => feed.bases.record(FeedField::ItunesSummary, base.base()),
             "keywords" => push_keyword_tags(&mut feed.tags, &text, xml.limits.max_tags),
             _ => {}
         }
@@ -397,7 +395,11 @@ fn parse_item_itunes_prose(
     };
     let text = read_item_prose(&mut ctx.xml, form).into_string();
     if !text.is_empty() {
-        entry.bases.set(field, &text, ctx.base.base());
+        match field {
+            // Never promoted to a detail, so its base matters only to a link.
+            EntryField::ItunesTitle => entry.bases.set(field, &text, ctx.base.base()),
+            _ => entry.bases.record(field, ctx.base.base()),
+        }
         *slot(itunes_entry_meta(entry)) = Some(text);
     }
     true
@@ -557,5 +559,32 @@ pub(super) fn apply_itunes_entry_promotions(entry: &mut Entry) {
     }
     if let Some(url) = image {
         entry.image = Some(Image::new(url.trim().into()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::types::TextConstruct;
+
+    #[test]
+    fn a_plain_promoted_value_reports_its_own_xml_base() -> crate::Result<()> {
+        let texts = r#"<itunes:subtitle xml:base="http://sub.org/">plain</itunes:subtitle>
+            <itunes:summary xml:base="http://sum.org/">plain</itunes:summary>"#;
+        let xml = format!(
+            r#"<rss version="2.0" xml:base="http://root.org/"
+            xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd">
+            <channel>{texts}<item>{texts}</item></channel></rss>"#
+        );
+        let feed = crate::parse(xml.as_bytes())?;
+        let entry = &feed.entries[0];
+        for (subtitle, summary) in [
+            (&feed.feed.subtitle_detail, &feed.feed.summary_detail),
+            (&entry.subtitle_detail, &entry.summary_detail),
+        ] {
+            let base = |detail: &Option<TextConstruct>| detail.as_ref()?.base.clone();
+            assert_eq!(base(subtitle).as_deref(), Some("http://sub.org/"));
+            assert_eq!(base(summary).as_deref(), Some("http://sum.org/"));
+        }
+        Ok(())
     }
 }

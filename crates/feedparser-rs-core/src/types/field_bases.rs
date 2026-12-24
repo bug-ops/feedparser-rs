@@ -50,7 +50,12 @@ impl<F: Ord> FieldBases<F> {
     /// Records `base` for the new `value` of `field`, dropping that of the value it replaces.
     pub fn set(&mut self, field: F, value: &str, base: Option<&str>) {
         // Only markup can hold a link.
-        match base.filter(|_| value.contains('<')) {
+        self.record(field, base.filter(|_| value.contains('<')));
+    }
+
+    /// [`Self::set`] for a value whose detail construct reports the base, link or not.
+    pub fn record(&mut self, field: F, base: Option<&str>) {
+        match base {
             Some(base) => {
                 self.own.insert(field, base.to_owned());
             }
