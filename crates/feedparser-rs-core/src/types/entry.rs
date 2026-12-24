@@ -3,6 +3,7 @@ use super::{
         Content, Enclosure, Image, Link, MediaContent, MediaCopyright, MediaCredit, MediaRating,
         MediaThumbnail, Person, Source, Tag, TextConstruct,
     },
+    field_bases::{EntryField, FieldBases},
     generics::LimitedCollectionExt,
     podcast::{ItunesEntryMeta, PodcastEntryMeta, PodcastPerson, PodcastTranscript},
     thread::InReplyTo,
@@ -158,6 +159,8 @@ pub struct Entry {
     /// assert_eq!(feed.entries[0].json_extensions["_explicit"], true);
     /// ```
     pub json_extensions: HashMap<String, serde_json::Value>,
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) bases: FieldBases<EntryField>,
 }
 
 impl Entry {

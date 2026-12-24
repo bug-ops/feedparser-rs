@@ -1,6 +1,7 @@
 mod common;
 mod entry;
 mod feed;
+mod field_bases;
 pub mod generics;
 mod podcast;
 mod thread;
@@ -14,6 +15,7 @@ pub use common::{
 };
 pub use entry::Entry;
 pub use feed::{FeedMeta, ParsedFeed};
+pub(crate) use field_bases::{EntryField, FeedField, FieldBases};
 pub use generics::{FromAttributes, LimitedCollectionExt, ParseFrom};
 pub use podcast::{
     ItunesCategory, ItunesEntryMeta, ItunesFeedMeta, ItunesOwner, PodcastAlternateEnclosure,

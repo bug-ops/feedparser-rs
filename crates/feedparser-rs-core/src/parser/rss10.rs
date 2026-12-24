@@ -231,7 +231,7 @@ fn dispatch_rdf_element(
             && let base = scoped_base(&ctx.base, element, ctx.xml.limits.max_attribute_length)
             && let Ok(Some(image)) = read_image(&mut ctx.xml, depth, &base, ImageFields::Rdf)
         {
-            feed.feed.image = Some(image);
+            image.store_in(&mut feed.feed);
         }
         *depth = depth.saturating_sub(1);
     } else if name.as_ref() == "textinput" || name.as_ref() == "textInput" {

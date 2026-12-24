@@ -189,6 +189,7 @@ fn feed_meta(meta: &mut FeedMeta) {
         skiphours: _,
         skipdays: _,
         json_extensions: _,
+        bases: _,
     } = meta;
     for detail in [title_detail, subtitle_detail, summary_detail, rights_detail] {
         optionally(detail.as_mut(), text_construct);
@@ -271,6 +272,7 @@ fn entry(entry: &mut Entry) {
         language: _,
         external_url,
         json_extensions: _,
+        bases: _,
     } = entry;
     for detail in [title_detail, subtitle_detail, summary_detail, rights_detail] {
         optionally(detail.as_mut(), text_construct);

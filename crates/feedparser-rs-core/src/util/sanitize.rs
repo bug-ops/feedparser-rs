@@ -7,7 +7,8 @@ use super::base_url::BaseUrlContext;
 use super::html_cost::{UrlBudget, within_serializer_budget};
 use crate::ParserLimits;
 use crate::types::{
-    Content, Entry, FeedMeta, MimeType, ParsedFeed, TextConstruct, TextType, TypeOrigin,
+    Content, Entry, EntryField, FeedField, FeedMeta, MimeType, ParsedFeed, TextConstruct, TextType,
+    TypeOrigin,
 };
 use ammonia::{Builder, UrlRelative, UrlRelativeEvaluate};
 use std::borrow::Cow;
@@ -512,19 +513,22 @@ impl Sanitizer {
         self.pair(&mut meta.subtitle, &mut meta.subtitle_detail);
         self.pair(&mut meta.summary, &mut meta.summary_detail);
         self.pair(&mut meta.rights, &mut meta.rights_detail);
-        self.if_markup(&mut meta.dc_rights, None);
+        let bases = &meta.bases;
+        self.if_markup(&mut meta.dc_rights, bases.get(&FeedField::DcRights));
 
         if let Some(image) = &mut meta.image {
-            self.if_markup(&mut image.title, None);
-            self.if_markup(&mut image.description, None);
+            self.if_markup(&mut image.title, bases.get(&FeedField::ImageTitle));
+            let base = bases.get(&FeedField::ImageDescription);
+            self.if_markup(&mut image.description, base);
         }
         if let Some(textinput) = &mut meta.textinput {
-            self.if_markup(&mut textinput.title, None);
-            self.if_markup(&mut textinput.description, None);
+            self.if_markup(&mut textinput.title, bases.get(&FeedField::TextInputTitle));
+            let base = bases.get(&FeedField::TextInputDescription);
+            self.if_markup(&mut textinput.description, base);
         }
         if let Some(itunes) = &mut meta.itunes {
-            self.if_markup(&mut itunes.subtitle, None);
-            self.if_markup(&mut itunes.summary, None);
+            self.if_markup(&mut itunes.subtitle, bases.get(&FeedField::ItunesSubtitle));
+            self.if_markup(&mut itunes.summary, bases.get(&FeedField::ItunesSummary));
         }
     }
 
@@ -534,22 +538,27 @@ impl Sanitizer {
         self.pair(&mut entry.subtitle, &mut entry.subtitle_detail);
         self.pair(&mut entry.summary, &mut entry.summary_detail);
         self.pair(&mut entry.rights, &mut entry.rights_detail);
-        self.if_markup(&mut entry.dc_rights, None);
-        self.if_markup(&mut entry.media_title, None);
-        self.if_markup(&mut entry.media_description, None);
+        let bases = &entry.bases;
+        self.if_markup(&mut entry.dc_rights, bases.get(&EntryField::DcRights));
+        self.if_markup(&mut entry.media_title, bases.get(&EntryField::MediaTitle));
+        let base = bases.get(&EntryField::MediaDescription);
+        self.if_markup(&mut entry.media_description, base);
 
         for content in &mut entry.content {
             self.content(content);
         }
 
         if let Some(source) = &mut entry.source {
-            self.if_markup(&mut source.title, source.base.as_deref());
-            self.if_markup(&mut source.rights, source.base.as_deref());
+            let fallback = source.base.as_deref();
+            let base = bases.own(&EntryField::SourceTitle).or(fallback);
+            self.if_markup(&mut source.title, base);
+            let base = bases.own(&EntryField::SourceRights).or(fallback);
+            self.if_markup(&mut source.rights, base);
         }
         if let Some(itunes) = &mut entry.itunes {
-            self.if_markup(&mut itunes.title, None);
-            self.if_markup(&mut itunes.subtitle, None);
-            self.if_markup(&mut itunes.summary, None);
+            self.if_markup(&mut itunes.title, bases.get(&EntryField::ItunesTitle));
+            self.if_markup(&mut itunes.subtitle, bases.get(&EntryField::ItunesSubtitle));
+            self.if_markup(&mut itunes.summary, bases.get(&EntryField::ItunesSummary));
         }
     }
 

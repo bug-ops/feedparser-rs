@@ -45,7 +45,7 @@ pub struct ParseOptions {
     ///
     /// - fragment-only references such as `#fn1`, which would otherwise copy the query of the
     ///   base into the value;
-    /// - HTML in fields that record no base: `dc_rights`, image and iTunes text, `media_*`;
+    /// - XHTML markup below the wrapper `<div>`: an `xml:base` there is not applied;
     /// - links beyond what a value may grow by, which is in proportion to its length: a very
     ///   short value under a base of about 270 bytes or more can keep a relative link.
     ///

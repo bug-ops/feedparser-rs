@@ -39,7 +39,7 @@ use super::{
     item_ns::{ItemFormat, RssItem, add_last_author, classify, core_name, dispatch_item_namespace},
     itunes::{apply_itunes_entry_promotions, apply_itunes_feed_promotions},
 };
-use crate::types::TypeOrigin;
+use crate::types::{EntryField, FeedField, FieldBases, TypeOrigin};
 
 /// Namespace URIs whose names are core elements of an RSS 2.0 item.
 const RSS2_NAMESPACES: &[&str] = &["http://backend.userland.com/rss2"];
@@ -421,7 +421,7 @@ fn dispatch_channel_tag(
         }
         b"image" if !form.is_empty() => {
             match read_image(&mut ctx.xml, depth, ctx.base, ImageFields::Rss) {
-                Ok(Some(image)) => feed.feed.image = Some(image),
+                Ok(Some(image)) => image.store_in(&mut feed.feed),
                 Ok(None) => {}
                 Err(e) => recover_channel_error(ctx, tag, depth, depth_before, feed, &e),
             }
@@ -435,6 +435,7 @@ fn dispatch_channel_tag(
                 ctx.xml.buf,
                 ctx.xml.limits,
                 ctx.base,
+                &mut feed.feed.bases,
             ));
         }
         b"skipHours" if !form.is_empty() => {
@@ -1043,7 +1044,12 @@ fn dispatch_item_tag(
         }
         "enclosure" => parse_item_enclosure(ctx, item, attrs, entry, depth, form)?,
         "source" => {
-            entry.source = Some(parse_source(&mut ctx.xml, attrs, form));
+            let source = parse_source(&mut ctx.xml, attrs, form);
+            let title = source.title.as_deref().unwrap_or_default();
+            entry
+                .bases
+                .set(EntryField::SourceTitle, title, ctx.base.base());
+            entry.source = Some(source);
         }
         _ => dispatch_item_namespace(
             ctx,
@@ -2067,6 +2073,7 @@ fn parse_text_input(
     buf: &mut Vec<u8>,
     limits: &ParserLimits,
     base: &BaseUrlContext,
+    bases: &mut FieldBases<FeedField>,
 ) -> crate::types::TextInput {
     let mut ti = crate::types::TextInput::default();
     let mut nested: usize = 0;
@@ -2079,9 +2086,17 @@ fn parse_text_input(
             Event::Start(e) => {
                 let tag = e.local_name().as_ref().as_bytes().to_vec();
                 match tag.as_slice() {
-                    b"title" => ti.title = Some(read_prose(reader, buf, limits).into_string()),
+                    b"title" => {
+                        let base = scoped_base(base, &e, limits.max_attribute_length);
+                        let text = read_prose(reader, buf, limits).into_string();
+                        bases.set(FeedField::TextInputTitle, &text, base.base());
+                        ti.title = Some(text);
+                    }
                     b"description" => {
-                        ti.description = Some(read_prose(reader, buf, limits).into_string());
+                        let base = scoped_base(base, &e, limits.max_attribute_length);
+                        let text = read_prose(reader, buf, limits).into_string();
+                        bases.set(FeedField::TextInputDescription, &text, base.base());
+                        ti.description = Some(text);
                     }
                     b"name" => ti.name = Some(read_text(reader, buf, limits)),
                     b"link" => {

@@ -16,7 +16,7 @@
 /// - `dc:title` → title (fallback if RSS/Atom title not present)
 /// - `dc:language` → language
 /// - `dc:identifier` → id (fallback)
-use crate::types::{Entry, FeedMeta, LimitedCollectionExt, Person, Tag};
+use crate::types::{Entry, EntryField, FeedField, FeedMeta, LimitedCollectionExt, Person, Tag};
 use crate::{
     ParserLimits,
     parser::{guessed_construct, push_tag},
@@ -42,6 +42,17 @@ fn is_vacant(value: Option<&str>) -> bool {
 ///
 /// An empty `text` changes nothing.
 pub fn handle_feed_element(element: &str, text: &str, feed: &mut FeedMeta, limits: &ParserLimits) {
+    handle_feed_element_in(element, text, feed, limits, None);
+}
+
+/// [`handle_feed_element`] for an element read where `base` is in effect.
+pub(crate) fn handle_feed_element_in(
+    element: &str,
+    text: &str,
+    feed: &mut FeedMeta,
+    limits: &ParserLimits,
+    base: Option<&str>,
+) {
     if text.is_empty() {
         return;
     }
@@ -71,7 +82,7 @@ pub fn handle_feed_element(element: &str, text: &str, feed: &mut FeedMeta, limit
             push_tag(&mut feed.tags, Tag::new(text), limits.max_tags);
         }
         "description" if is_vacant(feed.subtitle.as_deref()) => {
-            feed.set_subtitle(guessed_construct(text.to_string()));
+            feed.set_subtitle(guessed_construct(text.to_string(), base));
         }
         "publisher" => {
             if is_vacant(feed.publisher.as_deref()) {
@@ -81,12 +92,13 @@ pub fn handle_feed_element(element: &str, text: &str, feed: &mut FeedMeta, limit
         }
         "rights" => {
             if is_vacant(feed.rights.as_deref()) {
-                feed.set_rights(guessed_construct(text.to_string()));
+                feed.set_rights(guessed_construct(text.to_string(), base));
             }
+            feed.bases.set(FeedField::DcRights, text, base);
             feed.dc_rights = Some(text.to_string());
         }
         "title" if is_vacant(feed.title.as_deref()) => {
-            feed.set_title(guessed_construct(text.to_string()));
+            feed.set_title(guessed_construct(text.to_string(), base));
         }
         "language" if is_vacant(feed.language.as_deref()) => {
             feed.language = Some(text.into());
@@ -116,6 +128,17 @@ pub fn handle_feed_element(element: &str, text: &str, feed: &mut FeedMeta, limit
 ///
 /// An empty `text` changes nothing.
 pub fn handle_entry_element(element: &str, text: &str, entry: &mut Entry, limits: &ParserLimits) {
+    handle_entry_element_in(element, text, entry, limits, None);
+}
+
+/// [`handle_entry_element`] for an element read where `base` is in effect.
+pub(crate) fn handle_entry_element_in(
+    element: &str,
+    text: &str,
+    entry: &mut Entry,
+    limits: &ParserLimits,
+    base: Option<&str>,
+) {
     if text.is_empty() {
         return;
     }
@@ -146,10 +169,10 @@ pub fn handle_entry_element(element: &str, text: &str, entry: &mut Entry, limits
             push_tag(&mut entry.tags, Tag::new(text), limits.max_tags);
         }
         "description" if is_vacant(entry.summary.as_deref()) => {
-            entry.set_summary(guessed_construct(text.to_string()));
+            entry.set_summary(guessed_construct(text.to_string(), base));
         }
         "title" if is_vacant(entry.title.as_deref()) => {
-            entry.set_title(guessed_construct(text.to_string()));
+            entry.set_title(guessed_construct(text.to_string(), base));
         }
         "identifier" if is_vacant(entry.id.as_deref()) => {
             entry.id = Some(text.into());
@@ -161,8 +184,9 @@ pub fn handle_entry_element(element: &str, text: &str, entry: &mut Entry, limits
         }
         "rights" => {
             if is_vacant(entry.rights.as_deref()) {
-                entry.set_rights(guessed_construct(text.to_string()));
+                entry.set_rights(guessed_construct(text.to_string(), base));
             }
+            entry.bases.set(EntryField::DcRights, text, base);
             entry.dc_rights = Some(text.to_string());
         }
         _ => {

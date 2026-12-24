@@ -9,8 +9,9 @@ use crate::{
     error::{FeedError, Result},
     namespace::georss::{self, GeoLocation, GeoType},
     types::{
-        Entry, FeedMeta, FeedVersion, Image, ItunesEntryMeta, ItunesFeedMeta, MediaContent,
-        MediaThumbnail, ParsedFeed, Person, PodcastMeta, Tag, TextConstruct, TextType, TypeOrigin,
+        Entry, FeedField, FeedMeta, FeedVersion, Image, ItunesEntryMeta, ItunesFeedMeta,
+        MediaContent, MediaThumbnail, ParsedFeed, Person, PodcastMeta, Tag, TextConstruct,
+        TextType, TypeOrigin,
     },
     util::{
         base_url::BaseUrlContext,
@@ -484,7 +485,7 @@ pub fn read_prose_with(
                 let mut scan = XhtmlScan::new(XhtmlWrapper::Disabled, cdata);
                 scan.start_with(prefix.markup.as_deref().unwrap_or(&text), prefix.cut);
                 scan.step(reader, child, limits);
-                let value = scan.read_rest(reader, buf, limits);
+                let value = scan.read_rest(reader, buf, limits).value;
                 return Prose::Markup(value.replace('\0', ""));
             }
             Event::End(_) | Event::Eof => break,
@@ -1093,8 +1094,24 @@ pub fn read_xhtml_content(
     reader: &mut XmlReader<'_>,
     buf: &mut Vec<u8>,
     limits: &ParserLimits,
-) -> String {
+) -> XhtmlContent {
     XhtmlScan::new(XhtmlWrapper::Pending, CData::Literal).read_rest(reader, buf, limits)
+}
+
+/// The value of an xhtml construct, without its wrapper `<div>`.
+pub struct XhtmlContent {
+    /// The serialized markup.
+    pub value: String,
+    /// The `xml:base` of the wrapper, which the value no longer carries.
+    wrapper_base: Option<String>,
+}
+
+impl XhtmlContent {
+    /// The base of the value, read where `base` is in effect.
+    pub fn base_within(&self, base: &BaseUrlContext) -> Option<String> {
+        let wrapped = self.wrapper_base.as_ref().map(|w| base.child_with_base(w));
+        wrapped.as_ref().unwrap_or(base).base().map(String::from)
+    }
 }
 
 /// State of one xhtml construct while it is read and serialized.
@@ -1104,6 +1121,8 @@ struct XhtmlScan {
     cut: bool,
     writer: quick_xml::Writer<Vec<u8>>,
     wrapper: XhtmlWrapper,
+    /// The `xml:base` of the wrapper.
+    wrapper_base: Option<String>,
     depth: usize,
     open_voids: Vec<usize>,
     /// Level of the element whose content is dropped for exceeding the nesting limit.
@@ -1116,6 +1135,7 @@ impl XhtmlScan {
             cdata,
             writer: quick_xml::Writer::new(Vec::with_capacity(TEXT_BUFFER_CAPACITY)),
             wrapper,
+            wrapper_base: None,
             depth: 0,
             open_voids: Vec::new(),
             dropped_from: None,
@@ -1129,14 +1149,17 @@ impl XhtmlScan {
         reader: &mut XmlReader<'_>,
         buf: &mut Vec<u8>,
         limits: &ParserLimits,
-    ) -> String {
+    ) -> XhtmlContent {
         loop {
             buf.clear();
             match reader.read_event_into(buf) {
                 Event::End(_) if self.depth == 0 => break,
                 Event::Eof if reader.ended_by_error() => {
                     if matches!(self.wrapper, XhtmlWrapper::Pending) {
-                        return String::new();
+                        return XhtmlContent {
+                            value: String::new(),
+                            wrapper_base: None,
+                        };
                     }
                     break;
                 }
@@ -1144,13 +1167,20 @@ impl XhtmlScan {
                 event => self.step(reader, event, limits),
             }
         }
-        finish_xhtml(
-            reader,
-            self.writer.into_inner(),
-            &self.wrapper,
-            limits.max_text_length,
-            self.cut,
-        )
+        let wrapped = matches!(
+            self.wrapper,
+            XhtmlWrapper::Open(_) | XhtmlWrapper::Closed(_)
+        );
+        XhtmlContent {
+            value: finish_xhtml(
+                reader,
+                self.writer.into_inner(),
+                &self.wrapper,
+                limits.max_text_length,
+                self.cut,
+            ),
+            wrapper_base: self.wrapper_base.filter(|_| wrapped),
+        }
     }
 
     /// Puts the `prefix` that preceded the first child at the start of the output.
@@ -1182,6 +1212,13 @@ impl XhtmlScan {
         if let Some(event) = output {
             if level == 0 {
                 self.wrapper.see_top_level(&event);
+                if let (
+                    XhtmlWrapper::Opening | XhtmlWrapper::SelfClosed,
+                    Event::Start(div) | Event::Empty(div),
+                ) = (&self.wrapper, &event)
+                {
+                    self.wrapper_base = extract_xml_base(div, limits.max_attribute_length);
+                }
             }
             if !dropping {
                 self.write(reader, event, limits.max_text_length);
@@ -1474,8 +1511,8 @@ pub fn read_item_prose(xml: &mut XmlCtx, form: ElementForm) -> Prose {
 }
 
 /// The construct of a value whose element declares no type.
-pub fn guessed_construct(value: String) -> TextConstruct {
-    guessed_prose_construct(Prose::Text(value), None, None)
+pub fn guessed_construct(value: String, base: Option<&str>) -> TextConstruct {
+    guessed_prose_construct(Prose::Text(value), None, base)
 }
 
 /// [`guessed_construct`] for prose read from an element, with what is in effect there.
@@ -1503,6 +1540,34 @@ pub enum ImageFields {
     Rss,
 }
 
+/// A channel `<image>` with the bases of its HTML values.
+pub struct ChannelImage {
+    image: Image,
+    title_base: Option<String>,
+    description_base: Option<String>,
+}
+
+impl ChannelImage {
+    /// Makes this the image of `feed`.
+    pub fn store_in(self, feed: &mut FeedMeta) {
+        let Self {
+            image,
+            title_base,
+            description_base,
+        } = self;
+        let title = image.title.as_deref().unwrap_or_default();
+        feed.bases
+            .set(FeedField::ImageTitle, title, title_base.as_deref());
+        let description = image.description.as_deref().unwrap_or_default();
+        feed.bases.set(
+            FeedField::ImageDescription,
+            description,
+            description_base.as_deref(),
+        );
+        feed.image = Some(image);
+    }
+}
+
 /// Reads the children of a channel `<image>` through its end tag.
 ///
 /// An image without a `url` is `None`, not an error: the end tag is consumed by then, so
@@ -1512,8 +1577,12 @@ pub fn read_image(
     depth: &mut usize,
     base: &BaseUrlContext,
     fields: ImageFields,
-) -> Result<Option<Image>> {
-    let mut image = Image::new(String::new().into());
+) -> Result<Option<ChannelImage>> {
+    let mut channel = ChannelImage {
+        image: Image::new(String::new().into()),
+        title_base: None,
+        description_base: None,
+    };
     loop {
         match xml.reader.read_event_into(xml.buf) {
             ref event if let Some((element, form)) = open_tag(event) => {
@@ -1522,7 +1591,7 @@ pub fn read_image(
                 if !form.is_empty() {
                     let element_base = scoped_base(base, element, xml.limits.max_attribute_length);
                     let child = ImageChild::of(element.local_name().as_ref(), fields);
-                    read_image_child(xml, child, &element_base, *depth, &mut image)?;
+                    read_image_child(xml, child, &element_base, *depth, &mut channel)?;
                 }
                 *depth = depth.saturating_sub(1);
             }
@@ -1532,7 +1601,7 @@ pub fn read_image(
         }
         xml.buf.clear();
     }
-    Ok((!image.url.is_empty()).then_some(image))
+    Ok((!channel.image.url.is_empty()).then_some(channel))
 }
 
 /// A child of a channel `<image>`, as far as its format reads it.
@@ -1568,19 +1637,23 @@ fn read_image_child(
     child: ImageChild,
     base: &BaseUrlContext,
     depth: usize,
-    image: &mut Image,
+    channel: &mut ChannelImage,
 ) -> Result<()> {
     let XmlCtx {
         reader,
         buf,
         limits,
     } = xml;
+    let image = &mut channel.image;
     match child {
         ImageChild::Url => {
             let text = read_text(reader, buf, limits);
             image.url = base.resolve_reference_or_keep(text).into();
         }
-        ImageChild::Title => image.title = Some(read_prose(reader, buf, limits).into_string()),
+        ImageChild::Title => {
+            image.title = Some(read_prose(reader, buf, limits).into_string());
+            channel.title_base = base.base().map(String::from);
+        }
         ImageChild::Link => {
             let text = read_text(reader, buf, limits);
             image.link = Some(base.resolve_reference_or_keep(text));
@@ -1593,6 +1666,7 @@ fn read_image_child(
         }
         ImageChild::Description => {
             image.description = Some(read_prose(reader, buf, limits).into_string());
+            channel.description_base = base.base().map(String::from);
         }
         ImageChild::Unread => skip_element(reader, buf, limits, depth)?,
     }
@@ -1602,6 +1676,7 @@ fn read_image_child(
 /// Gives `base` to the channel's text constructs that record none, such as an iTunes or
 /// Dublin Core fallback, so that relative URLs in their HTML can be resolved.
 pub fn inherit_feed_base(meta: &mut FeedMeta, base: Option<&str>) {
+    meta.bases.inherit(base);
     inherit_base(
         [
             &mut meta.title_detail,
@@ -1615,6 +1690,7 @@ pub fn inherit_feed_base(meta: &mut FeedMeta, base: Option<&str>) {
 
 /// [`inherit_feed_base`] for the text constructs and content blocks of an entry.
 pub fn inherit_entry_base(entry: &mut Entry, base: Option<&str>) {
+    entry.bases.inherit(base);
     inherit_base(
         [
             &mut entry.title_detail,
@@ -1917,7 +1993,10 @@ mod tests {
             max_text_length: 5,
             ..ParserLimits::default()
         };
-        assert_eq!(read_xhtml_content(&mut reader, &mut buf, &limits), "éé");
+        assert_eq!(
+            read_xhtml_content(&mut reader, &mut buf, &limits).value,
+            "éé"
+        );
         let mut feed = ParsedFeed::new();
         reader.report_defects(&mut feed);
         assert!(feed.bozo);
@@ -2099,7 +2178,7 @@ mod tests {
         let mut reader = XmlReader::new(&xml[..]);
         let mut buf = Vec::new();
         advance_past_start(&mut reader, &mut buf);
-        let result = read_xhtml_content(&mut reader, &mut buf, &ParserLimits::default());
+        let result = read_xhtml_content(&mut reader, &mut buf, &ParserLimits::default()).value;
         assert_eq!(result, "<p>Hello <b>world</b></p>");
         assert!(!reader.missing_xhtml_div());
     }
@@ -2110,7 +2189,7 @@ mod tests {
         let mut reader = XmlReader::new(&xml[..]);
         let mut buf = Vec::new();
         advance_past_start(&mut reader, &mut buf);
-        let result = read_xhtml_content(&mut reader, &mut buf, &ParserLimits::default());
+        let result = read_xhtml_content(&mut reader, &mut buf, &ParserLimits::default()).value;
         assert!(!result.contains("<div"), "outer <div> must be stripped");
         assert!(!reader.missing_xhtml_div());
     }
@@ -2122,7 +2201,7 @@ mod tests {
         let mut reader = XmlReader::new(&xml[..]);
         let mut buf = Vec::new();
         advance_past_start(&mut reader, &mut buf);
-        let result = read_xhtml_content(&mut reader, &mut buf, &ParserLimits::default());
+        let result = read_xhtml_content(&mut reader, &mut buf, &ParserLimits::default()).value;
         assert_eq!(result, "");
         assert!(!reader.missing_xhtml_div());
     }
@@ -2134,7 +2213,7 @@ mod tests {
         let mut reader = XmlReader::new(&xml[..]);
         let mut buf = Vec::new();
         advance_past_start(&mut reader, &mut buf);
-        let result = read_xhtml_content(&mut reader, &mut buf, &ParserLimits::default());
+        let result = read_xhtml_content(&mut reader, &mut buf, &ParserLimits::default()).value;
         assert_eq!(result, "");
         assert!(reader.missing_xhtml_div());
     }
@@ -2154,7 +2233,7 @@ mod tests {
         let mut reader = XmlReader::new(&xml[..]);
         let mut buf = Vec::new();
         advance_past_start(&mut reader, &mut buf);
-        let result = read_xhtml_content(&mut reader, &mut buf, &ParserLimits::default());
+        let result = read_xhtml_content(&mut reader, &mut buf, &ParserLimits::default()).value;
         assert_eq!(result, "");
         assert!(!reader.missing_xhtml_div());
         let mut feed = ParsedFeed::new();
@@ -2173,7 +2252,7 @@ mod tests {
         let mut reader = XmlReader::new(&xml[..]);
         let mut buf = Vec::new();
         advance_past_start(&mut reader, &mut buf);
-        let result = read_xhtml_content(&mut reader, &mut buf, &ParserLimits::default());
+        let result = read_xhtml_content(&mut reader, &mut buf, &ParserLimits::default()).value;
         assert!(result.contains("<ul>"));
         assert!(result.contains("<li>A</li>"));
         assert!(result.contains("<li>B</li>"));
@@ -2188,7 +2267,7 @@ mod tests {
         let mut reader = XmlReader::new(&xml[..]);
         let mut buf = Vec::new();
         advance_past_start(&mut reader, &mut buf);
-        let result = read_xhtml_content(&mut reader, &mut buf, &ParserLimits::default());
+        let result = read_xhtml_content(&mut reader, &mut buf, &ParserLimits::default()).value;
         assert!(!reader.missing_xhtml_div());
         assert!(
             result.contains("&amp;"),
@@ -2211,7 +2290,7 @@ mod tests {
         let mut reader = XmlReader::new(&xml[..]);
         let mut buf = Vec::new();
         advance_past_start(&mut reader, &mut buf);
-        let result = read_xhtml_content(&mut reader, &mut buf, &ParserLimits::default());
+        let result = read_xhtml_content(&mut reader, &mut buf, &ParserLimits::default()).value;
         assert!(!reader.missing_xhtml_div());
         assert!(
             result.contains("it's a"),

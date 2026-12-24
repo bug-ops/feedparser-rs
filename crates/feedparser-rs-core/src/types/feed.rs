@@ -1,6 +1,7 @@
 use super::{
     common::{Cloud, Generator, Image, Link, MediaRating, Person, Tag, TextConstruct, TextInput},
     entry::Entry,
+    field_bases::{FeedField, FieldBases},
     generics::LimitedCollectionExt,
     podcast::{ItunesFeedMeta, PodcastMeta},
     version::FeedVersion,
@@ -144,6 +145,8 @@ pub struct FeedMeta {
     /// );
     /// ```
     pub json_extensions: HashMap<String, serde_json::Value>,
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) bases: FieldBases<FeedField>,
 }
 
 /// Parsed feed result

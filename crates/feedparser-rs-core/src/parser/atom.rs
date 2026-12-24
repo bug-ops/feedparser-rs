@@ -9,8 +9,8 @@ use crate::{
     error::{FeedError, Result},
     namespace::namespaces,
     types::{
-        Content, Enclosure, Entry, FeedVersion, Generator, Link, MimeType, ParsedFeed, Person,
-        Source, Tag, TextConstruct, TextType, TypeOrigin,
+        Content, Enclosure, Entry, EntryField, FeedVersion, FieldBases, Generator, Link, MimeType,
+        ParsedFeed, Person, Source, Tag, TextConstruct, TextType, TypeOrigin,
     },
     util::{
         base_url::BaseUrlContext,
@@ -743,6 +743,7 @@ fn parse_entry_child(
                 ctx.xml.limits,
                 &mut depth,
                 ctx.base,
+                &mut entry.bases,
             ) {
                 entry.source = Some(source);
             }
@@ -1112,13 +1113,17 @@ fn parse_text_construct(
         }
     }
 
-    let (value, content_type) = match content_type {
-        TextType::Xhtml => (
-            read_xhtml_content(xml.reader, xml.buf, xml.limits),
-            TextType::Xhtml,
-        ),
-        declared => read_prose_with(xml.reader, xml.buf, xml.limits, cdata_meaning(declared))
-            .typed(declared),
+    let (value, content_type, base) = match content_type {
+        TextType::Xhtml => {
+            let xhtml = read_xhtml_content(xml.reader, xml.buf, xml.limits);
+            let base = xhtml.base_within(base_ctx);
+            (xhtml.value, TextType::Xhtml, base)
+        }
+        declared => {
+            let prose = read_prose_with(xml.reader, xml.buf, xml.limits, cdata_meaning(declared));
+            let (value, content_type) = prose.typed(declared);
+            (value, content_type, base_ctx.base().map(String::from))
+        }
     };
 
     // Element-level xml:lang overrides parent lang; empty string clears it (XML spec)
@@ -1132,7 +1137,7 @@ fn parse_text_construct(
         value,
         content_type,
         language: effective_lang.filter(|s| !s.is_empty()).map(Into::into),
-        base: base_ctx.base().map(ToString::to_string),
+        base,
         origin: TypeOrigin::Declared,
     }
 }
@@ -1273,9 +1278,11 @@ fn parse_content(ctx: &mut EntryCtx, e: &quick_xml::events::BytesStart) -> Conte
         };
     }
 
+    let mut base = effective_base;
     let (value, content_type) = if is_xhtml {
-        let value = read_xhtml_content(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits);
-        (value, content_type)
+        let xhtml = read_xhtml_content(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits);
+        base = xhtml.base_within(ctx.base);
+        (xhtml.value, content_type)
     } else {
         let cdata = if content_type.as_deref() == Some(MimeType::TEXT_PLAIN) {
             CData::Literal
@@ -1292,7 +1299,7 @@ fn parse_content(ctx: &mut EntryCtx, e: &quick_xml::events::BytesStart) -> Conte
         value,
         content_type,
         language: effective_lang.filter(|s| !s.is_empty()).map(Into::into),
-        base: effective_base,
+        base,
         src: None,
     }
 }
@@ -1371,6 +1378,8 @@ struct SourceFields {
     rights: Option<String>,
     has_explicit_link: bool,
     author: Option<String>,
+    title_base: Option<String>,
+    rights_base: Option<String>,
 }
 
 impl SourceFields {
@@ -1450,6 +1459,7 @@ fn parse_atom_source(
     limits: &ParserLimits,
     depth: &mut usize,
     base: &BaseUrlContext,
+    bases: &mut FieldBases<EntryField>,
 ) -> Result<Source> {
     let mut fields = SourceFields::default();
 
@@ -1468,6 +1478,7 @@ fn parse_atom_source(
                         let text = read_source_prose(reader, buf, limits, &element);
                         if !keeps_earlier_value(&text, fields.title.as_deref()) {
                             fields.title = Some(text);
+                            fields.title_base = element_base.base().map(String::from);
                         }
                     }
                     b"link" => {
@@ -1490,6 +1501,7 @@ fn parse_atom_source(
                         let text = read_source_prose(reader, buf, limits, &element);
                         if !keeps_earlier_value(&text, fields.rights.as_deref()) {
                             fields.rights = Some(text);
+                            fields.rights_base = element_base.base().map(String::from);
                         }
                     }
                     b"author" if !form.is_empty() => {
@@ -1509,6 +1521,15 @@ fn parse_atom_source(
         }
         buf.clear();
     }
+
+    let title = fields.title.as_deref().unwrap_or_default();
+    bases.set(EntryField::SourceTitle, title, fields.title_base.as_deref());
+    let rights = fields.rights.as_deref().unwrap_or_default();
+    bases.set(
+        EntryField::SourceRights,
+        rights,
+        fields.rights_base.as_deref(),
+    );
 
     Ok(fields.finish(base))
 }
