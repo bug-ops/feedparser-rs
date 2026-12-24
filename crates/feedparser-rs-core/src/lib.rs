@@ -170,6 +170,8 @@
 
 #[cfg(all(test, feature = "http"))]
 mod acceptance_760;
+#[cfg(all(test, feature = "http"))]
+mod acceptance_760_holdout;
 /// Compatibility utilities for Python feedparser API
 pub mod compat;
 mod error;
