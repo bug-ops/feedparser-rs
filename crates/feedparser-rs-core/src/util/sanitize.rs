@@ -530,11 +530,10 @@ impl Sanitizer {
         let Some(markup) = parsable(input, self.max_depth) else {
             return escape_unparsed(input);
         };
-        let budget = UrlBudget::new(input);
-        let markup = if inner_bases {
-            inner_base::resolve(&markup, base, &budget)
+        let (markup, budget) = if inner_bases {
+            apply_inner_bases(&markup, input, base, self.max_depth)
         } else {
-            Cow::Borrowed(markup.as_ref())
+            (Cow::Borrowed(markup.as_ref()), UrlBudget::new(input))
         };
         let Some(base) = base else {
             return SAFE_HTML_BUILDER.clean(&markup).to_string();
@@ -706,10 +705,33 @@ fn clean_bounded(builder: &Builder<'_>, input: &str, max_depth: usize) -> String
 /// `input` as ammonia is to parse it, or `None` if parsing it would cost too much.
 fn parsable(input: &str, max_depth: usize) -> Option<Cow<'_, str>> {
     let markup = foreign_names::rename(input);
-    (!html_nesting_exceeds(&markup, max_depth)
-        && within_tag_bounds(&markup)
-        && within_serializer_budget(&markup))
-    .then_some(markup)
+    within_bounds(&markup, input, max_depth).then_some(markup)
+}
+
+/// Whether parsing `markup`, made from `input`, stays within the bounds that `input` allows.
+fn within_bounds(markup: &str, input: &str, max_depth: usize) -> bool {
+    !html_nesting_exceeds(markup, max_depth)
+        && within_tag_bounds(markup)
+        && within_serializer_budget(markup, input)
+}
+
+/// `markup`, made from `input`, with the links under its inner bases resolved, and what is left
+/// of the URL budget. It stays as it is if the rewritten one is out of bounds: the tree builder
+/// copies a formatting element, long URL included, into later blocks, and a rewritten value can
+/// move where it ends a `CDATA` section in `svg`, making markup of text.
+fn apply_inner_bases<'a>(
+    markup: &'a str,
+    input: &str,
+    base: Option<&str>,
+    max_depth: usize,
+) -> (Cow<'a, str>, UrlBudget) {
+    let budget = UrlBudget::new(input);
+    match inner_base::resolve(markup, base, &budget) {
+        Cow::Owned(resolved) if !within_bounds(&resolved, input, max_depth) => {
+            (Cow::Borrowed(markup), UrlBudget::new(input))
+        }
+        resolved => (resolved, budget),
+    }
 }
 
 /// A value that is not parsed, as text.
