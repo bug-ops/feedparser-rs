@@ -2,6 +2,7 @@
 
 use std::fmt::Write as _;
 
+use feedparser_rs::http::validate_url;
 use feedparser_rs::{Entry, ParsedFeed};
 use serde::Serialize;
 
@@ -187,15 +188,41 @@ fn reason(feed: &ParsedFeed) -> Option<String> {
         .map(|reason| cut(clean(reason), MAX_TITLE_CHARS))
 }
 
-/// A link is dropped rather than cut: a shortened URL would point elsewhere.
+/// A link to print: an http(s) one, scheme-relative included, only when the library accepts
+/// the printed string. It is dropped rather than cut: a shortened URL would point elsewhere.
 fn link(value: Option<&str>) -> Option<String> {
-    value
-        .map(|link| escape_link(&clean(link)))
-        .filter(|link| !link.is_empty() && link.len() <= MAX_LINK_BYTES)
+    // As a URL parser reads it, so that the scheme is seen.
+    let mut read = clean(value?);
+    read.retain(|c| !matches!(c, '\t' | '\n'));
+    let read = read.trim_matches(' ');
+    let is_web = read.split_once(':').is_some_and(|(scheme, _)| {
+        scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")
+    });
+    let printed = if is_web {
+        web_link(read)?
+    } else if matches!(read.as_bytes(), [b'/' | b'\\', b'/' | b'\\', ..]) {
+        web_link(&format!("https:{read}"))?
+            .strip_prefix("https:")?
+            .to_string()
+    } else if read.contains('\\') {
+        // Escaping a backslash can turn what a client reads as the host into user info.
+        return None;
+    } else {
+        escape_link(read)
+    };
+    (!printed.is_empty() && printed.len() <= MAX_LINK_BYTES).then_some(printed)
+}
+
+/// An http(s) link in the parser's own spelling, so that escaping it cannot move the host.
+fn web_link(link: &str) -> Option<String> {
+    let url = validate_url(link).ok()?;
+    let printed = escape_link(url.as_str());
+    let reread = validate_url(&printed).ok()?;
+    (reread.host_str() == url.host_str()).then_some(printed)
 }
 
 /// Percent-encodes what would end a quoted shell word or expand inside one, whitespace, and
-/// the joiners and selectors that [`clean`] keeps for text. The URL stays the same one.
+/// the joiners and selectors that [`clean`] keeps for text.
 fn escape_link(link: &str) -> String {
     let mut escaped = String::with_capacity(link.len());
     for c in link.chars() {
@@ -346,10 +373,64 @@ mod tests {
     }
 
     #[test]
+    fn a_link_never_points_at_a_refused_host() {
+        for refused in [
+            "http://127.0.0.1\u{200e}/x",
+            "http:127.0.0.1/x",
+            "ht\ttp://127.0.0.1/",
+            "//127.0.0.1/x",
+            "\\\\localhost\\x",
+            "/\t/[::1]/x",
+            "a\\@127.0.0.1",
+        ] {
+            assert_eq!(link(Some(refused)), None, "{refused:?}");
+        }
+    }
+
+    #[test]
+    fn escaping_a_link_does_not_move_its_host() {
+        for (value, printed) in [
+            // A backslash ends the host, as a browser reads it; escaped it would be userinfo.
+            (
+                r"http://example.com\@127.0.0.1/admin",
+                "http://example.com/@127.0.0.1/admin",
+            ),
+            (r"ftp://example.com\@127.0.0.1/admin", ""),
+            (
+                r"http://example.com\@other.org/x",
+                "http://example.com/@other.org/x",
+            ),
+            ("//cdn.example.com/$a", "//cdn.example.com/%24a"),
+            ("relative/$a", "relative/%24a"),
+        ] {
+            let printed = Some(printed).filter(|printed| !printed.is_empty());
+            assert_eq!(link(Some(value)).as_deref(), printed, "{value:?}");
+        }
+    }
+
+    #[test]
+    fn every_printed_link_is_checked() {
+        let mut feed = feed_with(1, "t");
+        let hostile = r"http://example.com\@127.0.0.1/";
+        let safe = "http://example.com/@127.0.0.1/";
+        feed.feed.link = Some(hostile.to_string());
+        feed.href = Some("http://127.0.0.1\u{200e}/".to_string());
+        feed.entries[0].link = Some(hostile.to_string());
+        let id = entry_ids(&feed.entries)[0].to_string();
+
+        let doc = document(&fetch(&feed, 1).unwrap());
+
+        assert_eq!(doc["link"], safe);
+        assert_eq!(doc["href"], Value::Null);
+        assert_eq!(doc["entries"][0]["link"], safe);
+        assert_eq!(document(&show(&feed, &id, 1).unwrap())["link"], safe);
+    }
+
+    #[test]
     fn a_link_cannot_leave_a_quoted_shell_word() {
         assert_eq!(
             link(Some("https://e.com/$(id)`id`';\"\\ a\u{200d}?q=1&r=é#f")).as_deref(),
-            Some("https://e.com/%24(id)%60id%60%27;%22%5C%20a%E2%80%8D?q=1&r=é#f")
+            Some("https://e.com/%24(id)%60id%60%27;%22/%20a%E2%80%8D?q=1&r=%C3%A9#f")
         );
         // The cap applies to what is printed.
         assert_eq!(link(Some(&"'".repeat(MAX_LINK_BYTES / 2))), None);

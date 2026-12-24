@@ -33,6 +33,8 @@ Every run writes one JSON document of at most 64 KiB to stdout; `--help` and `--
 
 `fetch` returns `title`, `link`, `bozo`, `bozo_exception`, `status`, `href`, `etag`, `modified`, `not_modified`, `total_entries`, `truncated` and `entries` (`id`, `title`, `link`, `published`). `show` returns `id`, `title`, `link`, `published`, `bozo`, `text`, `total_chars` and `truncated`.
 
+An `http` or `https` link is printed in its normalized form, and is `null` when it names a local or private host.
+
 A failure is `{"ok": false, "error": {"code", "message", "status"}}`:
 
 | Exit | `code` |
@@ -41,6 +43,8 @@ A failure is `{"ok": false, "error": {"code", "message", "status"}}`:
 | 1 | `http_status`, `blocked_address`, `too_many_redirects`, `too_large`, `timeout`, `transport`, `io` |
 | 2 | `usage` |
 | 3 | `nothing_extractable`, `entry_not_found`, `parse` |
+
+Exit code 1 also covers a result that could not be written to stdout: the JSON may then be empty or cut short, and stderr says why.
 
 Entry ids are generated from the feed's own ids, so no feed value reaches your shell through them.
 

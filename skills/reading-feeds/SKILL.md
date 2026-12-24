@@ -59,6 +59,8 @@ URL returned.
 | 2 | Wrong invocation | `usage` |
 | 3 | No feed, or no such entry | `nothing_extractable`, `entry_not_found`, `parse` |
 
+Exit code 1 also covers a result that could not be written to stdout: the JSON may then be empty or cut short, and stderr says why.
+
 On failure the document is `{"ok": false, "error": {"code", "message"}}`. After
 `entry_not_found`, run `fetch` again. `blocked_address` means the URL points at a private,
 loopback or metadata address; do not try to reach it another way.

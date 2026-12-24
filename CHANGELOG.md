@@ -59,7 +59,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Relative links of a fetched feed resolve against `Content-Location`, else the feed URL, not the channel link, so item links can change (#760)
+- Relative links of a fetched feed resolve against `Content-Location`, else the final URL after redirects, not the channel link, so item links can change (#760)
 - RSS 2.0 reads `xml:base`, also for byte input; a base that is not a safe http(s) URL is ignored (#760)
 - Items after unclosed elements are extracted, including RSS 1.0 items in an unclosed `channel` (#693)
 - A truncated document keeps its last partial item (#693)
