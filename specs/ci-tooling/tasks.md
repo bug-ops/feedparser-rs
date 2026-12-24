@@ -37,6 +37,13 @@ related:
 
 - [x] T011: Formal proof jobs, mise `formal*` tasks and the `formal.yml` workflow (FR-010) (#748)
 
+## Test and workflow hardening
+
+- [x] T012: No expression expansion in the `ci.yml` run script (FR-013) (#765)
+- [x] T013: Shared CPU-time linearity helper (FR-012) (#766)
+- [x] T014: Document the Mathlib cache trust; IPv4 job timeout (FR-014) (#770, #772)
+- [x] T015: Core doctests without default features (FR-011) (#773)
+
 ## See Also
 
 - [[MOC-specs]]

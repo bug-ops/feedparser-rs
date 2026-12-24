@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Python: nested result objects (links, authors, tags, content, media, iTunes, podcast and others) can be pickled and copied (#725, #746)
 - Feed-level `media:keywords` are added to `feed.tags` (#726, #746)
 - Dates in basic ISO 8601 (`20210906`), ordinal (`2021-249`) and `Sept` forms are parsed (#705, #767)
+- `Source.base`, the base URL in effect for an Atom source (#768)
 
 ### Changed
 
@@ -56,6 +57,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A conventional namespace prefix rebound to an unknown namespace is now also read inside `media:*` and `itunes:category`, as elsewhere (#741, #767)
 - Python: link, author, enclosure and `*_detail` objects are built once per parent, so edits persist (#690, #767)
 - Binding READMEs, fuzz seeds, ignore rules and Node lint configuration are brought in line with the current tooling (#711, #743, #744, #745, #767)
+- **Breaking**: relative Atom `id` values are resolved against the document base, so ids of already seen entries (and `fprs` entry ids) can change once (#768)
+- **Breaking**: relative URLs inside sanitized HTML are resolved against the value's base; fragment-only references are kept (#768)
+- **Breaking**: `xml:base` on a channel, item or entry child in the format's own elements now applies to its URLs (#768)
+- **Breaking**: RSS text that only looks like markup is escaped instead of stripped (#739)
+- Python: `source`, `image`, `where`, `thr_in-reply-to`, `media_rating` and the links of a source or image return the same object on every access (#764)
+- **Breaking**: the pickle format of results, feeds, entries, sources and images changed (#764)
+- `fprs` prints `null` for a `scheme://host` or `ftp:` link, also wrapped in `feed:`, that names a local, private, reserved or invalid host (#775)
 
 ### Fixed
 
@@ -86,6 +94,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A never-closed element before the root no longer hides the feed (#719, #746)
 - CI runs the test jobs for changes to `.cargo/` and `clippy.toml` (#734, #746)
 - Items that each leave an element open are recovered past the nesting depth limit, up to 4096 open elements (#686, #767)
+- Items that follow elements left open past `max_nesting_depth` are recovered (#762)
+- Recovery of items that leave elements open no longer stops at 4096 records; the bound follows `max_entries` (#763)
+- RSS `docs`, `comments`, `wfw:commentRss`, channel image and `textInput` links, Atom ids, person and generator URIs and Atom source URLs are resolved (#768)
+- `fprs` text no longer joins words at paragraph, list and table boundaries, terms and rules (#769)
+- `fprs` keeps an explicit `:443` of a scheme-relative link (#776)
+- The crate example no longer fails doctests without the `http` feature (#773)
+- CI: linear-time tests measure thread CPU time, the `ci.yml` full-ci script no longer expands expressions, and the IPv4 job timeout is 20 minutes (#765, #766, #772)
+- The trust of the L3 check in the downloaded Mathlib cache is documented (#770)
 
 ### Security
 

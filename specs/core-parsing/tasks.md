@@ -97,6 +97,11 @@ related:
 - [x] T061: Recover left-open items past the nesting depth limit, within 4096 recorded elements (FR-023) (#686)
 - [x] T062: Vectorized XML character and CDATA-end checks (NFR-PERF-003) (#747)
 
+## Unclosed items past the depth limit
+
+- [x] T063: Recover items after elements left open past the nesting limit (FR-023) (#762)
+- [x] T064: Derive the record cap of left-open elements from `max_entries` (FR-023) (#763)
+
 ## See Also
 
 - [[MOC-specs]]

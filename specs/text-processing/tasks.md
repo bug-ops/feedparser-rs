@@ -55,6 +55,11 @@ related:
 
 - [x] T020: Resolve RSS and Atom links against the document base and `xml:base`, adopting only safe bases (FR-005) (#760)
 
+## Lookalike text and remaining relative URLs
+
+- [x] T021: Three-way markup signal (FR-011, FR-012) (#739)
+- [x] T022: Resolve the remaining URL fields, embedded HTML URLs and Atom `<source>`; `xml:base` of child elements (FR-005) (#768)
+
 ## See Also
 
 - [[MOC-specs]]

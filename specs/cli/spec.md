@@ -172,6 +172,9 @@ shell command line.
 4. When several entries of one document share a key, the id of each of them is the hash of the
    key, title, raw published string and body.
 
+A relative Atom `id` is resolved against the document base ([[text-processing/spec]] FR-005), so
+for such a feed `fetch <URL>` and `show` on a saved copy give different ids (#768).
+
 Fields are hashed with their lengths, so field boundaries cannot collide. The hash algorithm is
 fixed so that ids are equal across runs of one release. Ids are computed over all parsed entries,
 not only the returned ones.
@@ -221,10 +224,12 @@ it THE SYSTEM SHALL shorten `text` further and set `truncated`.
 THE SYSTEM SHALL emit text as follows:
 
 - A value declared plain (`TextType::Text`, content type `text/plain`) is used as it is.
-- Any other value is HTML: a newline is inserted at `br` and at the ends of block elements (`p`,
-  `div`, `li`, `tr`, headings, `blockquote`, `pre`), then `util::sanitize::strip_tags`, then
-  `util::sanitize::decode_entities`. `strip_tags` alone joins blocks ("ab") and returns
-  `&amp;` and `&lt;`.
+- Any other value is HTML: separators are inserted before tags, then `util::sanitize::strip_tags`,
+  then `util::sanitize::decode_entities`. `strip_tags` alone joins blocks ("ab") and returns
+  `&amp;` and `&lt;`. `br` always gives a newline. The opening and closing tags of `blockquote`,
+  `caption`, `dd`, `div`, `dl`, `dt`, `h1` to `h6`, `hr`, `li`, `ol`, `p`, `pre`, `table`, `tbody`,
+  `tfoot`, `thead`, `tr` and `ul` give a newline unless the text is at the start of a line. `td` and
+  `th` give one space before the next word unless whitespace comes first (#769).
 - Runs of blank lines collapse to one. Titles are a single line.
 - C0 and C1 control characters (except newline and tab) are removed from the feed and server
   strings, as are invisible characters: bidirectional controls, tag characters, zero-width and
@@ -318,9 +323,12 @@ newlines and outer spaces:
 | Value | Printed as |
 |-------|------------|
 | `http:` or `https:` URL | The parser's spelling (IDN as punycode, a bare host gets a trailing slash), escaped, and only when `http::validate_url` accepts both the URL and the printed string with the same host |
-| Scheme-relative (`//host`) | Checked as `https:` and printed without the scheme |
+| Scheme-relative (`//host`) | Checked as both `http:` and `https:`, printed without the scheme; the `http:` spelling when it keeps an explicit port, so `:443` and `:80` survive (#776) |
 | Anything else with a backslash | `null` |
+| `scheme://` or `ftp:` link, also wrapped in `feed:` | Escaped as written, only when `http::validate_url` accepts its host (#775) |
 | Anything else | Escaped as written |
+
+The host check of other schemes covers `scheme://`, `ftp:` and `feed:`-wrapped forms of those.
 
 Escaping percent-encodes whitespace, `'`, `"`, `` ` ``, `$`, `\`, U+200C, U+200D, U+FE0E and U+FE0F.
 `null` also stands for an absent or empty value, a web link that is invalid or names a local,
@@ -381,6 +389,8 @@ and caps are in FR-005, FR-008, FR-009 and FR-012.
 - SC-002: no output exceeds 65536 bytes, including for a generated feed with maximal strings.
 - SC-003: the default `fetch` of each feed measured in #759 is under 10 KB.
 - SC-004: every id printed by `fetch` is found by `show` on unchanged input.
+- SC-005: `acceptance_cli_text_links.rs` and `acceptance_cli_text_links_holdout.rs` pass; the exit 1
+  of a failed write is tested on Linux only (`/dev/full`), the `timeout` code by a unit test (#774).
 
 ## 8. Agent Boundaries
 
@@ -402,10 +412,8 @@ and caps are in FR-005, FR-008, FR-009 and FR-012.
 - [NEEDS CLARIFICATION: which targets the later prebuilt archives cover.]
 - Skill distribution: the repository file only for now; other channels (`npx skills add`, a plugin)
   stay open.
-- Words of adjacent blocks can join in `text` for markup outside the FR-010 list (#769).
-- Schemed links other than `http(s)` are not host-checked (#775), and a scheme-relative link loses an
-  explicit `:443` (#776).
-- The `timeout` code and the exit 1 of a failed write have no end-to-end test (#774).
+- Words can still join in `text` at elements that core sanitizing strips before `fprs` reads the
+  value (`section`, `article`, `figure`, `figcaption`, `address` and similar) (#784).
 
 ## See Also
 

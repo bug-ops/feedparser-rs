@@ -174,11 +174,14 @@ that is not listed with a reason and on a listed difference that no longer occur
 
 ### FR-016
 
-WHEN `links`, `authors`, `contributors`, `enclosures` or a `*_detail` object of one `Entry` or
-`FeedMeta` is read THE SYSTEM SHALL build the objects on first access and return the same ones
-afterwards (a list getter returns a new list of them), so changes persist on that parent and survive
-pickle and `deepcopy`; `copy.copy` shares them (#690). `*_detail` text and generator objects are
-immutable and are rebuilt after unpickling.
+WHEN `links`, `authors`, `contributors`, `enclosures`, `source`, `image`, `where`,
+`thr_in-reply-to`, `media_rating` or a `*_detail` object of one `Entry` or `FeedMeta`, or the `links`
+of a `Source` or `Image`, is read, as an attribute or by key, THE SYSTEM SHALL build the object on
+first access and return the same one afterwards (a list getter returns a new list of them), so
+changes persist on that parent and survive pickle and `deepcopy`; `copy.copy` of an `Entry`,
+`FeedMeta`, `Source` or `Image` shares them, whether read before or not (#690, #764). Immutable
+objects (`*_detail` text, generator, `media_rating`) are rebuilt after unpickling. The pickle format
+of results, feeds, entries, sources and images changed with #764: such pickles of 0.8.0 do not load.
 
 **Priority**: should
 
@@ -219,7 +222,8 @@ Wrapper classes mirroring the core types (`src/types/`).
 ## 7. Success Criteria
 
 `pytest` suite in `crates/feedparser-rs-py/tests/`, including `test_acceptance_str_input.py`, `test_acceptance_630_gil.py`, `test_acceptance_633_limits.py`, `test_acceptance_634_fetch_errors.py` and `test_acceptance_635_entry_image.py` and `test_674_json_extensions_identity.py`, `test_691_free_threaded.py`, `test_695_contains_iter.py`,
-`test_707_pickle.py`, `test_725_nested_pickle.py`, `test_725_unregistered_pickle.py`, `test_708_file_like.py`, `test_690_cached_children.py` and `test_715_differential.py`, passes
+`test_707_pickle.py`, `test_725_nested_pickle.py`, `test_725_unregistered_pickle.py`, `test_708_file_like.py`, `test_690_cached_children.py`, `test_764_cached_getters.py`,
+`test_764_holdout.py` and `test_715_differential.py`, passes
 in CI.
 
 ## 8. Agent Boundaries
@@ -236,8 +240,9 @@ in CI.
 ## 9. Known Discrepancies and Open Items
 
 - `parse_url` accepts no `limits`; use `parse_url_with_limits`.
-- `where`, `in-reply-to`, `media_rating` and the `source` and `image` link getters still build new
-  objects on every access, so changes made through them are lost (#764).
+- `copy.copy` of a `Link`, `Person` or `Enclosure` shares `json_extensions` only if it was read
+  before the copy (#781).
+- `image["links"]` and `"links" in image` do not work, unlike `image.links` (#782).
 - `ParserLimits` is keyword-only: positional construction raises `TypeError`.
 - No stub file lists signatures. [NEEDS CLARIFICATION: the exact attribute set of each wrapper is
   not enumerated here; the source is authoritative.]

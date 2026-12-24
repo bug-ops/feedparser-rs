@@ -136,6 +136,36 @@ graph TD
 **Files**: `.github/workflows/release.yml`
 **Complexity**: medium
 
+### T010: Separate words at block starts and table cells
+
+**Spec reference**: [[cli/spec]] FR-010
+**Acceptance criteria**:
+- [x] Block tags and cells no longer join words (#769)
+
+**Dependencies**: T006
+**Files**: src/text.rs
+**Complexity**: low
+
+### T011: Host check of other schemes and scheme-relative ports
+
+**Spec reference**: [[cli/spec]] FR-016
+**Acceptance criteria**:
+- [x] `scheme://`, `ftp:` and `feed:`-wrapped links are checked (#775); `:443` is kept (#776)
+
+**Dependencies**: T006
+**Files**: src/output.rs
+**Complexity**: low
+
+### T012: Timeout and failed-write tests
+
+**Spec reference**: [[cli/spec]] FR-012
+**Acceptance criteria**:
+- [x] `timeout` code unit test and Linux `/dev/full` test added (#774)
+
+**Dependencies**: T006
+**Files**: src/error.rs, tests/
+**Complexity**: low
+
 ## See Also
 
 - [[MOC-specs]]
