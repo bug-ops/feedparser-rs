@@ -88,6 +88,18 @@ or its serialization cost exceeds 256 work units per input byte, THE SYSTEM SHAL
 field as escaped plain text (references decoded once, then escaped; no tag survives). Parsing
 sanitization, `sanitize_html` and `strip_tags` all apply these guards, the nesting guard first.
 
+The same fallback applies when a field has any of:
+
+- more than 1024 attributes on one tag, duplicates included;
+- more than 16 `<html>` start tags, wherever they stand in the field;
+- open formatting elements weighing over 256, where one element weighs 1 plus, for each of its
+  attributes, 1 + name length in bytes / 64 (integer division).
+
+The attribute count follows every `<` or `</` before an ASCII letter as a tag, so it is never
+below the count of the tags the tokenizer reads. Accepted limitation: a script or comment with
+`<` followed by a letter and more than about 1024 words before the next `>` makes the whole field
+escaped text.
+
 The cost is the work of the `html5ever` serializer, which rescans for every `&` and every byte
 0xC2 (U+0080 to U+00BF): it is computed by a pre-flight that builds the same tree `ammonia` builds
 (same parser, `div` context) and only counts. Inputs that cannot exceed the budget skip it. Within
@@ -384,6 +396,7 @@ description parses in under 1 second in a release build at default limits.
 | JSON Feed `title`, `description`, `summary` | `text/plain`, returned verbatim and unsanitized (FR-016) |
 | Atom text construct without `type` | `text/plain`, unsanitized (FR-016) |
 | Over-budget HTML | Escaped text, no tag (FR-005) |
+| Script or comment with `<` before a letter and over about 1024 words before the next `>` | Whole field escaped (FR-005, accepted limitation) |
 | Untyped value without a markup signal | Unsanitized, consumers must escape (FR-017) |
 | Oversized text | Limit applied during parsing (XML: truncated with `bozo`), sanitization afterwards |
 | Mismatched or stray end tag | Resynchronised, enclosing item kept, `bozo` (FR-013) |
@@ -401,8 +414,9 @@ description parses in under 1 second in a release build at default limits.
 `test_641_mismatched_end_tags.rs`, `test_641_639_regressions.rs`, `test_621_prose_markup.rs`,
 `test_576_properties.rs`, `test_683_url_schemes.rs`, `test_684_sanitizer_linear.rs`,
 `test_694_plain_text_typing.rs`, `test_709_cite_scheme.rs`,
-`test_716_plain_text_with_angle_brackets.rs` and the sink-equality property test in
-`util/html_cost.rs` pass; the fuzz targets run without crashes.
+`test_716_plain_text_with_angle_brackets.rs`, `test_sanitizer_tag_bounds.rs`, the sink-equality
+property test in `util/html_cost.rs` and the attribute-count property test in `util/tag_bounds.rs`
+pass; the fuzz targets run without crashes.
 
 ## 8. Agent Boundaries
 

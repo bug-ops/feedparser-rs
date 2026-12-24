@@ -76,6 +76,10 @@ related:
 
 - [x] T037: Take every nested result struct apart in the URL scrub and document that `Url` construction does not validate (FR-009) (#722)
 
+## Tag and formatting bounds
+
+- [x] T038: Bound attributes per tag, `<html>` tags and the weight of open formatting elements (FR-005)
+
 ## See Also
 
 - [[MOC-specs]]

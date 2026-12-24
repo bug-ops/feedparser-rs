@@ -127,6 +127,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Python test dependencies in CI install from the hashed `uv.lock` (#729, #746)
 - Update `ammonia` to 4.2.7 (RUSTSEC-2026-0716) (#767)
 - The sanitizer bounds the markup it generates from a single field; fields over the budget are returned as escaped text (#767)
+- **Breaking**: fields with more than 1024 attributes on a tag, more than 16 `<html>` tags, or open formatting elements weighing over 256 (elements and their attributes, long names counting more) are returned as escaped text
 - Dependabot auto-merge also requires the pull request author and head repository to match (#713, #767)
 
 ## [0.8.0] - 2026-12-02

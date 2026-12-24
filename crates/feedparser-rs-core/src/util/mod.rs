@@ -9,6 +9,7 @@ mod html_cost;
 pub mod sanitize;
 /// Shared SSRF validation logic, reused by `http::validation` and `base_url`
 pub(crate) mod ssrf;
+mod tag_bounds;
 /// Text processing utilities
 pub mod text;
 /// URL scheme allow-list applied to every URL-valued output field

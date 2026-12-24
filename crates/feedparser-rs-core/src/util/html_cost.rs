@@ -4,7 +4,8 @@
 //! every `&` and `0xC2` byte, so serializing is quadratic in long text runs (#684). Which
 //! bytes end up in one text node depends on the tree builder, so the fragment is parsed
 //! with a sink that keeps only the tree shape and a running cost per text node. The parse
-//! also holds the markup of the elements, and the formatting elements left open, to a budget.
+//! also holds the markup of the elements, and the formatting elements left open together with
+//! their attributes, to a budget.
 //!
 //! The sink mirrors the DOM ammonia builds (`ammonia::rcdom`), in the same `div` context:
 //! adjacent appended text merges, moved nodes never do.
@@ -18,6 +19,7 @@ use html5ever::{
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
+use std::num::NonZeroUsize;
 use std::rc::Rc;
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
@@ -34,8 +36,9 @@ const MARKUP_FLOOR: u64 = 4096;
 /// fragment is abandoned soon after it passes a limit.
 const CHUNK_LEN: usize = 128;
 
-/// Formatting elements a fragment may hold open at once: the tree builder looks through them
-/// for later tags.
+/// Weight of the formatting elements a fragment may hold open at once, see
+/// [`formatting_weight`]: the tree builder looks through them, attributes included, for later
+/// tags.
 const MAX_OPEN_FORMATTING: usize = 256;
 
 /// Elements whose tags open and close nothing but themselves.
@@ -154,13 +157,54 @@ fn opens_formatting_element(after_angle: &[u8]) -> bool {
     })
 }
 
+/// Name bytes that weigh as much as one more attribute.
+const NAME_BYTES_PER_WEIGHT: usize = 64;
+
+/// What one formatting element weighs: itself and each of its attributes, more for a long name.
+/// To compare elements the tree builder copies the attributes and sorts them by name, byte by
+/// byte; values are only compared against those of the tag just read, so they weigh nothing.
+fn formatting_weight(name_lengths: impl Iterator<Item = usize>) -> NonZeroUsize {
+    name_lengths.fold(NonZeroUsize::MIN, |weight, len| {
+        weight.saturating_add(attribute_weight(len))
+    })
+}
+
+const fn attribute_weight(name_length: usize) -> usize {
+    1 + name_length / NAME_BYTES_PER_WEIGHT
+}
+
+/// The formatting elements still open, what was opened inside them, and their total weight.
+#[derive(Default)]
+struct OpenTags<'a> {
+    names: Vec<(&'a [u8], NonZeroUsize)>,
+    weight: usize,
+}
+
+impl<'a> OpenTags<'a> {
+    fn push(&mut self, name: &'a [u8], weight: NonZeroUsize) {
+        self.names.push((name, weight));
+        self.weight = self.weight.saturating_add(weight.get());
+    }
+
+    fn pop(&mut self) -> Option<&'a [u8]> {
+        let (name, weight) = self.names.pop()?;
+        self.weight -= weight.get();
+        Some(name)
+    }
+
+    fn holds(&self, name: &[u8]) -> bool {
+        self.names
+            .iter()
+            .any(|(open, _)| open.eq_ignore_ascii_case(name))
+    }
+}
+
 /// Whether the tags alone show that the formatting elements of `input` are plainly nested,
-/// each holding only properly nested inline elements until its end tag, and few enough are
-/// open at once. Spares ordinary markup a parse. Syntax this might read differently from
+/// each holding only properly nested inline elements until its end tag, and light enough ones
+/// are open at once. Spares ordinary markup a parse. Syntax this might read differently from
 /// html5ever is a `false`.
 fn keeps_formatting_closed(mut input: &[u8]) -> bool {
-    // The formatting elements still open, and what was opened inside them.
-    let mut open: Vec<&[u8]> = Vec::new();
+    let mut open = OpenTags::default();
     while let Some(at) = input.iter().position(|&b| b == b'<') {
         let after_angle = &input[at + 1..];
         let rest = match after_angle {
@@ -173,7 +217,7 @@ fn keeps_formatting_closed(mut input: &[u8]) -> bool {
         let Some(rest) = rest else {
             return false;
         };
-        if open.len() > MAX_OPEN_FORMATTING {
+        if open.weight > MAX_OPEN_FORMATTING {
             return false;
         }
         input = rest;
@@ -192,31 +236,30 @@ fn split_name(tag: &[u8]) -> Option<(&[u8], &[u8])> {
 }
 
 /// Reads a start tag, returning what follows it unless it leaves the plain nesting.
-fn start_tag<'a>(tag: &'a [u8], open: &mut Vec<&'a [u8]>) -> Option<&'a [u8]> {
+fn start_tag<'a>(tag: &'a [u8], open: &mut OpenTags<'a>) -> Option<&'a [u8]> {
     let (name, attributes) = split_name(tag)?;
     if contains_name_ci(ACTIVE_ELEMENTS, name) {
         return None;
     }
+    let (rest, weight) = after_attributes(attributes)?;
     if contains_name_ci(FORMATTING_ELEMENTS, name) {
         // A second `a` or `nobr` closes the first one wherever it is.
-        if contains_name_ci(&["a", "nobr"], name)
-            && open.iter().any(|o| o.eq_ignore_ascii_case(name))
-        {
+        if contains_name_ci(&["a", "nobr"], name) && open.holds(name) {
             return None;
         }
-        open.push(name);
-    } else if !open.is_empty() {
+        open.push(name, weight);
+    } else if !open.names.is_empty() {
         if contains_name_ci(PHRASING_ELEMENTS, name) {
-            open.push(name);
+            open.push(name, NonZeroUsize::MIN);
         } else if !contains_name_ci(VOID_PHRASING_ELEMENTS, name) {
             return None;
         }
     }
-    after_attributes(attributes)
+    Some(rest)
 }
 
 /// Reads an end tag, which inside a formatting element must close the innermost element.
-fn end_tag<'a>(tag: &'a [u8], open: &mut Vec<&[u8]>) -> Option<&'a [u8]> {
+fn end_tag<'a>(tag: &'a [u8], open: &mut OpenTags<'_>) -> Option<&'a [u8]> {
     let (name, rest) = split_name(tag)?;
     if open
         .pop()
@@ -227,21 +270,25 @@ fn end_tag<'a>(tag: &'a [u8], open: &mut Vec<&[u8]>) -> Option<&'a [u8]> {
     rest.trim_ascii_start().strip_prefix(b">")
 }
 
-/// What follows the `>` of a tag, given what follows its name, if all between is plain
-/// attributes.
-fn after_attributes(mut rest: &[u8]) -> Option<&[u8]> {
+/// What follows the `>` of a tag and the [`formatting_weight`] of an element with its
+/// attributes, given what follows its name, if all between is plain attributes.
+fn after_attributes(mut rest: &[u8]) -> Option<(&[u8], NonZeroUsize)> {
+    let mut weight = NonZeroUsize::MIN;
     loop {
         rest = rest.trim_ascii_start();
         match rest {
-            [b'>', after @ ..] => return Some(after),
+            [b'>', after @ ..] => return Some((after, weight)),
             [b'/', after @ ..] => rest = after,
             _ => {
+                // html5ever replaces a NUL, lengthening the name, so it ends a plain one.
                 let end = rest.iter().position(|&b| {
-                    b.is_ascii_whitespace() || matches!(b, b'/' | b'>' | b'=' | b'"' | b'\'' | b'<')
+                    b.is_ascii_whitespace()
+                        || matches!(b, b'\0' | b'/' | b'>' | b'=' | b'"' | b'\'' | b'<')
                 })?;
                 if end == 0 {
                     return None;
                 }
+                weight = weight.saturating_add(attribute_weight(end));
                 rest = rest[end..].trim_ascii_start();
                 if let [b'=', value @ ..] = rest {
                     rest = after_value(value.trim_ascii_start())?;
@@ -285,32 +332,32 @@ fn after_comment(comment: &[u8]) -> Option<&[u8]> {
     (!comment[..end].windows(4).any(|w| w == b"--!>")).then(|| &comment[end + 3..])
 }
 
-/// Finds how many formatting elements the tree builder holds both open and listed as
+/// Finds the weight of the formatting elements the tree builder holds both open and listed as
 /// active, the list it walks for each later formatting tag.
 #[derive(Default)]
 struct OpenFormatting {
     /// The recount that last traced each node, by node id.
     traced: RefCell<Vec<usize>>,
-    count: Cell<usize>,
-    /// Formatting elements that had been created when `count` was taken.
+    weight: Cell<usize>,
+    /// Weight of the formatting elements that had been created when `weight` was taken.
     created: usize,
     recounts: usize,
 }
 
 impl OpenFormatting {
-    /// Whether the count is past [`MAX_OPEN_FORMATTING`]. A recount walks every open element,
-    /// and only an element created since the last one can have raised the count, so there is
+    /// Whether the weight is past [`MAX_OPEN_FORMATTING`]. A recount walks every open element,
+    /// and only an element created since the last one can have raised the weight, so there is
     /// none until those could have taken it past the cap.
     fn exceeds_cap(&mut self, parser: &Parser<CostSink>) -> bool {
-        let created = parser.tokenizer.sink.sink.formatting.get();
-        if self.count.get() + (created - self.created) <= MAX_OPEN_FORMATTING {
+        let created = parser.tokenizer.sink.sink.formatting_weight.get();
+        if self.weight.get() + (created - self.created) <= MAX_OPEN_FORMATTING {
             return false;
         }
         self.created = created;
         self.recounts += 1;
-        self.count.set(0);
+        self.weight.set(0);
         parser.tokenizer.sink.trace_handles(self);
-        self.count.get() > MAX_OPEN_FORMATTING
+        self.weight.get() > MAX_OPEN_FORMATTING
     }
 }
 
@@ -319,15 +366,15 @@ impl Tracer for OpenFormatting {
 
     // A handle is traced once by each list that holds it.
     fn trace_handle(&self, node: &Handle) {
-        if !node.formatting {
+        let Some(weight) = node.formatting_weight else {
             return;
-        }
+        };
         let mut traced = self.traced.borrow_mut();
         if node.id >= traced.len() {
             traced.resize(node.id + 1, 0);
         }
         if std::mem::replace(&mut traced[node.id], self.recounts) == self.recounts {
-            self.count.set(self.count.get() + 1);
+            self.weight.set(self.weight.get() + weight.get());
         }
     }
 }
@@ -337,7 +384,8 @@ fn is_formatting(name: &QualName) -> bool {
 }
 
 /// Upper bound of the cost of the tree html5ever builds from `input`, or `None` once it
-/// exceeds `budget` or holds more than [`MAX_OPEN_FORMATTING`] formatting elements open.
+/// exceeds `budget` or holds formatting elements open that weigh more than
+/// [`MAX_OPEN_FORMATTING`].
 fn serialization_cost(input: &str, budget: Cost) -> Option<Cost> {
     cost_within(input, budget, &mut OpenFormatting::default())
 }
@@ -587,7 +635,8 @@ fn serialized_len(value: &str) -> u64 {
 struct Handle {
     id: usize,
     name: Option<Rc<QualName>>,
-    formatting: bool,
+    /// Set for formatting elements only.
+    formatting_weight: Option<NonZeroUsize>,
 }
 
 impl Handle {
@@ -595,7 +644,7 @@ impl Handle {
         Self {
             id,
             name: None,
-            formatting: false,
+            formatting_weight: None,
         }
     }
 }
@@ -609,8 +658,8 @@ struct CostSink {
     text_cost: Cell<u64>,
     /// Markup of every element created so far.
     markup: Cell<u64>,
-    /// Formatting elements created so far.
-    formatting: Cell<usize>,
+    /// Weight of the formatting elements created so far.
+    formatting_weight: Cell<usize>,
     lengths: RefCell<ValueMemo>,
 }
 
@@ -622,7 +671,7 @@ impl CostSink {
             arena: RefCell::new(arena),
             text_cost: Cell::new(0),
             markup: Cell::new(0),
-            formatting: Cell::new(0),
+            formatting_weight: Cell::new(0),
             lengths: RefCell::default(),
         }
     }
@@ -703,9 +752,12 @@ impl TreeSink for CostSink {
 
     fn create_element(&self, name: QualName, attrs: Vec<Attribute>, flags: ElementFlags) -> Handle {
         self.charge(&name, &attrs);
-        let formatting = is_formatting(&name);
-        if formatting {
-            self.formatting.set(self.formatting.get() + 1);
+        let weight = is_formatting(&name)
+            .then(|| formatting_weight(attrs.iter().map(|attr| attr.name.local.len())));
+        if let Some(weight) = weight {
+            let created = self.formatting_weight.get();
+            self.formatting_weight
+                .set(created.saturating_add(weight.get()));
         }
         let name = Rc::new(name);
         let mut arena = self.arena.borrow_mut();
@@ -719,7 +771,7 @@ impl TreeSink for CostSink {
         Handle {
             id,
             name: Some(name),
-            formatting,
+            formatting_weight: weight,
         }
     }
 
@@ -1059,14 +1111,15 @@ mod tests {
 
     #[test]
     fn open_formatting_is_capped() {
-        let allowed = distinct_formatting(MAX_OPEN_FORMATTING);
+        // Each element weighs two: itself and its `id`.
+        let allowed = distinct_formatting(MAX_OPEN_FORMATTING / 2);
         assert!(keeps_formatting_closed(allowed.as_bytes()));
         assert!(within_serializer_budget(&allowed));
         assert!(serialization_cost(&allowed, UNLIMITED).is_some());
         // A closed element past the cap forces a recount that finds the cap, no more.
         let at_cap = format!("{allowed}<i></i>");
         assert!(serialization_cost(&at_cap, UNLIMITED).is_some());
-        let over = distinct_formatting(MAX_OPEN_FORMATTING + 1);
+        let over = distinct_formatting(MAX_OPEN_FORMATTING / 2 + 1);
         assert!(!within_serializer_budget(&over));
         assert_eq!(serialization_cost(&over, UNLIMITED), None);
     }
@@ -1078,7 +1131,7 @@ mod tests {
             assert!(cost_within(input, UNLIMITED, &mut open).is_some());
             open.recounts
         };
-        assert_eq!(recounts(&distinct_formatting(MAX_OPEN_FORMATTING)), 0);
+        assert_eq!(recounts(&distinct_formatting(MAX_OPEN_FORMATTING / 2)), 0);
         // Identical elements stay open but only three are listed, so each recount leaves
         // room for about a cap's worth of new ones, and text creates none.
         let identical = "<b>".repeat(2 * MAX_OPEN_FORMATTING);
@@ -1086,6 +1139,41 @@ mod tests {
         assert_eq!(recounts(&identical), 1);
         assert_eq!(recounts(&(identical + &text)), 1);
         assert_eq!(recounts(&"<p></p>".repeat(2 * MAX_OPEN_FORMATTING)), 0);
+    }
+
+    #[test]
+    fn attributes_weigh_on_the_formatting_cap() {
+        let element = |attributes: usize| {
+            format!(
+                "<b{}>",
+                Vec::from_fn(attributes, |i| format!(" a{i}")).concat()
+            )
+        };
+        let at_cap = element(MAX_OPEN_FORMATTING - 1);
+        assert!(keeps_formatting_closed(at_cap.as_bytes()));
+        assert!(serialization_cost(&at_cap, UNLIMITED).is_some());
+        let over = element(MAX_OPEN_FORMATTING);
+        assert!(!keeps_formatting_closed(over.as_bytes()));
+        assert_eq!(serialization_cost(&over, UNLIMITED), None);
+    }
+
+    #[test]
+    fn attribute_names_weigh_on_the_formatting_cap() {
+        let element = |length: usize| format!("<b {}>", "n".repeat(length));
+        // The element and the attribute weigh one each.
+        let at_cap = element(64 * (MAX_OPEN_FORMATTING - 1) - 1);
+        assert!(keeps_formatting_closed(at_cap.as_bytes()));
+        assert!(serialization_cost(&at_cap, UNLIMITED).is_some());
+        let over = element(64 * (MAX_OPEN_FORMATTING - 1));
+        assert!(!keeps_formatting_closed(over.as_bytes()));
+        assert_eq!(serialization_cost(&over, UNLIMITED), None);
+    }
+
+    #[test]
+    fn a_nul_in_an_attribute_name_is_left_to_the_parser() {
+        // html5ever replaces it, which makes the name longer than it is written.
+        assert!(!keeps_formatting_closed(b"<b a\0></b>"));
+        assert!(!keeps_formatting_closed(b"<b a\0=1></b>"));
     }
 
     #[test]
