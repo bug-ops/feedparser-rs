@@ -1,5 +1,7 @@
 //! Follows where the HTML parser enters and leaves `svg` and `math`, as far as tags tell it
-//! without building the tree. In doubt it stays in them.
+//! without building the tree, so it can leave them while the parser has not and show what stays
+//! hidden there: an `svg` in `math` is taken for a root even outside `annotation-xml`, where a
+//! breakout tag under a `MathML` text element then ends both.
 
 use super::html_tags::Tag;
 
