@@ -41,11 +41,13 @@ pub struct ParseOptions {
     ///
     /// URLs inside HTML values are resolved by the sanitizer, so they stay as written when
     /// [`Self::sanitize_html`] is off; the base is then on the value's `*_detail` or content
-    /// block. Inside HTML, these stay as written too:
+    /// block. A value with neither, such as `dc_rights`, an iTunes, Media RSS, image, text
+    /// input or Atom `source` text, does not expose its base. Inside HTML, these stay as
+    /// written too:
     ///
     /// - fragment-only references such as `#fn1`, which would otherwise copy the query of the
     ///   base into the value;
-    /// - HTML in fields that record no base: `dc_rights`, image and iTunes text, `media_*`;
+    /// - XHTML markup below the wrapper `<div>`: an `xml:base` there is not applied;
     /// - links beyond what a value may grow by, which is in proportion to its length: a very
     ///   short value under a base of about 270 bytes or more can keep a relative link.
     ///

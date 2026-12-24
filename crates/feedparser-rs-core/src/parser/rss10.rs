@@ -10,7 +10,7 @@
 use crate::{
     ParseOptions, ParserLimits,
     error::{FeedError, Result},
-    types::{Entry, FeedVersion, Image, Link, ParsedFeed, TextConstruct},
+    types::{Entry, FeedVersion, Link, ParsedFeed},
     util::{
         base_url::BaseUrlContext,
         url_scheme::{SchemeClass, classify as classify_url},
@@ -19,11 +19,12 @@ use crate::{
 use quick_xml::events::{BytesStart, Event};
 
 use super::common::{
-    EVENT_BUFFER_CAPACITY, ElementForm, MALFORMED_ATTRIBUTES_ERROR, Prose, admit_or_skip_entry,
-    attribute_value, check_depth, collect_attributes, entry_capacity_hint, extract_namespaces,
-    extract_xml_base, extract_xml_lang, in_element_scope, inherit_entry_base, inherit_feed_base,
-    init_feed, keeps_earlier_value, open_tag, read_child_event, read_prose, read_text, scoped_base,
-    skip_element, skip_to_end_qualified,
+    EVENT_BUFFER_CAPACITY, ElementForm, ImageFields, MALFORMED_ATTRIBUTES_ERROR,
+    admit_or_skip_entry, attribute_value, check_depth, collect_attributes, entry_capacity_hint,
+    extract_namespaces, extract_xml_base, extract_xml_lang, guessed_prose_construct,
+    in_element_scope, inherit_entry_base, inherit_feed_base, init_feed, keeps_earlier_value,
+    open_tag, read_child_event, read_image, read_prose, read_text, scoped_base, skip_element,
+    skip_to_end_qualified,
 };
 use super::context::{
     EntryCtx, ImpliedEnds, ItemName, ItemScope, Resync, XmlCtx, XmlReader, parse_with_implied_ends,
@@ -228,10 +229,9 @@ fn dispatch_rdf_element(
     } else if name.as_ref() == "image" {
         if !form.is_empty()
             && let base = scoped_base(&ctx.base, element, ctx.xml.limits.max_attribute_length)
-            && let Ok(image) =
-                parse_image(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, depth, &base)
+            && let Ok(Some(image)) = read_image(&mut ctx.xml, depth, &base, ImageFields::Rdf)
         {
-            feed.feed.image = Some(image);
+            image.store_in(&mut feed.feed);
         }
         *depth = depth.saturating_sub(1);
     } else if name.as_ref() == "textinput" || name.as_ref() == "textInput" {
@@ -510,15 +510,7 @@ fn parse_channel_standard(
     element: ChannelText,
     feed: &mut ParsedFeed,
 ) {
-    let guessed = |prose: Prose| {
-        let (value, content_type) = prose.typed_guessed();
-        TextConstruct {
-            value,
-            content_type,
-            language: None,
-            base: base.base().map(String::from),
-        }
-    };
+    let guessed = |prose| guessed_prose_construct(prose, None, base.base());
     match element {
         ChannelText::Title => {
             let text = read_prose(ctx.reader, ctx.buf, ctx.limits);
@@ -646,14 +638,9 @@ fn parse_rss10_item_standard(
     name: &str,
     entry: &mut Entry,
 ) {
-    let construct = |prose: Prose| {
-        let (value, content_type) = prose.typed_guessed();
-        TextConstruct {
-            value,
-            content_type,
-            language: ctx.lang.filter(|s| !s.is_empty()).map(Into::into),
-            base: ctx.base.base().map(ToString::to_string),
-        }
+    let construct = |prose| {
+        let lang = ctx.lang.filter(|s| !s.is_empty());
+        guessed_prose_construct(prose, lang, ctx.base.base())
     };
     match name {
         "title" => {
@@ -687,62 +674,6 @@ fn parse_rss10_item_standard(
         }
         _ => {}
     }
-}
-
-/// Parse <image> element
-fn parse_image(
-    reader: &mut XmlReader<'_>,
-    buf: &mut Vec<u8>,
-    limits: &ParserLimits,
-    depth: &mut usize,
-    base: &BaseUrlContext,
-) -> Result<Image> {
-    let mut url = String::new();
-    let mut title = None;
-    let mut link = None;
-
-    loop {
-        match reader.read_event_into(buf) {
-            ref event if let Some((e, form)) = open_tag(event) => {
-                *depth += 1;
-                check_depth(*depth, limits.max_nesting_depth)?;
-
-                if !form.is_empty() {
-                    let element_base = scoped_base(base, e, limits.max_attribute_length);
-                    match e.local_name().as_ref() {
-                        "url" => {
-                            let text = read_text(reader, buf, limits);
-                            url = element_base.resolve_reference_or_keep(text);
-                        }
-                        "title" => title = Some(read_prose(reader, buf, limits).into_string()),
-                        "link" => {
-                            let text = read_text(reader, buf, limits);
-                            link = Some(element_base.resolve_reference_or_keep(text));
-                        }
-                        _ => skip_element(reader, buf, limits, *depth)?,
-                    }
-                }
-                *depth = depth.saturating_sub(1);
-            }
-            Event::End(e) if e.local_name().as_ref() == "image" => break,
-            Event::Eof => break,
-            _ => {}
-        }
-        buf.clear();
-    }
-
-    if url.is_empty() {
-        return Err(FeedError::InvalidFormat("Image missing url".to_string()));
-    }
-
-    Ok(Image {
-        url: url.into(),
-        title,
-        link,
-        width: None,
-        height: None,
-        description: None,
-    })
 }
 
 #[cfg(test)]

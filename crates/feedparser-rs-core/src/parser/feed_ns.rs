@@ -48,7 +48,13 @@ pub(super) fn dispatch_feed_namespace(
         ElementNamespace::DublinCore(local) => {
             if !form.is_empty() {
                 let text = read_dc_text(xml.reader, xml.buf, xml.limits, local);
-                dublin_core::handle_feed_element(local, &text, &mut feed.feed, xml.limits);
+                dublin_core::handle_feed_element_in(
+                    local,
+                    &text,
+                    &mut feed.feed,
+                    xml.limits,
+                    base.base(),
+                );
             }
             true
         }
@@ -57,7 +63,9 @@ pub(super) fn dispatch_feed_namespace(
             parse_feed_media(xml, local, &attrs, &mut feed.feed, *depth, form)?;
             true
         }
-        ElementNamespace::Itunes(local) => parse_itunes(xml, local, element, feed, depth, form)?,
+        ElementNamespace::Itunes(local) => {
+            parse_itunes(xml, base, local, element, feed, depth, form)?
+        }
         ElementNamespace::Podcast(local) => parse_podcast(xml, local, element, feed, *depth, form)?,
         ElementNamespace::GeoRss(local) => {
             parse_georss(xml, local, feed, *depth, form)?;
@@ -80,7 +88,7 @@ pub(super) fn dispatch_feed_namespace(
         }
         ElementNamespace::CreativeCommons(local) => parse_cc(xml, local, element, feed, form),
         ElementNamespace::Unprefixed(local) => {
-            parse_unprefixed(xml, local, element, feed, depth, form)?
+            parse_unprefixed(xml, base, local, element, feed, depth, form)?
         }
         ElementNamespace::Content(_)
         | ElementNamespace::Slash(_)
@@ -167,6 +175,7 @@ fn add_atom_link(
 
 fn parse_itunes(
     xml: &mut XmlCtx,
+    base: &BaseUrlContext,
     local: &str,
     element: &BytesStart<'_>,
     feed: &mut ParsedFeed,
@@ -178,7 +187,7 @@ fn parse_itunes(
     } else {
         Vec::new()
     };
-    parse_feed_itunes(xml, local, &attrs, &mut feed.feed, depth, form)
+    parse_feed_itunes(xml, base, local, &attrs, &mut feed.feed, depth, form)
 }
 
 fn parse_podcast(
@@ -262,13 +271,14 @@ fn parse_cc(
 /// prefix, then `license`.
 fn parse_unprefixed(
     xml: &mut XmlCtx,
+    base: &BaseUrlContext,
     local: &str,
     element: &BytesStart<'_>,
     feed: &mut ParsedFeed,
     depth: &mut usize,
     form: ElementForm,
 ) -> Result<bool> {
-    if parse_itunes(xml, local, element, feed, depth, form)? {
+    if parse_itunes(xml, base, local, element, feed, depth, form)? {
         return Ok(true);
     }
     if local != "license" {

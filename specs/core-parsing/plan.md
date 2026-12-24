@@ -39,6 +39,7 @@ graph TD
 | XML reading | Streaming `quick-xml` events with reused buffers | Bounded memory, tolerant recovery |
 | Routing | Crate-private `Detected` enum with a closed dialect enum per root kind | A root kind cannot carry another kind's version |
 | Shared state | `XmlCtx` and `EntryCtx` in `parser/context.rs` | Keeps signatures under the argument limit |
+| Channel `<image>` | One `read_image` in `parser/common.rs`, the fields of each format chosen by the `ImageFields` enum | RSS 1.0 and 2.0 share empty-element and base handling (#785) |
 | Defect reporting | `XmlReader` (`parser/context.rs`) is the only way the XML parsers read events; it records unresolved entities, missing xhtml wrappers, over-deep text and recovered XML errors, and tracks element depth. Each parser applies them to `bozo` at the end (`report_defects`) | Skipped content and callers that only want the text cannot lose the signal |
 | Child elements in text | `read_prose` keeps all descendant text, `read_text` stops collecting at the first child end tag; both consume the whole element | Prose stays complete, structured values are not glued |
 | Sanitization | Post-parse pass | One place for all formats |

@@ -1,7 +1,7 @@
 //! Feed values as text for reading: markup removed, control characters dropped, lengths capped.
 
 use feedparser_rs::util::sanitize::{decode_entities, strip_tags};
-use feedparser_rs::{Entry, TextConstruct, TextType};
+use feedparser_rs::{Content, Entry, ParsedFeed, TextConstruct, TextType};
 
 /// Whether a value is shown as it is or has markup to remove.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,20 +19,129 @@ impl From<TextType> for Markup {
     }
 }
 
+fn content_markup(content: &Content) -> Markup {
+    let plain = content
+        .content_type
+        .as_ref()
+        .is_some_and(|mime| mime.as_str().eq_ignore_ascii_case("text/plain"));
+    if plain { Markup::Plain } else { Markup::Html }
+}
+
+/// Block elements that sanitizing unwraps, losing the word boundary with them.
+const DROPPED_BLOCKS: &[&str] = &[
+    "address",
+    "article",
+    "aside",
+    "center",
+    "details",
+    "dialog",
+    "dir",
+    "fieldset",
+    "figcaption",
+    "figure",
+    "footer",
+    "form",
+    "header",
+    "hgroup",
+    "legend",
+    "main",
+    "menu",
+    "nav",
+    "search",
+    "section",
+    "summary",
+];
+
+/// Elements whose content a browser reads as text, so a tag inside one is shown.
+const RAW_TEXT: &[&str] = &[
+    "iframe",
+    "noembed",
+    "noframes",
+    "noscript",
+    "plaintext",
+    "textarea",
+    "title",
+    "xmp",
+];
+
+/// Turns the [`DROPPED_BLOCKS`] of `feed` into `div`, which sanitizing keeps, in every value
+/// that is shown. For a feed that is still to be sanitized.
+pub fn keep_block_boundaries(feed: &mut ParsedFeed) {
+    let meta = &mut feed.feed;
+    blocks_to_divs_in_pair(&mut meta.title, meta.title_detail.as_mut());
+    for entry in &mut feed.entries {
+        blocks_to_divs_in_pair(&mut entry.title, entry.title_detail.as_mut());
+        blocks_to_divs_in_pair(&mut entry.summary, entry.summary_detail.as_mut());
+        for content in &mut entry.content {
+            if content_markup(content) == Markup::Html {
+                blocks_to_divs(&mut content.value);
+            }
+        }
+    }
+}
+
+fn blocks_to_divs_in_pair(value: &mut Option<String>, detail: Option<&mut TextConstruct>) {
+    if detail
+        .as_ref()
+        .is_some_and(|detail| Markup::from(detail.content_type) == Markup::Plain)
+    {
+        return;
+    }
+    for value in value
+        .iter_mut()
+        .chain(detail.map(|detail| &mut detail.value))
+    {
+        blocks_to_divs(value);
+    }
+}
+
+/// Renames the tags of [`DROPPED_BLOCKS`] to `div`, except inside [`RAW_TEXT`].
+///
+/// Only a value with an end tag is touched: without one it may be a lookalike such as
+/// `List<Address>`, which renaming would turn into markup.
+fn blocks_to_divs(value: &mut String) {
+    let has_end_tag = value
+        .split("</")
+        .skip(1)
+        .any(|rest| rest.starts_with(|c: char| c.is_ascii_alphabetic()));
+    if !has_end_tag {
+        return;
+    }
+    // Every piece but the first follows a `<`, so no name is read twice.
+    let mut pieces = value.split('<');
+    let mut out = String::with_capacity(value.len());
+    out.push_str(pieces.next().unwrap_or_default());
+    let mut raw_text = None;
+    for piece in pieces {
+        let (slash, rest) = piece
+            .strip_prefix('/')
+            .map_or(("", piece), |rest| ("/", rest));
+        let len = rest
+            .find(|c: char| c.is_ascii_whitespace() || matches!(c, '/' | '>'))
+            .unwrap_or(rest.len());
+        let (mut name, tail) = rest.split_at_checked(len).unwrap_or((rest, ""));
+        let is_named = |element: &&str| name.eq_ignore_ascii_case(element);
+        if let Some(element) = raw_text {
+            if !slash.is_empty() && is_named(&element) {
+                raw_text = None;
+            }
+        } else if DROPPED_BLOCKS.iter().any(is_named) {
+            name = "div";
+        } else if slash.is_empty() {
+            raw_text = RAW_TEXT.iter().copied().find(is_named);
+        }
+        out.extend(["<", slash, name, tail]);
+    }
+    *value = out;
+}
+
 /// The body of an entry: the first non-empty content value, else the summary.
 pub fn body(entry: &Entry) -> Option<(&str, Markup)> {
     let content = entry
         .content
         .iter()
         .find(|content| !content.value.is_empty())
-        .map(|content| {
-            let plain = content
-                .content_type
-                .as_ref()
-                .is_some_and(|mime| mime.as_str().eq_ignore_ascii_case("text/plain"));
-            let markup = if plain { Markup::Plain } else { Markup::Html };
-            (content.value.as_str(), markup)
-        });
+        .map(|content| (content.value.as_str(), content_markup(content)));
     content.or_else(|| {
         let summary = entry.summary.as_deref().filter(|value| !value.is_empty())?;
         let markup = entry
@@ -246,6 +355,50 @@ mod tests {
             ("x<br><br>y", "x\n\ny"),
         ] {
             assert_eq!(plain_text(html, Markup::Html), text, "{html:?}");
+        }
+    }
+
+    #[test]
+    fn dropped_blocks_become_divs_outside_raw_text() {
+        for (html, renamed) in [
+            ("<Section a='1'>x</SECTION >", "<div a='1'>x</div >"),
+            ("<nav/><sections></sections>", "<div/><sections></sections>"),
+            (
+                "<xmp></nav></xmp><nav></nav>",
+                "<xmp></nav></xmp><div></div>",
+            ),
+            ("<textarea><main></main>", "<textarea><main></main>"),
+            ("List<Address> and </ 3", "List<Address> and </ 3"),
+        ] {
+            let mut value = html.to_string();
+            blocks_to_divs(&mut value);
+            assert_eq!(value, renamed, "{html:?}");
+        }
+    }
+
+    #[test]
+    fn plain_titles_and_summaries_keep_their_block_tags() {
+        let value = "<section>a</section>";
+        let mut entry = Entry::default();
+        entry.title = Some(value.to_string());
+        entry.title_detail = Some(TextConstruct::text(value));
+        entry.summary = Some(value.to_string());
+        entry.summary_detail = Some(TextConstruct::text(value));
+        let mut feed = ParsedFeed::new();
+        feed.feed.title = Some(value.to_string());
+        feed.feed.title_detail = Some(TextConstruct::text(value));
+        feed.entries.push(entry);
+
+        keep_block_boundaries(&mut feed);
+
+        let entry = &feed.entries[0];
+        for (value_kept, detail) in [
+            (&feed.feed.title, &feed.feed.title_detail),
+            (&entry.title, &entry.title_detail),
+            (&entry.summary, &entry.summary_detail),
+        ] {
+            assert_eq!(value_kept.as_deref(), Some(value));
+            assert_eq!(detail.as_ref().map(|d| d.value.as_str()), Some(value));
         }
     }
 

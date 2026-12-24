@@ -18,10 +18,10 @@ use crate::{
     ParserLimits,
     error::Result,
     types::{
-        Email, Entry, FeedMeta, Image, ItunesCategory, ItunesFeedMeta, ItunesOwner, Person, Tag,
-        Url, parse_explicit,
+        Email, Entry, EntryField, FeedField, FeedMeta, Image, ItunesCategory, ItunesEntryMeta,
+        ItunesFeedMeta, ItunesOwner, Person, Tag, Url, parse_explicit,
     },
-    util::text::truncate_to_length,
+    util::{base_url::BaseUrlContext, text::truncate_to_length},
 };
 
 const ITUNES_SCHEME: &str = "http://www.itunes.com/";
@@ -38,6 +38,7 @@ fn non_blank_href(attrs: Attrs<'_>) -> Option<&str> {
 /// Returns `Ok(true)` when `local` is a recognised iTunes element and was consumed.
 pub(super) fn parse_feed_itunes(
     xml: &mut XmlCtx,
+    base: &BaseUrlContext,
     local: &str,
     attrs: Attrs,
     feed: &mut FeedMeta,
@@ -62,7 +63,7 @@ pub(super) fn parse_feed_itunes(
                 skip_element(xml.reader, xml.buf, xml.limits, *depth)?;
             }
         }
-        _ => return Ok(parse_feed_itunes_text(xml, local, feed, form)),
+        _ => return Ok(parse_feed_itunes_text(xml, base, local, feed, form)),
     }
     Ok(true)
 }
@@ -73,6 +74,7 @@ pub(super) fn parse_feed_itunes(
 /// creates the iTunes block.
 fn parse_feed_itunes_text(
     xml: &mut XmlCtx,
+    base: &BaseUrlContext,
     local: &str,
     feed: &mut FeedMeta,
     form: ElementForm,
@@ -95,8 +97,11 @@ fn parse_feed_itunes_text(
         read_text(xml.reader, xml.buf, xml.limits)
     };
     if !text.is_empty() {
-        if local == "keywords" {
-            push_keyword_tags(&mut feed.tags, &text, xml.limits.max_tags);
+        match local {
+            "subtitle" => feed.bases.record(FeedField::ItunesSubtitle, base.base()),
+            "summary" => feed.bases.record(FeedField::ItunesSummary, base.base()),
+            "keywords" => push_keyword_tags(&mut feed.tags, &text, xml.limits.max_tags),
+            _ => {}
         }
         store_feed_itunes_text(local, text, xml.limits, itunes_feed_meta(feed));
     }
@@ -337,13 +342,7 @@ pub(super) fn parse_item_itunes(
     depth: usize,
     form: ElementForm,
 ) -> Result<bool> {
-    if local == "title" {
-        let text = read_item_prose(&mut ctx.xml, form).into_string();
-        if !text.is_empty() {
-            itunes_entry_meta(entry).title = Some(text);
-        }
-        Ok(true)
-    } else if local == "author" {
+    if local == "author" {
         let text = read_item_text(&mut ctx.xml, form);
         if !text.is_empty() {
             // Atom keeps an earlier person; in RSS the last one wins.
@@ -353,18 +352,6 @@ pub(super) fn parse_item_itunes(
                 add_last_author(entry, Person::from_name(&text), ctx.xml.limits.max_authors);
             }
             itunes_entry_meta(entry).author = Some(text);
-        }
-        Ok(true)
-    } else if local == "subtitle" {
-        let text = read_item_prose(&mut ctx.xml, form).into_string();
-        if !text.is_empty() {
-            itunes_entry_meta(entry).subtitle = Some(text);
-        }
-        Ok(true)
-    } else if local == "summary" {
-        let text = read_item_prose(&mut ctx.xml, form).into_string();
-        if !text.is_empty() {
-            itunes_entry_meta(entry).summary = Some(text);
         }
         Ok(true)
     } else if local == "keywords" {
@@ -387,8 +374,35 @@ pub(super) fn parse_item_itunes(
         }
         Ok(true)
     } else {
-        Ok(parse_item_itunes_value(ctx, local, entry, form))
+        Ok(parse_item_itunes_prose(ctx, local, entry, form)
+            || parse_item_itunes_value(ctx, local, entry, form))
     }
+}
+
+/// Parses the item-level iTunes tags that may hold markup: title, subtitle, summary.
+fn parse_item_itunes_prose(
+    ctx: &mut EntryCtx,
+    local: &str,
+    entry: &mut Entry,
+    form: ElementForm,
+) -> bool {
+    type Slot = fn(&mut ItunesEntryMeta) -> &mut Option<String>;
+    let (field, slot): (EntryField, Slot) = match local {
+        "title" => (EntryField::ItunesTitle, |meta| &mut meta.title),
+        "subtitle" => (EntryField::ItunesSubtitle, |meta| &mut meta.subtitle),
+        "summary" => (EntryField::ItunesSummary, |meta| &mut meta.summary),
+        _ => return false,
+    };
+    let text = read_item_prose(&mut ctx.xml, form).into_string();
+    if !text.is_empty() {
+        match field {
+            // Never promoted to a detail, so its base matters only to a link.
+            EntryField::ItunesTitle => entry.bases.set(field, &text, ctx.base.base()),
+            _ => entry.bases.record(field, ctx.base.base()),
+        }
+        *slot(itunes_entry_meta(entry)) = Some(text);
+    }
+    true
 }
 
 /// Parses the item-level iTunes tags stored as written: duration, episode, season,
@@ -399,7 +413,7 @@ fn parse_item_itunes_value(
     entry: &mut Entry,
     form: ElementForm,
 ) -> bool {
-    let field: fn(&mut crate::types::ItunesEntryMeta) -> &mut Option<String> = match local {
+    let field: fn(&mut ItunesEntryMeta) -> &mut Option<String> = match local {
         "duration" => |meta| &mut meta.duration,
         "episode" => |meta| &mut meta.episode,
         "season" => |meta| &mut meta.season,
@@ -458,14 +472,18 @@ pub(super) fn apply_itunes_feed_promotions(feed: &mut FeedMeta) {
     let owner = itunes.owner.clone();
 
     if let Some(s) = subtitle {
-        feed.set_subtitle(guessed_construct(s));
+        let base = feed.bases.own(&FeedField::ItunesSubtitle);
+        feed.set_subtitle(guessed_construct(s, base));
     }
     if let Some(s) = summary {
-        feed.set_summary(guessed_construct(s));
+        let base = feed.bases.own(&FeedField::ItunesSummary);
+        feed.set_summary(guessed_construct(s, base));
     }
     // itunes:image href always wins over RSS <image> (#287).
     if let Some(url) = image {
         feed.image = Some(Image::new(url.into()));
+        feed.bases.clear(&FeedField::ImageTitle);
+        feed.bases.clear(&FeedField::ImageDescription);
     }
     promote_owner(feed, owner.as_ref(), itunes_author.as_deref());
 }
@@ -532,12 +550,41 @@ pub(super) fn apply_itunes_entry_promotions(entry: &mut Entry) {
     );
 
     if let Some(s) = subtitle {
-        entry.set_subtitle(guessed_construct(s));
+        let base = entry.bases.own(&EntryField::ItunesSubtitle);
+        entry.set_subtitle(guessed_construct(s, base));
     }
     if let Some(s) = summary {
-        entry.set_summary(guessed_construct(s));
+        let base = entry.bases.own(&EntryField::ItunesSummary);
+        entry.set_summary(guessed_construct(s, base));
     }
     if let Some(url) = image {
         entry.image = Some(Image::new(url.trim().into()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::types::TextConstruct;
+
+    #[test]
+    fn a_plain_promoted_value_reports_its_own_xml_base() -> crate::Result<()> {
+        let texts = r#"<itunes:subtitle xml:base="http://sub.org/">plain</itunes:subtitle>
+            <itunes:summary xml:base="http://sum.org/">plain</itunes:summary>"#;
+        let xml = format!(
+            r#"<rss version="2.0" xml:base="http://root.org/"
+            xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd">
+            <channel>{texts}<item>{texts}</item></channel></rss>"#
+        );
+        let feed = crate::parse(xml.as_bytes())?;
+        let entry = &feed.entries[0];
+        for (subtitle, summary) in [
+            (&feed.feed.subtitle_detail, &feed.feed.summary_detail),
+            (&entry.subtitle_detail, &entry.summary_detail),
+        ] {
+            let base = |detail: &Option<TextConstruct>| detail.as_ref()?.base.clone();
+            assert_eq!(base(subtitle).as_deref(), Some("http://sub.org/"));
+            assert_eq!(base(summary).as_deref(), Some("http://sum.org/"));
+        }
+        Ok(())
     }
 }

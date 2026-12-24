@@ -94,7 +94,8 @@ WHEN `json_extensions` is read THE SYSTEM SHALL return native Python values, on 
 `Person`, `Link` and `Enclosure` (sanitized like feed and entry). `keys()` of `Person`, `Link` and
 `Enclosure` always lists `json_extensions` last (behaviour change); `values()` and `items()`
 return Python objects (#659). One `Person`, `Link` or `Enclosure` object returns the same dict on every
-access, so changes to it persist on that object (#674).
+access, so changes to it persist on that object (#674). `copy.copy` of the object shares that dict,
+whether it was read before the copy or not; `deepcopy` gives an independent one (#781).
 
 **Priority**: should
 
@@ -120,6 +121,10 @@ so other threads keep running while a feed is parsed or fetched (#630).
 WHEN an entry has an image THE SYSTEM SHALL expose `entry.image` (`PyImage`, key `image`) and
 `entry.get("image")`. `PyImage.__eq__` equals a `dict` of its non-empty fields (so `== {"href": ...}`
 holds), which makes `PyImage` unhashable. `keys()` lists `image` only when the entry has one (#635).
+
+`links` is a key of an image in `[]`, `in`, `get`, `keys()`, `values()` and `items()`, holding the
+cached objects of `image.links` (FR-016); `__eq__` ignores it. So `dict(image)` holds `Link` objects,
+which `json.dumps` cannot serialize (#782).
 
 **Priority**: must
 
@@ -223,7 +228,8 @@ Wrapper classes mirroring the core types (`src/types/`).
 
 `pytest` suite in `crates/feedparser-rs-py/tests/`, including `test_acceptance_str_input.py`, `test_acceptance_630_gil.py`, `test_acceptance_633_limits.py`, `test_acceptance_634_fetch_errors.py` and `test_acceptance_635_entry_image.py` and `test_674_json_extensions_identity.py`, `test_691_free_threaded.py`, `test_695_contains_iter.py`,
 `test_707_pickle.py`, `test_725_nested_pickle.py`, `test_725_unregistered_pickle.py`, `test_708_file_like.py`, `test_690_cached_children.py`, `test_764_cached_getters.py`,
-`test_764_holdout.py` and `test_715_differential.py`, passes
+`test_764_holdout.py`, `test_781_copy_json_extensions.py`, `test_782_image_links_key.py`,
+`test_781_782_holdout.py` and `test_715_differential.py`, passes
 in CI.
 
 ## 8. Agent Boundaries
@@ -240,9 +246,6 @@ in CI.
 ## 9. Known Discrepancies and Open Items
 
 - `parse_url` accepts no `limits`; use `parse_url_with_limits`.
-- `copy.copy` of a `Link`, `Person` or `Enclosure` shares `json_extensions` only if it was read
-  before the copy (#781).
-- `image["links"]` and `"links" in image` do not work, unlike `image.links` (#782).
 - `ParserLimits` is keyword-only: positional construction raises `TypeError`.
 - No stub file lists signatures. [NEEDS CLARIFICATION: the exact attribute set of each wrapper is
   not enumerated here; the source is authoritative.]

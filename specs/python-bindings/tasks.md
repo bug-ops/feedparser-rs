@@ -56,6 +56,11 @@ related:
 
 - [x] T026: Cache the remaining child objects and add `__copy__` (FR-016) (#764)
 
+## Image keys and shallow copies
+
+- [x] T027: `copy.copy` of `Link`, `Person` and `Enclosure` shares `json_extensions` (FR-007) (#781)
+- [x] T028: `links` key of an image (FR-010) (#782)
+
 ## See Also
 
 - [[MOC-specs]]

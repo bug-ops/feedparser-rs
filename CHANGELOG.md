@@ -64,6 +64,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Python: `source`, `image`, `where`, `thr_in-reply-to`, `media_rating` and the links of a source or image return the same object on every access (#764, #786)
 - **Breaking**: the pickle format of results, feeds, entries, sources and images changed (#764, #786)
 - `fprs` prints `null` for a `scheme://host` or `ftp:` link, also wrapped in `feed:`, that names a local, private, reserved or invalid host (#775, #786)
+- **Breaking**: a closed `<...>` holding `=` is markup only when it has the shape of a tag with attributes; lookalikes in values declaring an HTML type are stripped (#778, #794)
+- **Breaking**: serialized text constructs and the Python pickle state have one more key; older data still loads (#778, #794)
+- **Breaking** (Python): `dict(image)`, `items()` and `values()` hold `Link` objects under `links`, so they are not directly JSON serializable (#782, #794)
+- **Breaking**: RSS results serialized before this change load with declared types, so `sanitize_feed` strips lookalikes in them (#778, #794)
+- **Breaking**: `fprs` ids of entries without a source id can change once for values with block elements, relative links or markup lookalikes (#778, #784, #794)
 
 ### Fixed
 
@@ -102,6 +107,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The crate example no longer fails doctests without the `http` feature (#773, #786)
 - CI: linear-time tests measure thread CPU time, the `ci.yml` full-ci script no longer expands expressions, and the IPv4 job timeout is 20 minutes (#765, #766, #772, #786)
 - The trust of the L3 check in the downloaded Mathlib cache is documented (#770, #786)
+- Atom values filled from Dublin Core, iTunes or Media RSS elements keep lookalike text (#778, #794)
+- Relative URLs in HTML of Dublin Core, iTunes, Media RSS, image and source fields resolve against their own base (#779, #794)
+- `fprs` text no longer joins words at block elements that sanitizing removes (#784, #794)
+- Python: image dict access has the `links` key (#782, #794)
+- Python: a copied link, person or enclosure shares `json_extensions` in either access order (#781, #794)
+- The `parse_file` and `parse_url` examples read their argument (#780, #794)
+- CI: the remaining test time bounds measure thread CPU time (#783, #794)
 
 ### Security
 

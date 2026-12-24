@@ -6,12 +6,12 @@ use crate::{
     ParseOptions, ParserLimits,
     error::{FeedError, Result},
     types::{
-        Enclosure, Entry, FeedMeta, FeedVersion, Image, Link, ParsedFeed,
-        PodcastAlternateEnclosure, PodcastAlternateEnclosureSource, PodcastChapters, PodcastChat,
-        PodcastEntryMeta, PodcastFollow, PodcastFunding, PodcastIntegrity, PodcastLocation,
-        PodcastMeta, PodcastPerson, PodcastRemoteItem, PodcastSocialInteract, PodcastSoundbite,
+        Enclosure, Entry, FeedMeta, FeedVersion, Link, ParsedFeed, PodcastAlternateEnclosure,
+        PodcastAlternateEnclosureSource, PodcastChapters, PodcastChat, PodcastEntryMeta,
+        PodcastFollow, PodcastFunding, PodcastIntegrity, PodcastLocation, PodcastMeta,
+        PodcastPerson, PodcastRemoteItem, PodcastSocialInteract, PodcastSoundbite,
         PodcastTranscript, PodcastTxt, PodcastUpdateFrequency, PodcastValue, PodcastValueRecipient,
-        PodcastValueTimeSplit, Source, Tag, TextConstruct,
+        PodcastValueTimeSplit, Source, Tag,
     },
     util::{
         base_url::BaseUrlContext,
@@ -22,10 +22,11 @@ use crate::{
 use quick_xml::events::{BytesStart, Event};
 
 use super::common::{
-    EVENT_BUFFER_CAPACITY, ElementForm, LimitedCollectionExt, MALFORMED_ATTRIBUTES_ERROR,
-    admit_or_skip_entry, check_depth, collect_attributes, entry_capacity_hint, extract_namespaces,
-    extract_xml_lang, find_attribute, in_element_scope, inherit_entry_base, inherit_feed_base,
-    init_feed, keeps_earlier_value, open_tag, podcast_feed_meta, push_tag, read_child_event,
+    EVENT_BUFFER_CAPACITY, ElementForm, ImageFields, LimitedCollectionExt,
+    MALFORMED_ATTRIBUTES_ERROR, admit_or_skip_entry, check_depth, collect_attributes,
+    entry_capacity_hint, extract_namespaces, extract_xml_lang, find_attribute,
+    guessed_prose_construct, in_element_scope, inherit_entry_base, inherit_feed_base, init_feed,
+    keeps_earlier_value, open_tag, podcast_feed_meta, push_tag, read_child_event, read_image,
     read_item_prose, read_item_text, read_prose, read_prose_text, read_text, scoped_base,
     skip_element, skip_to_end_qualified, text_construct_from_content,
 };
@@ -38,6 +39,7 @@ use super::{
     item_ns::{ItemFormat, RssItem, add_last_author, classify, core_name, dispatch_item_namespace},
     itunes::{apply_itunes_entry_promotions, apply_itunes_feed_promotions},
 };
+use crate::types::{EntryField, FeedField, FieldBases, TypeOrigin};
 
 /// Namespace URIs whose names are core elements of an RSS 2.0 item.
 const RSS2_NAMESPACES: &[&str] = &["http://backend.userland.com/rss2"];
@@ -418,8 +420,8 @@ fn dispatch_channel_tag(
             parse_channel_standard(ctx, tag, attrs, feed);
         }
         b"image" if !form.is_empty() => {
-            match parse_image(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, depth, ctx.base) {
-                Ok(Some(image)) => feed.feed.image = Some(image),
+            match read_image(&mut ctx.xml, depth, ctx.base, ImageFields::Rss) {
+                Ok(Some(image)) => image.store_in(&mut feed.feed),
                 Ok(None) => {}
                 Err(e) => recover_channel_error(ctx, tag, depth, depth_before, feed, &e),
             }
@@ -433,6 +435,7 @@ fn dispatch_channel_tag(
                 ctx.xml.buf,
                 ctx.xml.limits,
                 ctx.base,
+                &mut feed.feed.bases,
             ));
         }
         b"skipHours" if !form.is_empty() => {
@@ -600,13 +603,8 @@ fn parse_channel_text(ctx: &mut ChannelCtx, tag: &[u8], feed: &mut ParsedFeed) -
             if keeps_earlier_value(text.as_str(), feed.feed.title.as_deref()) {
                 return true;
             }
-            let (value, content_type) = text.typed_guessed();
-            feed.feed.set_title(TextConstruct {
-                value,
-                content_type,
-                language: ctx.lang.map(std::convert::Into::into),
-                base: ctx.base.base().map(String::from),
-            });
+            feed.feed
+                .set_title(guessed_prose_construct(text, ctx.lang, ctx.base.base()));
         }
         b"link" => {
             let link_text = read_text(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits);
@@ -631,13 +629,8 @@ fn parse_channel_text(ctx: &mut ChannelCtx, tag: &[u8], feed: &mut ParsedFeed) -
             if keeps_earlier_value(text.as_str(), feed.feed.subtitle.as_deref()) {
                 return true;
             }
-            let (value, content_type) = text.typed_guessed();
-            feed.feed.set_subtitle(TextConstruct {
-                value,
-                content_type,
-                language: ctx.lang.map(std::convert::Into::into),
-                base: ctx.base.base().map(String::from),
-            });
+            feed.feed
+                .set_subtitle(guessed_prose_construct(text, ctx.lang, ctx.base.base()));
         }
         b"language" => {
             let text = read_text(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits);
@@ -648,13 +641,8 @@ fn parse_channel_text(ctx: &mut ChannelCtx, tag: &[u8], feed: &mut ParsedFeed) -
         b"copyright" => {
             let text = read_prose(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits);
             if !text.as_str().is_empty() {
-                let (value, content_type) = text.typed_guessed();
-                feed.feed.set_rights(TextConstruct {
-                    value,
-                    content_type,
-                    language: ctx.lang.map(std::convert::Into::into),
-                    base: ctx.base.base().map(String::from),
-                });
+                feed.feed
+                    .set_rights(guessed_prose_construct(text, ctx.lang, ctx.base.base()));
             }
         }
         b"generator" => {
@@ -1056,7 +1044,12 @@ fn dispatch_item_tag(
         }
         "enclosure" => parse_item_enclosure(ctx, item, attrs, entry, depth, form)?,
         "source" => {
-            entry.source = Some(parse_source(&mut ctx.xml, attrs, form));
+            let source = parse_source(&mut ctx.xml, attrs, form);
+            let title = source.title.as_deref().unwrap_or_default();
+            entry
+                .bases
+                .set(EntryField::SourceTitle, title, ctx.base.base());
+            entry.source = Some(source);
         }
         _ => dispatch_item_namespace(
             ctx,
@@ -1112,7 +1105,7 @@ pub(super) fn finish_rss_entry(entry: &mut Entry) {
         && let Some(content) = entry.content.first()
     {
         entry.summary = Some(content.value.clone());
-        entry.summary_detail = Some(text_construct_from_content(content));
+        entry.summary_detail = Some(text_construct_from_content(content, TypeOrigin::Guessed));
     }
     // RSS has no native item subtitle, so iTunes is the only source of one.
     apply_itunes_entry_promotions(entry);
@@ -1147,26 +1140,14 @@ fn parse_item_text(ctx: &mut EntryCtx, tag: &[u8], entry: &mut Entry, form: Elem
             if keeps_earlier_value(text.as_str(), entry.title.as_deref()) {
                 return true;
             }
-            let (value, content_type) = text.typed_guessed();
-            entry.set_title(TextConstruct {
-                value,
-                content_type,
-                language: ctx.lang.map(std::convert::Into::into),
-                base: ctx.base.base().map(String::from),
-            });
+            entry.set_title(guessed_prose_construct(text, ctx.lang, ctx.base.base()));
         }
         b"description" => {
             let text = read_item_prose(&mut ctx.xml, form);
             if keeps_earlier_value(text.as_str(), entry.summary.as_deref()) {
                 return true;
             }
-            let (value, content_type) = text.typed_guessed();
-            entry.set_summary(TextConstruct {
-                value,
-                content_type,
-                language: ctx.lang.map(std::convert::Into::into),
-                base: ctx.base.base().map(String::from),
-            });
+            entry.set_summary(guessed_prose_construct(text, ctx.lang, ctx.base.base()));
         }
         b"comments" => {
             let text = read_item_text(&mut ctx.xml, form);
@@ -2092,6 +2073,7 @@ fn parse_text_input(
     buf: &mut Vec<u8>,
     limits: &ParserLimits,
     base: &BaseUrlContext,
+    bases: &mut FieldBases<FeedField>,
 ) -> crate::types::TextInput {
     let mut ti = crate::types::TextInput::default();
     let mut nested: usize = 0;
@@ -2104,9 +2086,17 @@ fn parse_text_input(
             Event::Start(e) => {
                 let tag = e.local_name().as_ref().as_bytes().to_vec();
                 match tag.as_slice() {
-                    b"title" => ti.title = Some(read_prose(reader, buf, limits).into_string()),
+                    b"title" => {
+                        let base = scoped_base(base, &e, limits.max_attribute_length);
+                        let text = read_prose(reader, buf, limits).into_string();
+                        bases.set(FeedField::TextInputTitle, &text, base.base());
+                        ti.title = Some(text);
+                    }
                     b"description" => {
-                        ti.description = Some(read_prose(reader, buf, limits).into_string());
+                        let base = scoped_base(base, &e, limits.max_attribute_length);
+                        let text = read_prose(reader, buf, limits).into_string();
+                        bases.set(FeedField::TextInputDescription, &text, base.base());
+                        ti.description = Some(text);
                     }
                     b"name" => ti.name = Some(read_text(reader, buf, limits)),
                     b"link" => {
@@ -2190,74 +2180,6 @@ fn parse_skip_days(
         }
         buf.clear();
     }
-}
-
-/// Parse <image> element
-fn parse_image(
-    reader: &mut XmlReader<'_>,
-    buf: &mut Vec<u8>,
-    limits: &ParserLimits,
-    depth: &mut usize,
-    base: &BaseUrlContext,
-) -> Result<Option<Image>> {
-    let mut url = String::new();
-    let mut title = None;
-    let mut link = None;
-    let mut width = None;
-    let mut height = None;
-    let mut description = None;
-
-    loop {
-        match reader.read_event_into(buf) {
-            Event::Start(e) => {
-                *depth += 1;
-                check_depth(*depth, limits.max_nesting_depth)?;
-
-                let element_base = scoped_base(base, &e, limits.max_attribute_length);
-                match e.local_name().as_ref() {
-                    "url" => {
-                        let text = read_text(reader, buf, limits);
-                        url = element_base.resolve_reference_or_keep(text);
-                    }
-                    "title" => title = Some(read_prose(reader, buf, limits).into_string()),
-                    "link" => {
-                        let text = read_text(reader, buf, limits);
-                        link = Some(element_base.resolve_reference_or_keep(text));
-                    }
-                    "width" => {
-                        if let Ok(w) = read_text(reader, buf, limits).parse() {
-                            width = Some(w);
-                        }
-                    }
-                    "height" => {
-                        if let Ok(h) = read_text(reader, buf, limits).parse() {
-                            height = Some(h);
-                        }
-                    }
-                    "description" => {
-                        description = Some(read_prose(reader, buf, limits).into_string());
-                    }
-                    _ => skip_element(reader, buf, limits, *depth)?,
-                }
-                *depth = depth.saturating_sub(1);
-            }
-            Event::End(e) if e.local_name().as_ref() == "image" => break,
-            Event::Eof => break,
-            _ => {}
-        }
-        buf.clear();
-    }
-
-    // `</image>` is already consumed here, so a missing url must not be an error:
-    // error recovery would skip to a second one.
-    Ok((!url.is_empty()).then(|| Image {
-        url: url.into(),
-        title,
-        link,
-        width,
-        height,
-        description,
-    }))
 }
 
 /// Parse <source> element
@@ -2415,7 +2337,7 @@ fn parse_podcast_value_time_split(
 /// and including the matching `</podcast:value>`, an `Eof`, or a propagated read/depth
 /// error — whichever comes first. `depth` is the nesting depth of the `<podcast:value>`
 /// element itself; children (recognized or not) are checked and, if unrecognized, skipped
-/// at `depth + 1`, matching the `parse_image`/`parse_georss_where` convention used
+/// at `depth + 1`, matching the `read_image`/`parse_georss_where` convention used
 /// elsewhere in this parser.
 fn parse_podcast_value_content(ctx: &mut XmlCtx, element: &PodcastElement) -> Result<PodcastValue> {
     let &PodcastElement {
@@ -6745,7 +6667,7 @@ mod tests {
     fn test_podcast_value_item_deep_nesting_sets_bozo() {
         // Regression (C1): deeply nested unrecognized children under an item-level
         // <podcast:value> must be depth-checked and set bozo, exactly like every
-        // other recursive sub-parser in this module (parse_image, parse_georss_where,
+        // other recursive sub-parser in this module (read_image, parse_georss_where,
         // etc.) — not silently accepted as an unbounded-nesting bypass.
         let mut xml = String::from(
             r#"<?xml version="1.0"?>

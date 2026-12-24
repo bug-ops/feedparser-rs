@@ -9,8 +9,8 @@ use crate::{
     error::{FeedError, Result},
     namespace::namespaces,
     types::{
-        Content, Enclosure, Entry, FeedVersion, Generator, Link, MimeType, ParsedFeed, Person,
-        Source, Tag, TextConstruct, TextType,
+        Content, Enclosure, Entry, EntryField, FeedVersion, FieldBases, Generator, Link, MimeType,
+        ParsedFeed, Person, Source, Tag, TextConstruct, TextType, TypeOrigin,
     },
     util::{
         base_url::BaseUrlContext,
@@ -26,8 +26,8 @@ use super::common::{
     check_depth, entry_capacity_hint, extract_namespaces, extract_xml_base, extract_xml_lang,
     in_element_scope, inherit_entry_base, inherit_feed_base, inheritable_author_bytes, init_feed,
     keeps_earlier_value, open_tag, push_tag, read_child_event, read_prose_with, read_text,
-    read_xhtml_content, scoped_base, skip_element, skip_to_end, skip_to_end_qualified,
-    text_construct_from_content,
+    read_wrapped_prose, read_xhtml_content, scoped_base, skip_element, skip_to_end,
+    skip_to_end_qualified, text_construct_from_content,
 };
 use super::context::{
     EntryCtx, ImpliedEnds, ItemName, ItemScope, Resync, XmlCtx, XmlReader, parse_with_implied_ends,
@@ -635,7 +635,8 @@ fn parse_feed_entry(
                 && let Some(content) = entry.content.first()
             {
                 entry.summary = Some(content.value.clone());
-                entry.summary_detail = Some(text_construct_from_content(content));
+                entry.summary_detail =
+                    Some(text_construct_from_content(content, TypeOrigin::Declared));
             }
             // #278: dc:creator fallback for author
             if entry.author.is_none()
@@ -742,6 +743,7 @@ fn parse_entry_child(
                 ctx.xml.limits,
                 &mut depth,
                 ctx.base,
+                &mut entry.bases,
             ) {
                 entry.source = Some(source);
             }
@@ -1069,12 +1071,14 @@ fn cdata_meaning(declared: TextType) -> CData {
 
 /// Reads the `title` or `rights` of a `<source>` by its declared type, absent meaning
 /// HTML: these values have no detail, so they are sanitized when they hold markup.
+/// Returns the value with its base, read where `base` is in effect.
 fn read_source_prose(
     reader: &mut XmlReader<'_>,
     buf: &mut Vec<u8>,
     limits: &ParserLimits,
     element: &quick_xml::events::BytesStart<'_>,
-) -> String {
+    base: &BaseUrlContext,
+) -> (String, Option<String>) {
     let declared = element
         .attributes()
         .flatten()
@@ -1083,7 +1087,13 @@ fn read_source_prose(
         .map_or(TextType::Html, |attr| {
             TextType::from_type_attr(attr.value.as_ref())
         });
-    read_prose_with(reader, buf, limits, cdata_meaning(declared)).into_string()
+    if declared == TextType::Xhtml {
+        let xhtml = read_wrapped_prose(reader, buf, limits);
+        let base = xhtml.base_within(base);
+        return (xhtml.value, base);
+    }
+    let value = read_prose_with(reader, buf, limits, cdata_meaning(declared)).into_string();
+    (value, base.base().map(String::from))
 }
 
 /// Parse Atom text construct (title, summary, rights, etc.)
@@ -1111,13 +1121,17 @@ fn parse_text_construct(
         }
     }
 
-    let (value, content_type) = match content_type {
-        TextType::Xhtml => (
-            read_xhtml_content(xml.reader, xml.buf, xml.limits),
-            TextType::Xhtml,
-        ),
-        declared => read_prose_with(xml.reader, xml.buf, xml.limits, cdata_meaning(declared))
-            .typed(declared),
+    let (value, content_type, base) = match content_type {
+        TextType::Xhtml => {
+            let xhtml = read_xhtml_content(xml.reader, xml.buf, xml.limits);
+            let base = xhtml.base_within(base_ctx);
+            (xhtml.value, TextType::Xhtml, base)
+        }
+        declared => {
+            let prose = read_prose_with(xml.reader, xml.buf, xml.limits, cdata_meaning(declared));
+            let (value, content_type) = prose.typed(declared);
+            (value, content_type, base_ctx.base().map(String::from))
+        }
     };
 
     // Element-level xml:lang overrides parent lang; empty string clears it (XML spec)
@@ -1131,7 +1145,8 @@ fn parse_text_construct(
         value,
         content_type,
         language: effective_lang.filter(|s| !s.is_empty()).map(Into::into),
-        base: base_ctx.base().map(ToString::to_string),
+        base,
+        origin: TypeOrigin::Declared,
     }
 }
 
@@ -1271,9 +1286,11 @@ fn parse_content(ctx: &mut EntryCtx, e: &quick_xml::events::BytesStart) -> Conte
         };
     }
 
+    let mut base = effective_base;
     let (value, content_type) = if is_xhtml {
-        let value = read_xhtml_content(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits);
-        (value, content_type)
+        let xhtml = read_xhtml_content(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits);
+        base = xhtml.base_within(ctx.base);
+        (xhtml.value, content_type)
     } else {
         let cdata = if content_type.as_deref() == Some(MimeType::TEXT_PLAIN) {
             CData::Literal
@@ -1290,7 +1307,7 @@ fn parse_content(ctx: &mut EntryCtx, e: &quick_xml::events::BytesStart) -> Conte
         value,
         content_type,
         language: effective_lang.filter(|s| !s.is_empty()).map(Into::into),
-        base: effective_base,
+        base,
         src: None,
     }
 }
@@ -1369,6 +1386,8 @@ struct SourceFields {
     rights: Option<String>,
     has_explicit_link: bool,
     author: Option<String>,
+    title_base: Option<String>,
+    rights_base: Option<String>,
 }
 
 impl SourceFields {
@@ -1448,6 +1467,7 @@ fn parse_atom_source(
     limits: &ParserLimits,
     depth: &mut usize,
     base: &BaseUrlContext,
+    bases: &mut FieldBases<EntryField>,
 ) -> Result<Source> {
     let mut fields = SourceFields::default();
 
@@ -1463,9 +1483,11 @@ fn parse_atom_source(
                 let element_base = scoped_base(base, &element, limits.max_attribute_length);
                 match core_name(name.as_ref(), &namespace).as_bytes() {
                     b"title" if !form.is_empty() => {
-                        let text = read_source_prose(reader, buf, limits, &element);
+                        let (text, value_base) =
+                            read_source_prose(reader, buf, limits, &element, &element_base);
                         if !keeps_earlier_value(&text, fields.title.as_deref()) {
                             fields.title = Some(text);
+                            fields.title_base = value_base;
                         }
                     }
                     b"link" => {
@@ -1485,9 +1507,11 @@ fn parse_atom_source(
                         set_date(&mut fields.updated, &mut fields.updated_str, text);
                     }
                     b"rights" if !form.is_empty() => {
-                        let text = read_source_prose(reader, buf, limits, &element);
+                        let (text, value_base) =
+                            read_source_prose(reader, buf, limits, &element, &element_base);
                         if !keeps_earlier_value(&text, fields.rights.as_deref()) {
                             fields.rights = Some(text);
+                            fields.rights_base = value_base;
                         }
                     }
                     b"author" if !form.is_empty() => {
@@ -1508,12 +1532,51 @@ fn parse_atom_source(
         buf.clear();
     }
 
+    let title = fields.title.as_deref().unwrap_or_default();
+    bases.set(EntryField::SourceTitle, title, fields.title_base.as_deref());
+    let rights = fields.rights.as_deref().unwrap_or_default();
+    bases.set(
+        EntryField::SourceRights,
+        rights,
+        fields.rights_base.as_deref(),
+    );
+
     Ok(fields.finish(base))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn source_prose_applies_the_xml_base_of_its_xhtml_wrapper() -> Result<()> {
+        let div = r#"<div xml:base="http://own.org/"><a href="p">x</a></div>"#;
+        let xml = format!(
+            r#"<feed xmlns="http://www.w3.org/2005/Atom" xml:base="http://root.org/">
+            <entry><source xml:base="http://src.org/">
+                <title type="xhtml" xml:base="http://title.org/">{div}</title>
+                <rights type="xhtml"> {div} </rights>
+            </source></entry>
+            <entry><source xml:base="http://src.org/">
+                <title type="xhtml">{div}<a href="p">y</a></title>
+                <rights type="html">{div}</rights>
+            </source></entry></feed>"#
+        );
+        let feed = crate::parse(xml.as_bytes())?;
+        let hrefs = |entry: &Entry| {
+            entry.source.as_ref().map(|source| {
+                [&source.title, &source.rights].map(|value| {
+                    let value = value.as_deref().unwrap_or_default();
+                    value.contains(r#"href="http://own.org/p""#)
+                })
+            })
+        };
+
+        assert_eq!(hrefs(&feed.entries[0]), Some([true, true]));
+        // Neither a `<div>` with a sibling nor one in an `html` value is a wrapper.
+        assert_eq!(hrefs(&feed.entries[1]), Some([false, false]));
+        Ok(())
+    }
 
     #[test]
     fn a_self_closing_source_author_does_not_swallow_the_next_element() -> Result<()> {

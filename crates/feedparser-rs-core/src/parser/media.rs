@@ -8,8 +8,8 @@ use quick_xml::events::{BytesStart, Event};
 use super::{
     common::{
         ElementForm, LimitedCollectionExt, build_media_content, build_media_thumbnail, check_depth,
-        collect_attributes, find_attribute, guessed_construct, keywords, push_tag, read_item_text,
-        read_prose, read_text, skip_element,
+        collect_attributes, find_attribute, guessed_construct, in_element_scope, keywords,
+        push_tag, read_item_text, read_prose, read_text, skip_element,
     },
     context::{EntryCtx, XmlCtx, XmlReader},
     item_ns::{ElementNamespace, classify},
@@ -18,7 +18,10 @@ use crate::{
     ParserLimits,
     error::Result,
     namespace::media_rss,
-    types::{Entry, FeedMeta, MediaCopyright, MediaCredit, Tag, TextConstruct, TextType},
+    types::{
+        Entry, EntryField, FeedMeta, MediaCopyright, MediaCredit, Tag, TextConstruct, TextType,
+        TypeOrigin,
+    },
 };
 
 /// Parse one `media:*` element at item (RSS) or entry (Atom) level.
@@ -150,20 +153,28 @@ fn parse_item_media_text(
     entry: &mut Entry,
     form: ElementForm,
 ) {
+    let base = ctx.base.base();
     match media_element {
         "description" => {
-            let (text, is_plain) = read_media_text(ctx, attrs, form);
+            let (text, is_plain) = read_media_text(&mut ctx.xml, attrs, form);
+            if is_plain && !text.is_empty() {
+                entry.bases.set(EntryField::MediaDescription, &text, base);
+            }
             store_media_text(
                 text,
                 is_plain,
+                base,
                 &mut entry.media_description,
                 (&mut entry.summary, &mut entry.summary_detail),
             );
         }
         "title" => {
-            let (text, is_plain) = read_media_text(ctx, attrs, form);
+            let (text, is_plain) = read_media_text(&mut ctx.xml, attrs, form);
+            if is_plain && !text.is_empty() {
+                entry.bases.set(EntryField::MediaTitle, &text, base);
+            }
             let fallback = (&mut entry.title, &mut entry.title_detail);
-            store_media_text(text, is_plain, &mut entry.media_title, fallback);
+            store_media_text(text, is_plain, base, &mut entry.media_title, fallback);
         }
         _ => {
             let media_elem = media_element.to_string();
@@ -175,7 +186,7 @@ fn parse_item_media_text(
 
 /// Reads a `media:title` or `media:description` and whether its `type` is plain text.
 fn read_media_text(
-    ctx: &mut EntryCtx,
+    xml: &mut XmlCtx,
     attrs: &[(Vec<u8>, String)],
     form: ElementForm,
 ) -> (String, bool) {
@@ -183,7 +194,7 @@ fn read_media_text(
     let text = if form.is_empty() {
         String::new()
     } else {
-        read_prose(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits).into_string()
+        read_prose(xml.reader, xml.buf, xml.limits).into_string()
     };
     (text, is_plain)
 }
@@ -193,6 +204,7 @@ fn read_media_text(
 fn store_media_text(
     text: String,
     is_plain: bool,
+    base: Option<&str>,
     own: &mut Option<String>,
     (fallback, fallback_detail): (&mut Option<String>, &mut Option<TextConstruct>),
 ) {
@@ -200,9 +212,10 @@ fn store_media_text(
         return;
     }
     if fallback.as_deref().is_none_or(str::is_empty) {
-        let mut detail = guessed_construct(text.clone());
+        let mut detail = guessed_construct(text.clone(), base);
         if !is_plain {
             detail.content_type = TextType::Html;
+            detail.origin = TypeOrigin::Declared;
         }
         *fallback = Some(detail.value.clone());
         *fallback_detail = Some(detail);
@@ -226,7 +239,11 @@ fn parse_media_group(ctx: &mut EntryCtx, entry: &mut Entry, depth: usize) -> Res
                 check_depth(inner_depth, ctx.xml.limits.max_nesting_depth)?;
                 let (attrs, _) = collect_attributes(&e);
                 if let Some(local) = media_local_name(&e, ctx.xml.reader) {
-                    parse_item_media(ctx, &local, &attrs, entry, inner_depth, ElementForm::Start)?;
+                    let element = e.into_owned();
+                    in_element_scope(ctx, &element, |ctx| {
+                        let form = ElementForm::Start;
+                        parse_item_media(ctx, &local, &attrs, entry, inner_depth, form)
+                    })?;
                 } else {
                     skip_element(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, inner_depth)?;
                 }

@@ -44,6 +44,10 @@ related:
 - [x] T014: Document the Mathlib cache trust; IPv4 job timeout (FR-014) (#770, #772)
 - [x] T015: Core doctests without default features (FR-011) (#773)
 
+## CPU-time bounds
+
+- [x] T016: Measure the remaining absolute time bounds in thread CPU time (FR-012) (#783)
+
 ## See Also
 
 - [[MOC-specs]]

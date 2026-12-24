@@ -134,6 +134,10 @@ WHEN a test asserts linear running time THE SYSTEM SHALL use the shared
 `tests/common/linear.rs`, which measures thread CPU time on unix (`rustix`, wall clock elsewhere) and
 passes if any of a few attempts is within the bound (#766).
 
+WHEN a test asserts an absolute time bound on parsing or sanitizing THE SYSTEM SHALL measure thread
+CPU time with `tests/common/thread_time.rs` (wall clock on Windows), so host load does not count
+(#783). A bound on a network timeout stays on wall clock.
+
 **Priority**: should
 
 ### FR-013
@@ -201,7 +205,6 @@ not a clean checkout, and no CI or release run of this change existed yet.
 
 ## 9. Known Discrepancies and Open Items
 
-- Some tests outside `tests/common/linear.rs` keep absolute wall-clock bounds (#783).
 - Coverage, benchmarks and helper targets of the former `Makefile.toml` without a task are run with
   cargo directly.
 

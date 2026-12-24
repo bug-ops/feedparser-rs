@@ -6,16 +6,22 @@
 //! - Using type-safe Url, Email wrappers
 //! - Iterating over entries
 //!
-//! Run with:
+//! Run with a feed file, or without an argument to parse the bundled samples:
 //! ```bash
+//! cargo run --example parse_file -- path/to/feed.xml
 //! cargo run --example parse_file
 //! ```
 
 use feedparser_rs::parse;
 use std::fs;
+use std::path::Path;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("=== Feed Parser Example: Local File ===\n");
+
+    if let Some(path) = std::env::args_os().nth(1) {
+        return print_feed_file(Path::new(&path));
+    }
 
     // Example 1: Parse RSS 2.0 feed
     parse_rss_example()?;
@@ -32,9 +38,15 @@ fn parse_rss_example() -> Result<(), Box<dyn std::error::Error>> {
     println!("Example 1: RSS 2.0 Feed");
     println!("{}", "-".repeat(40));
 
+    print_feed_file(Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/examples/feeds/sample_rss.xml"
+    )))
+}
+
+fn print_feed_file(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
     // Read feed from file
-    let feed_path = "examples/feeds/sample_rss.xml";
-    let feed_data = fs::read(feed_path)?;
+    let feed_data = fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
 
     // Parse the feed
     let feed = parse(&feed_data)?;
@@ -123,7 +135,10 @@ fn parse_atom_example() -> Result<(), Box<dyn std::error::Error>> {
     println!("Example 2: Atom Feed");
     println!("{}", "-".repeat(40));
 
-    let feed_path = "examples/feeds/sample_atom.xml";
+    let feed_path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/examples/feeds/sample_atom.xml"
+    );
     let feed_data = fs::read(feed_path)?;
 
     let feed = parse(&feed_data)?;

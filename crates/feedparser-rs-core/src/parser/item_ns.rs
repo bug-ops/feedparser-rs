@@ -296,7 +296,8 @@ fn parse_dc(
         }
         return;
     }
-    dublin_core::handle_entry_element(local, &text, entry, ctx.xml.limits);
+    let base = ctx.base.base();
+    dublin_core::handle_entry_element_in(local, &text, entry, ctx.xml.limits, base);
     if local == "creator" && matches!(format, ItemFormat::Rss(_)) {
         entry.set_author(Person::from_name(&text));
     }

@@ -5,11 +5,13 @@ use std::fs::File;
 use std::io::{self, Read};
 use std::path::PathBuf;
 
+use feedparser_rs::util::sanitize::sanitize_feed;
 use feedparser_rs::{
     ParseOptions, ParsedFeed, ParserLimits, parse_url_with_options, parse_with_options,
 };
 
 use crate::error::CliError;
+use crate::text::keep_block_boundaries;
 
 /// Largest feed read from any source.
 pub const MAX_INPUT_BYTES: usize = 32 * 1024 * 1024;
@@ -54,26 +56,40 @@ impl Source {
         }
     }
 
-    /// Reads and parses the feed. Validators make sense for a URL only.
+    /// Reads, parses and sanitizes the feed. Validators make sense for a URL only.
     pub fn load(&self, validators: &Validators) -> Result<ParsedFeed, CliError> {
+        let limits = ParserLimits::default().with_max_feed_size_bytes(MAX_INPUT_BYTES);
+        // Sanitizing comes after the renaming, so that it sees the block tags.
+        let options = ParseOptions::default()
+            .with_limits(limits)
+            .with_sanitize_html(false);
+        let mut feed = self.read(validators, &options)?;
+        keep_block_boundaries(&mut feed);
+        sanitize_feed(&mut feed, &limits);
+        Ok(feed)
+    }
+
+    fn read(
+        &self,
+        validators: &Validators,
+        options: &ParseOptions,
+    ) -> Result<ParsedFeed, CliError> {
         let Validators { etag, modified } = validators;
         if !matches!(self, Self::Url(_)) && (etag.is_some() || modified.is_some()) {
             return Err(CliError::Usage(
                 "--etag and --modified need a URL source".to_string(),
             ));
         }
-        let options = ParseOptions::default()
-            .with_limits(ParserLimits::default().with_max_feed_size_bytes(MAX_INPUT_BYTES));
         match self {
             Self::Url(url) => Ok(parse_url_with_options(
                 url,
                 etag.as_deref(),
                 modified.as_deref(),
                 None,
-                &options,
+                options,
             )?),
-            Self::Stdin => parse_from(io::stdin().lock(), &options),
-            Self::Path(path) => parse_from(File::open(path).map_err(CliError::Io)?, &options),
+            Self::Stdin => parse_from(io::stdin().lock(), options),
+            Self::Path(path) => parse_from(File::open(path).map_err(CliError::Io)?, options),
         }
     }
 }

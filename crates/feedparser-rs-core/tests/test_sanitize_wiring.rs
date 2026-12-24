@@ -2,7 +2,11 @@
 //! never consumed by any parse entry point, leaving stored XSS payloads intact in
 //! `ParsedFeed` output across every supported format.
 
+#[path = "common/thread_time.rs"]
+mod thread_time;
+
 use feedparser_rs::{ParseOptions, TextType, parse, parse_with_options};
+use thread_time::thread_time;
 
 const DANGEROUS_MARKERS: &[&str] = &["<script", "onerror=", "onbegin="];
 
@@ -310,9 +314,8 @@ fn test_pathologically_nested_html_is_bounded_not_sanitized_unbounded() {
 </channel></rss>"#
     );
 
-    let start = std::time::Instant::now();
-    let feed = parse(xml.as_bytes()).unwrap();
-    let elapsed = start.elapsed();
+    let (parsed, elapsed) = thread_time(|| parse(xml.as_bytes()));
+    let feed = parsed.unwrap();
 
     let summary = feed.entries[0].summary.as_deref().unwrap_or("");
     assert_no_dangerous_markup(summary);
@@ -374,9 +377,8 @@ fn test_mismatched_closing_tags_cannot_bypass_the_nesting_guard() {
 </channel></rss>"#
     );
 
-    let start = std::time::Instant::now();
-    let feed = parse(xml.as_bytes()).unwrap();
-    let elapsed = start.elapsed();
+    let (parsed, elapsed) = thread_time(|| parse(xml.as_bytes()));
+    let feed = parsed.unwrap();
 
     let summary = feed.entries[0].summary.as_deref().unwrap_or("");
     // Proves the guard actually engaged (rather than ammonia happening to be
@@ -460,9 +462,8 @@ fn test_scope_barrier_cannot_bypass_the_nesting_guard() {
 </channel></rss>"#
     );
 
-    let start = std::time::Instant::now();
-    let feed = parse(xml.as_bytes()).unwrap();
-    let elapsed = start.elapsed();
+    let (parsed, elapsed) = thread_time(|| parse(xml.as_bytes()));
+    let feed = parsed.unwrap();
 
     let summary = feed.entries[0].summary.as_deref().unwrap_or("");
     assert!(

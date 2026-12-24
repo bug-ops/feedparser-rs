@@ -425,6 +425,8 @@ description parses in under 1 second in a release build at default limits.
 - Former draft 002: shipped by #438 as option A (wired). `resolve_relative_uris` was wired too.
   Deviations from the draft: sanitization is one post-parse pass; a nesting guard was added.
 - `unsafe_code` is `forbid` in `feedparser-rs` and `feedparser-rs-py` (`#![forbid(unsafe_code)]`); the workspace lint stays `deny` because `#[napi]` (napi-derive 3.7.2) emits `allow(unsafe_code)`, so `feedparser-rs-node` cannot forbid it (#571).
+- Sanitizing drops the text that follows an unclosed MathML or SVG element name, such as `<int>`,
+  `<set>` or `<path>` in `a <set> b` (#787).
 
 ## See Also
 

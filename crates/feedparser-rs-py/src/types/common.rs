@@ -314,6 +314,12 @@ impl PyLink {
             .collect()
     }
 
+    /// `copy.copy`: the copy shares `json_extensions`, whether it was read before or not.
+    fn __copy__(&self, py: Python<'_>) -> PyResult<Self> {
+        self.json_extensions(py)?;
+        Ok(self.clone())
+    }
+
     fn __reduce__(&self, py: Python<'_>) -> PyResult<ReducedNested> {
         reduce_nested::<Self>(py, &self.inner, self.json_extensions.materialized(py))
     }
@@ -423,6 +429,12 @@ impl PyPerson {
             (None, Some(email)) => format!("Person(email='{email}')"),
             (None, None) => "Person()".to_string(),
         }
+    }
+
+    /// `copy.copy`: the copy shares `json_extensions`, whether it was read before or not.
+    fn __copy__(&self, py: Python<'_>) -> PyResult<Self> {
+        self.json_extensions(py)?;
+        Ok(self.clone())
     }
 
     fn __reduce__(&self, py: Python<'_>) -> PyResult<ReducedNested> {
@@ -639,14 +651,15 @@ impl PyImage {
         other.eq(expected)
     }
 
-    fn __getitem__(&self, key: &str) -> PyResult<Option<String>> {
+    fn __getitem__(&self, py: Python<'_>, key: &str) -> PyResult<Py<PyAny>> {
         match key {
-            "href" | "url" => Ok(Some(self.inner.url.to_string())),
-            "title" => Ok(self.inner.title.as_deref().map(str::to_owned)),
-            "link" => Ok(self.inner.link.as_deref().map(str::to_owned)),
-            "description" | "subtitle" => Ok(self.inner.description.as_deref().map(str::to_owned)),
-            "width" => Ok(self.inner.width.map(|v| v.to_string())),
-            "height" => Ok(self.inner.height.map(|v| v.to_string())),
+            "href" | "url" => self.inner.url.as_str().into_py_any(py),
+            "title" => self.inner.title.as_deref().into_py_any(py),
+            "link" => self.inner.link.as_deref().into_py_any(py),
+            "description" | "subtitle" => self.inner.description.as_deref().into_py_any(py),
+            "width" => self.inner.width.map(|v| v.to_string()).into_py_any(py),
+            "height" => self.inner.height.map(|v| v.to_string()).into_py_any(py),
+            "links" => self.links(py)?.into_py_any(py),
             _ => Err(pyo3::exceptions::PyKeyError::new_err(key.to_string())),
         }
     }
@@ -654,38 +667,38 @@ impl PyImage {
     fn __contains__(&self, key: &str) -> bool {
         matches!(
             key,
-            "href" | "title" | "link" | "description" | "width" | "height"
+            "href" | "title" | "link" | "description" | "width" | "height" | "links"
         )
     }
 
     #[pyo3(signature = (key, default = None))]
-    fn get(&self, key: &str, default: Option<String>) -> Option<String> {
-        match self.__getitem__(key) {
-            Ok(v) => v.or(default),
-            Err(_) => default,
-        }
+    fn get(&self, py: Python<'_>, key: &str, default: Option<Py<PyAny>>) -> Py<PyAny> {
+        dict_get(py, self.__getitem__(py, key), default)
     }
 
     fn keys(&self) -> Vec<&'static str> {
-        vec!["href", "title", "link", "description", "width", "height"]
-    }
-
-    fn values(&self) -> Vec<Option<String>> {
         vec![
-            Some(self.inner.url.to_string()),
-            self.inner.title.as_deref().map(str::to_owned),
-            self.inner.link.as_deref().map(str::to_owned),
-            self.inner.description.as_deref().map(str::to_owned),
-            self.inner.width.map(|v| v.to_string()),
-            self.inner.height.map(|v| v.to_string()),
+            "href",
+            "title",
+            "link",
+            "description",
+            "width",
+            "height",
+            "links",
         ]
     }
 
-    fn items(&self) -> Vec<(String, Option<String>)> {
+    fn values(&self, py: Python<'_>) -> PyResult<Vec<Py<PyAny>>> {
         self.keys()
             .into_iter()
-            .zip(self.values())
-            .map(|(k, v)| (k.to_string(), v))
+            .map(|key| self.__getitem__(py, key))
+            .collect()
+    }
+
+    fn items(&self, py: Python<'_>) -> PyResult<Vec<(String, Py<PyAny>)>> {
+        self.keys()
+            .into_iter()
+            .map(|key| Ok((key.to_string(), self.__getitem__(py, key)?)))
             .collect()
     }
 
@@ -827,6 +840,12 @@ impl PyEnclosure {
             .into_iter()
             .map(|key| Ok((key.to_string(), self.__getitem__(py, key)?)))
             .collect()
+    }
+
+    /// `copy.copy`: the copy shares `json_extensions`, whether it was read before or not.
+    fn __copy__(&self, py: Python<'_>) -> PyResult<Self> {
+        self.json_extensions(py)?;
+        Ok(self.clone())
     }
 
     fn __reduce__(&self, py: Python<'_>) -> PyResult<ReducedNested> {

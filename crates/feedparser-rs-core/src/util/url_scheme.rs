@@ -189,6 +189,7 @@ fn feed_meta(meta: &mut FeedMeta) {
         skiphours: _,
         skipdays: _,
         json_extensions: _,
+        bases: _,
     } = meta;
     for detail in [title_detail, subtitle_detail, summary_detail, rights_detail] {
         optionally(detail.as_mut(), text_construct);
@@ -271,6 +272,7 @@ fn entry(entry: &mut Entry) {
         language: _,
         external_url,
         json_extensions: _,
+        bases: _,
     } = entry;
     for detail in [title_detail, subtitle_detail, summary_detail, rights_detail] {
         optionally(detail.as_mut(), text_construct);
@@ -303,6 +305,7 @@ fn text_construct(construct: &mut TextConstruct) {
         content_type: _,
         language: _,
         base,
+        origin: _,
     } = construct;
     optional(base);
 }
@@ -752,6 +755,7 @@ mod tests {
             content_type: crate::types::TextType::Text,
             language: None,
             base: Some("javascript:b".to_string()),
+            origin: crate::types::TypeOrigin::Declared,
         };
         text_construct(&mut construct);
         assert!(construct.base.is_none_or(|base| base.is_empty()));
