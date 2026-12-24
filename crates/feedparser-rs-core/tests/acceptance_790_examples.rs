@@ -2,21 +2,13 @@
 //!
 //! Runs the example binaries built next to the tests; build them with `cargo build --examples`.
 
-#![expect(clippy::expect_used, reason = "test helpers outside #[test] functions")]
-
 use std::io::{BufRead, BufReader};
-use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
-fn example(name: &str) -> PathBuf {
-    let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
-    std::env::current_exe()
-        .expect("test binary path")
-        .ancestors()
-        .map(|dir| dir.join("examples").join(&file))
-        .find(|path| path.is_file())
-        .expect("example binary; build it with `cargo build --examples`")
-}
+#[path = "common/examples.rs"]
+mod examples;
+
+use examples::example;
 
 fn command(name: &str) -> Command {
     let mut command = Command::new(example(name));

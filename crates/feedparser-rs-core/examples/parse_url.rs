@@ -57,6 +57,14 @@ fn fetch_and_print(url: &str) -> Result<(), Box<dyn std::error::Error>> {
         Ok(feed) => {
             println!("Success!\n");
 
+            if feed.bozo {
+                println!("Warning: Feed had parsing issues");
+                if let Some(exception) = &feed.bozo_exception {
+                    println!("Exception: {exception}");
+                }
+                println!();
+            }
+
             // HTTP metadata
             if let Some(status) = feed.status {
                 println!("HTTP Status: {status}");

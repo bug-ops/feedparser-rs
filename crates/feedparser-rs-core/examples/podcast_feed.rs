@@ -18,7 +18,10 @@ use std::fs;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("=== Feed Parser Example: Podcast Feed ===\n");
 
-    let feed_path = "examples/feeds/sample_podcast.xml";
+    let feed_path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/examples/feeds/sample_podcast.xml"
+    );
     let feed_data = fs::read(feed_path)?;
 
     let feed = parse(&feed_data)?;
