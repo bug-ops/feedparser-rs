@@ -230,7 +230,10 @@ fn parse_keeps_a_whole_text_input_over_a_later_one_with_a_blank_link() -> Result
         let description = input
             .and_then(|i| i.description.as_deref())
             .unwrap_or_default();
-        assert!(description.contains("href=\"p\""), "{description}");
+        assert!(
+            description.contains("href=\"http://one.org/p\""),
+            "{description}"
+        );
     }
     Ok(())
 }
