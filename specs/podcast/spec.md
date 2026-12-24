@@ -185,7 +185,9 @@ WHEN an `itunes:image` `href` has a scheme that is not acceptable ([[safety/spec
 SYSTEM SHALL NOT let it replace an acceptable one already stored, at feed and item level, and the
 feed-level promotion (FR-003) SHALL NOT replace an acceptable, non-empty `image` URL with it (#796).
 A lone rejected `href` still gives `""` in `itunes.image` and, when the feed has no other image,
-in `image`.
+in `image`. A blank
+or rejected `podcast:chapters` `url` or `itunes:new-feed-url` likewise never replaces a good one
+([[safety/spec]] FR-009, #801).
 
 **Priority**: must
 
@@ -242,7 +244,6 @@ time_splits }`, `PodcastValueTimeSplit`, `PodcastChat { server, protocol, accoun
 - `PodcastMeta::transcripts` exists but no parser fills it; channel-level `podcast:transcript` is
   ignored. [NEEDS CLARIFICATION: parse it or remove the field.]
 - Podcast text fields are not HTML-sanitized (see [[safety/spec]]).
-- A repeated `itunes:new-feed-url` with a rejected scheme replaces a good value with `""` (#801).
 
 ## See Also
 

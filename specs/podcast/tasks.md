@@ -45,6 +45,10 @@ related:
 
 - [x] T021: Keep a good image over a rejected `itunes:image` (FR-016) (#796)
 
+## Repeated podcast URLs
+
+- [x] T022: Keep good `podcast:chapters` and `itunes:new-feed-url` values (FR-016) (#801)
+
 ## See Also
 
 - [[MOC-specs]]

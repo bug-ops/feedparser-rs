@@ -12,7 +12,7 @@ use crate::{
         Content, Enclosure, Entry, EntryField, FeedVersion, FieldBases, Generator, Link, MimeType,
         ParsedFeed, Person, Source, Tag, TextConstruct, TextType, TypeOrigin, Url,
     },
-    util::{base_url::BaseUrlContext, parse_date, url_scheme::is_unacceptable},
+    util::{base_url::BaseUrlContext, parse_date},
 };
 use quick_xml::events::{BytesStart, Event, attributes::Attribute};
 
@@ -463,20 +463,27 @@ fn parse_feed_core_text(
             generator.href = generator
                 .href
                 .map(|href| ctx.base.resolve_reference_or_keep(href.into_inner()).into());
-            if !keeps_earlier_value(&generator.name, feed.feed.generator.as_deref()) {
+            let kept = feed.feed.generator_detail.as_ref();
+            let kept = kept.and_then(|kept| kept.href.as_ref());
+            let blanks_href = generator
+                .href
+                .as_ref()
+                .is_some_and(|href| !href.may_replace(kept));
+            if !blanks_href && !keeps_earlier_value(&generator.name, feed.feed.generator.as_deref())
+            {
                 feed.feed.set_generator(generator);
             }
         }
         b"icon" => {
             let url = read_text(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits);
             if !url.is_empty() {
-                feed.feed.icon = Some(ctx.base.resolve_safe(&url).into());
+                Url::new(ctx.base.resolve_safe(&url)).store_in(&mut feed.feed.icon);
             }
         }
         b"logo" => {
             let url = read_text(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits);
             if !url.is_empty() {
-                feed.feed.logo = Some(ctx.base.resolve_safe(&url).into());
+                Url::new(ctx.base.resolve_safe(&url)).store_in(&mut feed.feed.logo);
             }
         }
         b"rights" | b"copyright" => {
@@ -1161,7 +1168,8 @@ fn parse_text_construct(
 
 /// Parse <person> element (author, contributor).
 ///
-/// Also returns the length of a `<uri>` that the scheme check blanked, zero otherwise.
+/// Also returns the length of the rejected `<uri>` that left the person's URI blank, zero
+/// otherwise.
 pub(super) fn parse_person(
     reader: &mut XmlReader<'_>,
     buf: &mut Vec<u8>,
@@ -1171,7 +1179,8 @@ pub(super) fn parse_person(
 ) -> Result<(Person, usize)> {
     let mut name = None;
     let mut email = None;
-    let mut uri = None;
+    let mut uri: Option<Url> = None;
+    let mut rejected_uri_bytes = 0;
 
     loop {
         match reader.read_event_into(buf) {
@@ -1184,8 +1193,15 @@ pub(super) fn parse_person(
                     "email" => email = Some(read_text(reader, buf, limits).into()),
                     "uri" => {
                         let base = scoped_base(base, &e, limits.max_attribute_length);
-                        let text = read_text(reader, buf, limits);
-                        uri = Some(base.resolve_reference_or_keep(text));
+                        let text = base.resolve_reference_or_keep(read_text(reader, buf, limits));
+                        let length = text.len();
+                        let accepted = Url::accepted(text);
+                        let rejected = if accepted.is_none() { length } else { 0 };
+                        let url = accepted.unwrap_or_default();
+                        if url.may_replace(uri.as_ref()) {
+                            uri = Some(url);
+                            rejected_uri_bytes = rejected;
+                        }
                     }
                     _ => skip_element(reader, buf, limits, *depth)?,
                 }
@@ -1203,14 +1219,10 @@ pub(super) fn parse_person(
         buf.clear();
     }
 
-    let rejected_uri_bytes = uri
-        .as_deref()
-        .filter(|uri| is_unacceptable(uri))
-        .map_or(0, str::len);
     let person = Person {
         name,
         email,
-        uri: uri.map(Into::into),
+        uri,
         avatar: None,
         ..Person::default()
     };
@@ -1593,6 +1605,25 @@ mod tests {
         assert_eq!(hrefs(&feed.entries[0]), Some([true, true]));
         // Neither a `<div>` with a sibling nor one in an `html` value is a wrapper.
         assert_eq!(hrefs(&feed.entries[1]), Some([false, false]));
+        Ok(())
+    }
+
+    #[test]
+    fn only_the_uri_that_leaves_a_person_blank_counts_as_rejected() -> Result<()> {
+        for (uris, rejected) in [
+            ("<uri>http://e.com/a</uri><uri>javascript:x</uri>", 0),
+            ("<uri>javascript:x</uri><uri>http://e.com/a</uri>", 0),
+            ("<uri>javascript:x</uri>", "javascript:x".len()),
+        ] {
+            let xml = format!("<author>{uris}</author>");
+            let mut reader = XmlReader::new(xml.as_bytes());
+            let mut buf = Vec::new();
+            super::super::common::advance_past_start(&mut reader, &mut buf);
+            let limits = ParserLimits::default();
+            let base = BaseUrlContext::new();
+            let (_, counted) = parse_person(&mut reader, &mut buf, &limits, &mut 1, &base)?;
+            assert_eq!(counted, rejected, "{uris}");
+        }
         Ok(())
     }
 

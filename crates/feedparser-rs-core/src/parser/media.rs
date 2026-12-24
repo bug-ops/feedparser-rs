@@ -137,7 +137,10 @@ fn parse_item_media_meta(
             if !form.is_empty() {
                 read_text(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits);
             }
-            entry.media_copyright = Some(MediaCopyright { url });
+            let kept = entry.media_copyright.as_ref().and_then(|c| c.url.as_ref());
+            if url.clone().unwrap_or_default().may_replace(kept) {
+                entry.media_copyright = Some(MediaCopyright { url });
+            }
             true
         }
         _ => false,

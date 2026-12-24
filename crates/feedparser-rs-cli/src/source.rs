@@ -5,13 +5,12 @@ use std::fs::File;
 use std::io::{self, Read};
 use std::path::PathBuf;
 
-use feedparser_rs::util::sanitize::sanitize_feed;
+use feedparser_rs::util::sanitize::sanitize_feed_keeping_blocks;
 use feedparser_rs::{
     ParseOptions, ParsedFeed, ParserLimits, parse_url_with_options, parse_with_options,
 };
 
 use crate::error::CliError;
-use crate::text::keep_block_boundaries;
 
 /// Largest feed read from any source.
 pub const MAX_INPUT_BYTES: usize = 32 * 1024 * 1024;
@@ -59,13 +58,12 @@ impl Source {
     /// Reads, parses and sanitizes the feed. Validators make sense for a URL only.
     pub fn load(&self, validators: &Validators) -> Result<ParsedFeed, CliError> {
         let limits = ParserLimits::default().with_max_feed_size_bytes(MAX_INPUT_BYTES);
-        // Sanitizing comes after the renaming, so that it sees the block tags.
+        // Sanitized after parsing, keeping the block tags that separate words.
         let options = ParseOptions::default()
             .with_limits(limits)
             .with_sanitize_html(false);
         let mut feed = self.read(validators, &options)?;
-        keep_block_boundaries(&mut feed);
-        sanitize_feed(&mut feed, &limits);
+        sanitize_feed_keeping_blocks(&mut feed, &limits);
         Ok(feed)
     }
 

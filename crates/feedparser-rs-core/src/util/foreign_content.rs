@@ -187,3 +187,27 @@ fn breaks_out(tag: &Tag<'_>) -> bool {
         .iter()
         .any(|name| tag.name.eq_ignore_ascii_case(name))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::html_tags::Tags;
+
+    #[test]
+    fn annotation_xml_holds_html_only_in_an_html_encoding() {
+        // A `<style>` hides the tags after it only where it is HTML.
+        for (encoding, holds_html) in [
+            ("application/xhtml+xml", true),
+            ("Application/XHTML+XML", true),
+            ("image/svg+xml", false),
+        ] {
+            let source = format!("<math><annotation-xml encoding='{encoding}'><style><a>");
+            let names: Vec<_> = Tags::new(&source).map(|tag| tag.name).collect();
+            let expected: &[&str] = if holds_html {
+                &["math", "annotation-xml", "style"]
+            } else {
+                &["math", "annotation-xml", "style", "a"]
+            };
+            assert_eq!(names, expected, "{encoding}");
+        }
+    }
+}

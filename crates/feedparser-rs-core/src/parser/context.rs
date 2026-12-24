@@ -447,8 +447,8 @@ pub fn parse_with_implied_ends(
     })
 }
 
-/// [`parse_with_implied_ends`] for a format whose document can declare the base of its
-/// items after some of them.
+/// [`parse_with_implied_ends`] for a format whose document can declare a base after some of
+/// what it applies to.
 ///
 /// `pass` also reports such a base. The pass that is kept then runs once more with it as
 /// its second argument, so there are at most three passes.

@@ -43,6 +43,8 @@ related:
 | `util::url_scheme::scrub_feed_urls(feed)` (crate-private) | none | Unacceptable URL fields emptied (FR-009) | none |
 | `util::html_cost::within_serializer_budget(input)` (crate-private) | Nesting guard passed | `false` when the field is over a budget of FR-005 or FR-018 | none |
 | `util::sanitize::sanitize_feed(feed, limits)` | none | FR-001 fields sanitized in place | Calling twice is not specified |
+| `util::sanitize::sanitize_feed_keeping_blocks(feed, limits)` | `feed` parsed with `sanitize_html` off; already sanitized input is safe but has lost its block tags | As `sanitize_feed`, keeping `UNWRAPPED_BLOCKS` (FR-023); no script, style, event handler or `action` survives | none, no panic |
+| `util::sanitize::UNWRAPPED_BLOCKS` | none | 21 lowercase names, disjoint from `SAFE_TAGS` | none |
 | `decode_entities`, `strip_tags` | none | Entities decoded; all tags removed (`strip_tags` applies the FR-005 guards) | none |
 | `util::is_safe_url(url)` | none | `true` only if SSRF validation passes; no DNS lookup | none |
 | `fuzz_parse_with_content_type(data, content_type)` (hidden, only with `cfg(fuzzing)`) | none | `parse_with_content_type` with default options | none |

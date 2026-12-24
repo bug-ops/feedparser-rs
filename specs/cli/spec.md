@@ -119,8 +119,8 @@ local path. `--etag` and `--modified` with a non-URL source are a usage error.
 ### FR-003: Parser configuration
 
 THE SYSTEM SHALL parse with relative URI resolution on, sanitization off and `max_feed_size_bytes`
-lowered to 32 MiB, rename the dropped block tags (FR-010), then call `sanitize_feed` with the same
-limits, so that no unsanitized value is used (#784). Local files and standard input are read at most
+lowered to 32 MiB, then call `sanitize_feed_keeping_blocks` ([[safety/spec]] FR-023) with the same
+limits, so that no unsanitized value is used (#784, #804). Local files and standard input are read at most
 one byte past that bound, rejected as `too_large` beyond it, and parsed with `parse_with_options`.
 
 **Priority**: must
@@ -173,8 +173,10 @@ shell command line.
 4. When several entries of one document share a key, the id of each of them is the hash of the
    key, title, raw published string and body.
 
-Because of FR-003 the hashed body and title hold dropped block tags as `div`, and relative links
-inside them as written, so they do not depend on the document base (#784).
+Because of FR-003 the hashed body and title keep their block tags (`section`, `article` and the
+rest of `UNWRAPPED_BLOCKS`), and relative links inside them as written, so they do not depend on the
+document base (#784). Ids of entries whose key or hashed title or body holds such a block differ
+from those of builds that renamed blocks to `div` (#804).
 
 A relative Atom `id` is resolved against the document base ([[text-processing/spec]] FR-005), so
 for such a feed `fetch <URL>` and `show` on a saved copy give different ids (#768).
@@ -234,21 +236,13 @@ THE SYSTEM SHALL emit text as follows:
   `caption`, `dd`, `div`, `dl`, `dt`, `h1` to `h6`, `hr`, `li`, `ol`, `p`, `pre`, `table`, `tbody`,
   `tfoot`, `thead`, `tr` and `ul` give a newline unless the text is at the start of a line. `td` and
   `th` give one space before the next word unless whitespace comes first (#769).
-- The block tags that sanitizing removes (`address article aside center details dialog dir fieldset
-  figcaption figure footer form header hgroup legend main menu nav search section summary`) are
-  renamed to `div` before sanitizing (FR-003), in the feed title, entry title and summary with their
-  details, and content, so they separate words too (#784). Values typed plain are skipped, a value is
-  touched only if it holds `</` followed by a letter (so lookalikes such as `List<Address>` stay).
-- Only tags that the HTML parser reads as HTML tags are renamed (#792). Comments, declarations,
-  attribute values and the content of `iframe noembed noframes noscript plaintext script style
-  textarea title xmp` stay as written, and a construct without an end leaves the rest unrenamed. An
-  end tag is renamed only while a renamed start tag of the same name is open.
-- Nothing is renamed in `svg` or `math`: from a start tag that is not self-closed and has a later
-  end tag, to that end tag, or to `</p>`, `</br>`, a start tag that leaves foreign content or a
-  `font` with `color`, `face` or `size`. These do not leave it while `desc`, `foreignObject` or
-  `title` (in `svg`), or `annotation-xml`, `mi`, `mn`, `mo`, `ms` or `mtext` (in `math`), is open.
-  After an unended `svg` or `math` blocks are renamed, and a `style` or `script` that is self-closed
-  or has no end tag does not stop the renaming.
+- The block tags that `sanitize_feed` would remove (`util::sanitize::UNWRAPPED_BLOCKS`) are kept by
+  FR-003 and give a newline like those above, so they separate words too (#784, #804). What is a tag
+  is decided by the HTML parser that sanitizes, not by `fprs`, and end tags that the source omits are
+  written out. A lookalike such as `<Address>` inside a value that is real markup therefore leaves a
+  line break.
+- As in `sanitize_feed`, content that stays inside an unclosed `svg` or `math` is hidden:
+  `<svg><section>a</section>` shows nothing.
 - Runs of blank lines collapse to one. Titles are a single line.
 - C0 and C1 control characters (except newline and tab) are removed from the feed and server
   strings, as are invisible characters: bidirectional controls, tag characters, zero-width and
@@ -437,7 +431,8 @@ and caps are in FR-005, FR-008, FR-009 and FR-012.
 - SC-004: every id printed by `fetch` is found by `show` on unchanged input.
 - SC-005: `acceptance_cli_text_links.rs` and `acceptance_cli_text_links_holdout.rs` pass, as do `acceptance_cli_block_words.rs` and
   `acceptance_cli_block_words_holdout.rs`, `acceptance_cli_792.rs` and
-  `acceptance_cli_792_holdout.rs`; the exit 1
+  `acceptance_cli_792_holdout.rs`, `acceptance_cli_804.rs` and
+  `acceptance_cli_804_holdout.rs`; the exit 1
   of a failed write is tested on Linux only (`/dev/full`), the `timeout` code by a unit test (#774).
 
 ## 8. Agent Boundaries
@@ -460,21 +455,8 @@ and caps are in FR-005, FR-008, FR-009 and FR-012.
 - [NEEDS CLARIFICATION: which targets the later prebuilt archives cover.]
 - Skill distribution: the repository file only for now; other channels (`npx skills add`, a plugin)
   stay open.
-- Known limits of the block renaming (FR-010), all without safety effect (#804):
-  - words still join in a value without any end tag (`a<section>b<br>c`,
-    `<section class="x">a<section class="y">b`, `<br>intro<center>body`);
-  - unclosed inner blocks add up once all are `div`: `<article><section>w</article>` repeated 101
-    times exceeds the nesting limit, and the value is shown escaped, with its tags;
-  - a stray end tag of the same name as an open block is renamed and can close a real `div`;
-  - an end tag other than `</p>` and `</br>` that closes an HTML element around `svg` or `math` is
-    not followed, so blocks after it stay unrenamed up to `</svg>`
-    (`<div><svg></div><section>a</section><section>b</section></svg>` gives `ab`);
-  - `</plaintext>` is read as ending `plaintext`, so a block tag after it is renamed although it is
-    shown as text;
-  - `<article>a<svg><style></article> tail</style>` shows only `a`: the `style` content is skipped
-    as raw text, so `</article>` is not renamed.
-- Some conditions of the renaming are not pinned by a test, and its time bounds use the wall clock
-  (#805).
+- A value that sanitizing writes with more tags than `strip_tags` accepts (about 2500 repeated
+  unclosed blocks) is shown with its tags (#809).
 
 ## See Also
 

@@ -58,6 +58,12 @@ related:
 - [x] T019: Run the labeler on `pull_request`, for this repository's branches only (FR-015) (#795)
 - [ ] T020: Observe the labeler labelling a same-repository pull request and skipping a fork one (FR-015)
 
+## Auto-merge trigger, CI gate and doc build
+
+- [x] T021: Trigger auto-merge on `pull_request` with `paths-ignore` and drop the wait step (FR-008) (#806)
+- [x] T022: Fail `CI Success` unless `changes` succeeded (FR-016) (#806)
+- [x] T023: Document the core crate without default features in `lint:doc` (FR-017) (#799)
+
 ## See Also
 
 - [[MOC-specs]]

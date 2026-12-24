@@ -948,6 +948,14 @@ jobs:
           # Track overall status
           FAILED=0
 
+          # A failed `changes` job skips the jobs filtered by its outputs, and skipped counts as passed below
+          if [[ "${{ needs.changes.result }}" != "success" ]]; then
+            echo "changes: ${{ needs.changes.result }} ✗ (must succeed)"
+            FAILED=1
+          else
+            echo "changes: ${{ needs.changes.result }} ✓"
+          fi
+
           # Lint jobs must always succeed (never skipped)
           if [[ "${{ needs.lint-stable.result }}" != "success" ]]; then
             echo "lint-stable: ${{ needs.lint-stable.result }} ✗ (must succeed)"

@@ -201,6 +201,19 @@ graph TD
 **Files**: `crates/feedparser-rs-cli/src/text.rs`
 **Complexity**: medium
 
+## Block boundaries from the parsed tree
+
+### T016: Take word boundaries from the sanitizer
+
+**Spec reference**: [[cli/spec]] FR-003, FR-010
+**Acceptance criteria**:
+- [x] `sanitize_feed_keeping_blocks` replaces the block renaming scanner (#804)
+- [x] No wall-clock bound is left in the CLI tests, and `cargo mutants` on `text.rs` leaves no survivor (#805)
+
+**Dependencies**: [[safety/tasks]]
+**Files**: `crates/feedparser-rs-cli/src/{text,source}.rs`
+**Complexity**: medium
+
 ## See Also
 
 - [[MOC-specs]]
