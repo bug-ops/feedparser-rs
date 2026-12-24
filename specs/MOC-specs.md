@@ -16,7 +16,7 @@ status: moc
 > `harden-decoding-and-lints`, `feed-correctness-and-limits`, `feed-text-and-language-fixes`,
 > `text-limits-and-release-ci`, `values-limits-ci`, `parity-fetch-errors-and-packaging`, `npm-glibc-floor-and-parser-fixes` `rss10-bozo-itunes-parity`, `parser-recovery-json-bindings`, `parser-recovery-json-python`,
 `plain-text-parity`, `parser-parity-ci-mise`, `backlog-batch`, `ssrf-proofs-cli-links`,
-`unclosed-text-urls-batch` and `lookalike-text-batch` (unreleased) changes applied. Where a spec and the code disagree,
+`unclosed-text-urls-batch`, `lookalike-text-batch` and `link-host-checks` (unreleased) changes applied. Where a spec and the code disagree,
 the code wins and the discrepancy is recorded in the spec.
 
 ## Foundation

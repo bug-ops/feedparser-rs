@@ -1,10 +1,10 @@
 //! The JSON documents, and the caps that bound them.
 
-use std::borrow::Cow;
 use std::fmt::Write as _;
+use std::net::{IpAddr, Ipv6Addr};
 
-use feedparser_rs::http::validate_url;
-use feedparser_rs::{Entry, ParsedFeed};
+use feedparser_rs::http::{FetchError, validate_url};
+use feedparser_rs::{Entry, ParsedFeed, SsrfRejection};
 use serde::Serialize;
 
 use crate::error::{CliError, ErrorCode};
@@ -204,7 +204,9 @@ fn link(value: Option<&str>) -> Option<String> {
         // Escaping a backslash can turn what a client reads as the host into user info.
         return None;
     } else {
-        Some(escape_link(read)).filter(|printed| names_no_refused_host(printed))?
+        // The cap comes first: the walk through `feed:` wrappers is quadratic in the length.
+        Some(escape_link(read))
+            .filter(|printed| printed.len() <= MAX_LINK_BYTES && names_no_refused_host(printed))?
     };
     (!printed.is_empty() && printed.len() <= MAX_LINK_BYTES).then_some(printed)
 }
@@ -229,23 +231,26 @@ fn scheme_relative_link(link: &str) -> Option<String> {
     printed.map(String::from)
 }
 
-/// The host that a link names.
-enum NamedHost<'a> {
-    Absent,
-    /// An `http(s)` URL with that host.
-    Url(Cow<'a, str>),
-    /// Clients disagree on where it ends.
-    Ambiguous,
+/// Schemes whose links name no host, unless a client takes the scheme for a user name.
+const HOSTLESS_SCHEMES: [&str; 3] = ["mailto", "tel", "magnet"];
+
+/// Whether a link that is neither `http(s)` nor scheme-relative, and every URL it wraps in
+/// `feed:`, name no host that [`validate_url`] refuses.
+fn names_no_refused_host(link: &str) -> bool {
+    let alone = split_scheme(link).map_or_else(
+        || accepts_reference(link),
+        |(scheme, rest)| accepts_scheme(link, scheme, rest),
+    );
+    // Each step is shorter than the one before, and nesting costs no stack.
+    alone && std::iter::successors(inside_feed(link), |link| inside_feed(link)).all(accepts_wrapped)
 }
 
-/// Whether a link of another scheme than `http(s)`, and every URL it wraps in `feed:`, names no
-/// host that [`validate_url`] refuses.
-fn names_no_refused_host(link: &str) -> bool {
-    // Each step is shorter than the one before, and nesting costs no stack.
-    std::iter::successors(Some(link), |link| inside_feed(link)).all(|link| match named_host(link) {
-        NamedHost::Absent => true,
-        NamedHost::Url(url) => validate_url(&url).is_ok(),
-        NamedHost::Ambiguous => false,
+fn split_scheme(link: &str) -> Option<(&str, &str)> {
+    link.split_once(':').filter(|(scheme, _)| {
+        scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+            && scheme
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
     })
 }
 
@@ -257,43 +262,119 @@ fn inside_feed(link: &str) -> Option<&str> {
         .then(|| rest.trim_start_matches('/'))
 }
 
-fn named_host(link: &str) -> NamedHost<'_> {
+/// Whether the host of a link with a scheme is accepted, whatever the slashes before it.
+fn accepts_scheme(link: &str, scheme: &str, rest: &str) -> bool {
+    let after_slashes = rest.trim_start_matches('/');
     // Only inside `feed:`: `link` sends other web links elsewhere.
     if is_web(link) {
-        return NamedHost::Url(Cow::Borrowed(link));
+        return !is_globbed(after_slashes) && validate_url(link).is_ok();
     }
-    let Some((scheme, rest)) = link.split_once(':') else {
-        return NamedHost::Absent;
-    };
-    let is_scheme = scheme.starts_with(|c: char| c.is_ascii_alphabetic())
-        && scheme
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
-    if !is_scheme {
-        return NamedHost::Absent;
+    let slashes = rest.len() - after_slashes.len();
+    let is = |name: &&str| scheme.eq_ignore_ascii_case(name);
+    // `file:path` and `file:///path` are local; with two or more than three slashes it names
+    // a host. What `feed:` wraps is checked on its own.
+    if (is(&"file") && matches!(slashes, 0 | 1 | 3))
+        || (slashes < 2 && (is(&"feed") || HOSTLESS_SCHEMES.iter().any(is)))
+    {
+        return accepts_as_user(link);
     }
-    // URL parsers read a host after `ftp:` whatever the number of slashes.
-    let authority = if scheme.eq_ignore_ascii_case("ftp") {
-        Some(rest.trim_start_matches('/'))
-    } else {
-        rest.strip_prefix("//")
-    };
-    let Some(authority) = authority else {
-        return NamedHost::Absent;
-    };
+    // In `example.com:8080/x`, or with an empty port, what looks like a scheme is the host.
+    let port = first_segment(rest);
+    let scheme_is_host = slashes == 0
+        && !port.starts_with('+')
+        && (port.is_empty() || port.parse::<u16>().is_ok_and(|port| port != 0));
+    accepts_authority(if scheme_is_host { link } else { after_slashes })
+}
+
+/// A feed reader takes what `feed:` wraps for a URL, or for a host without a scheme.
+fn accepts_wrapped(link: &str) -> bool {
+    split_scheme(link).map_or_else(
+        || accepts_authority(link),
+        |(scheme, rest)| accepts_scheme(link, scheme, rest),
+    )
+}
+
+fn accepts_authority(authority: &str) -> bool {
     // ssh and git end the authority at `/` only, so an `@` after `#` or `?` moves their host.
     let to_slash = authority.split('/').next().unwrap_or_default();
-    if to_slash
-        .split_once(['#', '?'])
-        .is_some_and(|(_, tail)| tail.contains('@'))
+    if is_globbed(to_slash)
+        || to_slash
+            .split_once(['#', '?'])
+            .is_some_and(|(_, tail)| tail.contains('@'))
     {
-        return NamedHost::Ambiguous;
-    }
-    if to_slash.is_empty() || to_slash.starts_with(['?', '#']) {
-        return NamedHost::Absent;
+        return false;
     }
     // Not the path: every level of nested `feed:` would parse it again.
-    NamedHost::Url(Cow::Owned(format!("https://{to_slash}")))
+    to_slash.is_empty()
+        || to_slash.starts_with(['?', '#'])
+        || validate_url(&format!("https://{to_slash}")).is_ok()
+}
+
+/// curl reads `mailto:a@host/path` as `host` with the user `mailto`. A bare `mailto:a@host` is
+/// an ordinary address and is not read so.
+fn accepts_as_user(link: &str) -> bool {
+    let authority = first_segment(link);
+    if is_globbed(authority) {
+        return false;
+    }
+    let Some((_, host)) = authority.rsplit_once('@') else {
+        return true;
+    };
+    (authority.len() == link.len() && !host.contains(':'))
+        || !matches!(
+            validate_url(&format!("https://{authority}")),
+            Err(FetchError::BlockedAddress { .. })
+        )
+}
+
+/// Whether a link without a scheme stays clear of refused hosts when a client, such as curl,
+/// takes its first segment for one.
+fn accepts_reference(link: &str) -> bool {
+    let host = first_segment(link);
+    // git reads `x?@host:path` as a user and a host.
+    let moved_host = link
+        .split('/')
+        .next()
+        .and_then(|to_slash| to_slash.split_once(['?', '#']))
+        .and_then(|(_, tail)| tail.split_once('@'))
+        .is_some_and(|(_, after)| after.contains(':'));
+    if moved_host || is_globbed(host) {
+        return false;
+    }
+    if matches!(host, "" | "." | "..") {
+        return true;
+    }
+    match validate_url(&format!("https://{host}")) {
+        Ok(_) => true,
+        // ASSUMPTION: `2024/` or `0.9/` is a directory. It reads as an address in 0.0.0.0/8,
+        // of which only 0.0.0.0 leads anywhere.
+        Err(FetchError::BlockedAddress {
+            reason: SsrfRejection::ReservedIp {
+                ip: IpAddr::V4(ip), ..
+            },
+        }) => ip.octets()[0] == 0 && !ip.is_unspecified(),
+        Err(FetchError::BlockedAddress { .. }) => false,
+        // No relative path has a colon in its first segment, so this one is a broken host.
+        Err(_) => !host.contains(':'),
+    }
+}
+
+/// What a client may take for the host of a link without `//`.
+fn first_segment(link: &str) -> &str {
+    link.split(['/', '?', '#']).next().unwrap_or_default()
+}
+
+/// Whether curl would expand `{}` or `[]` before it reads the host that starts `authority`.
+/// The brackets of an IPv6 address are not such a pattern.
+fn is_globbed(authority: &str) -> bool {
+    let segment = first_segment(authority);
+    let ipv6 = segment.split_once('[').and_then(|(before, rest)| {
+        let (address, after) = rest.split_once(']')?;
+        address.parse::<Ipv6Addr>().ok().map(|_| [before, after])
+    });
+    ipv6.unwrap_or([segment, ""])
+        .iter()
+        .any(|part| part.contains(['{', '}', '[', ']']))
 }
 
 /// An http(s) link in the parser's own spelling, so that escaping it cannot move the host.
@@ -301,7 +382,10 @@ fn web_link(link: &str) -> Option<String> {
     let url = validate_url(link).ok()?;
     let printed = escape_link(url.as_str());
     let reread = validate_url(&printed).ok()?;
-    (reread.host_str() == url.host_str()).then_some(printed)
+    let globbed = printed
+        .split_once("//")
+        .is_some_and(|(_, authority)| is_globbed(authority));
+    (reread.host_str() == url.host_str() && !globbed).then_some(printed)
 }
 
 /// Percent-encodes what would end a quoted shell word or expand inside one, whitespace, and
@@ -512,11 +596,177 @@ mod tests {
     }
 
     #[test]
+    fn a_host_is_checked_whatever_the_slashes_after_the_scheme() {
+        for refused in [
+            "feed:127.0.0.1/x",
+            "feed:/127.0.0.1/x",
+            "feed:////127.0.0.1/x",
+            "feed:localhost/x",
+            "feed:localhost:80/x",
+            "FEED:%6c%6f%63%61%6c%68%6f%73%74/x",
+            "feed:ssh:127.0.0.1/x",
+            "feed:feed:2130706433/x",
+            "sftp:/127.0.0.1/x",
+            "sftp:127.0.0.1/x",
+            "ssh:127.0.0.1/x",
+            "git:/127.0.0.1/x",
+            "smb:/127.0.0.1/x",
+            "smb:////127.0.0.1/x",
+            "ssh:///localhost/x",
+            "file://127.0.0.1/share",
+            "file:////127.0.0.1/share",
+            "gopher:127.0.0.1/x",
+            "news:a@127.0.0.1/x",
+            "example.com:80@127.0.0.1/x",
+            "localhost:8080/x",
+            "ssh:0/x",
+            "ssh:2130706433/x",
+            "feed:printer.local:80/x",
+            "localhost:?q=1",
+            "localhost:#f",
+            "printer.local:",
+        ] {
+            assert_eq!(link(Some(refused)), None, "{refused:?}");
+        }
+        for kept in [
+            "mailto:a@example.com",
+            "MAILTO:a@localhost",
+            "tel:+15551234567",
+            "urn:uuid:1",
+            "tag:example.com,2026:1",
+            "magnet:?xt=urn:btih:abc",
+            "file:/etc/hosts",
+            "file:///127.0.0.1/x",
+            "feed:example.com/x",
+            "feed:/example.com:8080/x",
+            "news:comp.lang.rust",
+            "sip:a@example.com",
+            "callto:+15551234567",
+            "callto:+1",
+            "callto:+4412",
+            "skype:echo123?call",
+            "example.com:8080/x",
+        ] {
+            assert_eq!(link(Some(kept)).as_deref(), Some(kept), "{kept:?}");
+        }
+    }
+
+    #[test]
+    fn a_link_without_a_scheme_that_names_a_refused_host_is_dropped() {
+        for refused in [
+            "127.0.0.1/admin",
+            "127.0.0.1",
+            "localhost/x",
+            "LocalHost./x",
+            "printer.local?q=1",
+            "user@127.0.0.1/x",
+            "127.0.0.1:80/x",
+            "localhost:8080/x",
+            "[::1]/x",
+            "[::1]:80",
+            "::1/x",
+            "127.1/x",
+            "0x7f.0.0.1/x",
+            "0177.0.0.1/x",
+            "2130706433/x",
+            "0/x",
+            "10.0.0.1#f",
+            "169.254.169.254/latest",
+            "%31%32%37.0.0.1/x",
+            "１２７.0.0.1/x",
+        ] {
+            assert_eq!(link(Some(refused)), None, "{refused:?}");
+        }
+        for kept in [
+            "page.html",
+            "a/b",
+            "./a",
+            "../a",
+            "/localhost/x",
+            "?q=127.0.0.1",
+            "#localhost",
+            "2024/01/post.html",
+            "v1.2/notes",
+            "example.com/x",
+            "a@example.com",
+            "page.html?at=12:30",
+            "0.9/changes.html",
+            "0.9.1/notes.html",
+            "0.1/",
+        ] {
+            assert_eq!(link(Some(kept)).as_deref(), Some(kept), "{kept:?}");
+        }
+    }
+
+    #[test]
+    fn a_link_that_a_client_would_expand_before_its_host_is_dropped() {
+        for refused in [
+            "{127.0.0.1}:18080/admin",
+            "{example.com,127.0.0.1}/admin",
+            "example.com{/x,@127.0.0.1:18080/admin}",
+            "ht{t}p://127.0.0.1/admin",
+            "127.0.0.{1}/admin",
+            "127.0.0.[1-1]/admin",
+            "l{o}calhost/admin",
+            "[a-b]@example.com/x",
+            "http://{127.0.0.1}:18080/admin",
+            "http://127.0.0.{1}/admin",
+            "//{127.0.0.1}/admin",
+            "ftp://{127.0.0.1}/admin",
+            "news:127.0.0.{1}/admin",
+            "mailto:a@{127.0.0.1}/admin",
+            "feed:http://127.0.0.{1}/admin",
+            "feed:{127.0.0.1}/admin",
+        ] {
+            assert_eq!(link(Some(refused)), None, "{refused:?}");
+        }
+        for kept in [
+            "http://[2606:4700::1111]:8080/x",
+            "//[2606:4700::1111]/x",
+            "ssh://user@[2606:4700::1111]/x",
+            "[2606:4700::1111]/x",
+            "example.com/{id}[0]",
+            "page?ids[]=1",
+        ] {
+            assert!(link(Some(kept)).is_some(), "{kept:?}");
+        }
+    }
+
+    #[test]
+    fn a_user_before_a_refused_host_is_seen_through_a_scheme() {
+        for refused in [
+            "mailto:a@127.0.0.1:18080/admin",
+            "mailto:a@127.0.0.1/admin",
+            "mailto:a@localhost:25",
+            "tel:1@127.0.0.1/admin",
+            "magnet:a@127.0.0.1/admin",
+            "file:a@127.0.0.1/admin",
+            "x?@127.0.0.1:repo",
+            "x#@127.0.0.1:repo",
+        ] {
+            assert_eq!(link(Some(refused)), None, "{refused:?}");
+        }
+        for kept in [
+            "mailto:a@localhost",
+            "mailto:a@example.com?subject=x",
+            "page?email=a@example.com",
+        ] {
+            assert_eq!(link(Some(kept)).as_deref(), Some(kept), "{kept:?}");
+        }
+    }
+
+    #[test]
     fn the_host_is_found_under_any_depth_of_feed_wrappers() {
         let wrapped = |url: &str| format!("{}{url}", "feed://".repeat(250));
         assert_eq!(link(Some(&wrapped("ssh://127.0.0.1/x"))), None);
         let public = wrapped("ssh://example.com/x");
         assert_eq!(link(Some(&public)), Some(public.clone()));
+    }
+
+    #[test]
+    fn a_link_over_the_cap_is_dropped_before_its_wrappers_are_walked() {
+        // Walked first, this takes time quadratic in the length and the test does not finish.
+        assert_eq!(link(Some(&"feed:".repeat(200_000))), None);
     }
 
     #[test]
