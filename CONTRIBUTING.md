@@ -236,6 +236,8 @@ cd formal/Extracted && lake exe cache get    # about 7 GB of Mathlib
 scripts/check-axioms.sh
 ```
 
+The L3 check trusts its downloads: it replays the exported proofs through the kernel, but loads their imports, Mathlib from the public cache among them, as compiled `.olean` files. A corrupted or poisoned cache could make the L3 result wrong. Shipped code is not affected, and the L2 proofs do not use Mathlib.
+
 ## Fuzzing
 
 The `fuzz/` crate holds [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) targets. It is outside the workspace and needs a nightly toolchain:

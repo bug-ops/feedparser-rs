@@ -46,6 +46,10 @@ mockito.workspace = true
 proptest.workspace = true
 flate2.workspace = true
 
+# Thread CPU time for the linear-time tests; Windows measures wall clock.
+[target.'cfg(unix)'.dev-dependencies]
+rustix = { workspace = true, features = ["time"] }
+
 [[bench]]
 name = "date"
 harness = false

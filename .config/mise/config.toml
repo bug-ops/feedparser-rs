@@ -124,8 +124,11 @@ description = "nextest, excluding the Python crate (CI: Test Rust)"
 run = "cargo nextest run --all-features --no-fail-fast --workspace --exclude feedparser-rs-py"
 
 [tasks."test:doc"]
-description = "Rust doctests, excluding the Python crate (CI: Test Rust)"
-run = "cargo test --doc --all-features --workspace --exclude feedparser-rs-py"
+description = "Rust doctests, excluding the Python crate, and the core crate without default features (CI: Test Rust)"
+run = [
+  "cargo test --doc --all-features --workspace --exclude feedparser-rs-py",
+  "cargo test --doc -p feedparser-rs --no-default-features",
+]
 
 [tasks."coverage:rust"]
 description = "Rust coverage as lcov.info, needs the llvm-tools component (CI: Rust Code Coverage)"

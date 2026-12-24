@@ -1,36 +1,24 @@
 //! #700, #701: prolog recovery and the namespace check take linear time on hostile input.
 
+#[path = "common/linear.rs"]
+mod linear;
+
 use std::fmt::Write as _;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use feedparser_rs::{detect_format, parse};
+use linear::Growth;
 
-const SCALE: usize = 4;
-const MAX_RATIO: u32 = 6;
-/// Below this, timer noise on a loaded machine decides the ratio. The quadratic scans
-/// these tests guard against took seconds at the larger size.
-const NOISE_FLOOR: Duration = Duration::from_millis(750);
-
-fn fastest(input: &str, run: fn(&str)) -> Duration {
-    (0..3)
-        .map(|_| {
-            let start = Instant::now();
-            run(input);
-            start.elapsed()
-        })
-        .min()
-        .unwrap_or_default()
-}
+const GROWTH: Growth = Growth {
+    scale: 4,
+    max_ratio: 6,
+    // Below this, timer noise on a loaded machine decides the ratio. The quadratic scans these
+    // tests guard against took seconds at the larger size.
+    noise_floor: Duration::from_millis(750),
+};
 
 fn assert_linear(build: impl Fn(usize) -> String, n: usize, run: fn(&str)) {
-    let small = fastest(&build(n), run);
-    let big = fastest(&build(n * SCALE), run);
-    let allowed = (small * MAX_RATIO).max(NOISE_FLOOR);
-    assert!(
-        big <= allowed,
-        "n={n}: {small:?}, n={}: {big:?}, allowed {allowed:?}",
-        n * SCALE
-    );
+    linear::assert_linear(&GROWTH, build, n, run);
 }
 
 fn detect(input: &str) {

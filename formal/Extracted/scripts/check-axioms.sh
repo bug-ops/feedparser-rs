@@ -8,6 +8,9 @@
 # Before anything is sealed, `verify` checks the approval of the L2 and L3 statements itself.
 # Run scripts/fetch-tools.sh and `lake exe cache get` first. Adapted from check-axioms.sh of
 # bug-ops/pjs.
+# Trust assumption: `verify` replays the exported proofs, not their imports. Those are loaded as
+# compiled .olean files, among them Mathlib from the public cache of `lake exe cache get`, so a
+# corrupted or poisoned cache could make the L3 verdict wrong. The L2 proofs do not use Mathlib.
 # Usage: check-axioms.sh [build --export-out FILE | verify --export FILE [--base REF]]
 # Exit codes: 0 passed, 1 failed, 2 usage.
 set -euo pipefail
