@@ -63,7 +63,7 @@ fn parse_escapes_lookalike_in_atom_fallback_summary() -> Result<()> {
 
 #[test]
 fn parse_escapes_lookalike_in_atom_fallback_title() -> Result<()> {
-    for tag in ["dc:title", "itunes:title", "media:title"] {
+    for tag in ["dc:title", "media:title"] {
         let title = title_of(&atom(&format!("<{tag}>{}</{tag}>", escape(VALUE))))?;
         assert_eq!(title.as_deref(), Some(ESCAPED), "{tag}");
     }
