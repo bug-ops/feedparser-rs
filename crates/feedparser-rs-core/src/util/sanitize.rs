@@ -434,6 +434,15 @@ pub fn sanitize_feed(feed: &mut ParsedFeed, limits: &ParserLimits) {
     sanitize_parsed_feed(feed, limits, UrlResolution::Keep);
 }
 
+/// Block elements that [`sanitize_feed`] removes and [`sanitize_feed_keeping_blocks`] leaves.
+pub const UNWRAPPED_BLOCKS: &[&str] = &[];
+
+/// [`sanitize_feed`] that leaves the [`UNWRAPPED_BLOCKS`] in place, for text extraction.
+pub fn sanitize_feed_keeping_blocks(feed: &mut ParsedFeed, limits: &ParserLimits) {
+    // Stub for the #804 acceptance tests.
+    sanitize_feed(feed, limits);
+}
+
 /// [`sanitize_feed`] as parsing runs it, with a say on relative URLs inside HTML.
 pub(crate) fn sanitize_parsed_feed(
     feed: &mut ParsedFeed,
