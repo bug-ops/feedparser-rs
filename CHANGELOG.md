@@ -25,7 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Feed-level `media:keywords` are added to `feed.tags` (#726, #746)
 - Dates in basic ISO 8601 (`20210906`), ordinal (`2021-249`) and `Sept` forms are parsed (#705, #767)
 - `Source.base`, the base URL in effect for an Atom source (#768, #786)
-- `util::sanitize::sanitize_feed_keeping_blocks` and `UNWRAPPED_BLOCKS` (#804)
+- `util::sanitize::sanitize_feed_keeping_blocks` and `UNWRAPPED_BLOCKS` (#804, #819)
 
 ### Changed
 
@@ -73,9 +73,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The URL scheme pass takes every nested result type apart, so a new field must be classified to compile (#722, #798)
 - **Breaking**: `fprs` also prints `null` for a link with no scheme or no `//` that names such a host, for `{}` or `[]` where a client reads the host, and for a first segment with a colon that is not a valid host and port (#800)
 - **Breaking**: URL fields of the result types are `Option<Url>`; `Url::new`, `From` and deserialization blank unacceptable schemes, and `FromAttributes for Link` returns `None` for a rejected `href` (#797, #807)
-- Ordinary markup with a few `&` or non-breaking spaces is no longer parsed twice when sanitized (#720)
-- `fprs show` hides block content inside an unclosed `svg` or `math`, matching the sanitizer (#804)
-- `fprs` generated entry ids change where a block tag is part of the hashed title or body (#804)
+- Ordinary markup with a few `&` or non-breaking spaces is no longer parsed twice when sanitized (#720, #819)
+- `fprs show` hides block content inside an unclosed `svg` or `math`, matching the sanitizer (#804, #819)
+- `fprs` generated entry ids change where a block tag is part of the hashed title or body (#804, #819)
 
 ### Fixed
 
@@ -128,13 +128,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `fprs` keeps word boundaries at removed blocks in more shapes (#792, #807)
 - Examples print `bozo` and run from any directory; the example tests reject stale binaries (#790, #791, #793, #807)
 - The pull request labeler runs on `pull_request` (#795, #807)
-- A blank or rejected URL no longer replaces a good one (#801)
-- RSS channel URLs that precede `<link>` are resolved against it (#803)
-- An inner `xml:base` applies in values whose type the feed does not declare (#802)
-- `fprs show` takes word boundaries from the parsed tree (#804)
-- Dependabot auto-merge starts again; GitHub Actions updates are merged by hand (#806)
-- `CI Success` no longer passes when change detection fails (#806)
-- Broken rustdoc links without default features (#799)
+- A blank or rejected URL no longer replaces a good one (#801, #819)
+- RSS channel URLs that precede `<link>` are resolved against it (#803, #819)
+- An inner `xml:base` applies in values whose type the feed does not declare (#802, #819)
+- `fprs show` takes word boundaries from the parsed tree (#804, #819)
+- Dependabot auto-merge starts again; GitHub Actions updates are merged by hand (#806, #819)
+- `CI Success` no longer passes when change detection fails (#806, #819)
+- Broken rustdoc links without default features (#799, #819)
 
 ### Security
 
