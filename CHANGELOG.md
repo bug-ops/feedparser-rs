@@ -71,6 +71,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking**: `fprs` ids of entries without a source id can change once for values with block elements, relative links or markup lookalikes (#778, #784, #794)
 - The URL scheme pass takes every nested result type apart, so a new field must be classified to compile (#722, #798)
 - **Breaking**: `fprs` also prints `null` for a link with no scheme or no `//` that names such a host, for `{}` or `[]` where a client reads the host, and for a first segment with a colon that is not a valid host and port (#800)
+- **Breaking**: URL fields of the result types are `Option<Url>`; `Url::new`, `From` and deserialization blank unacceptable schemes (#797)
 
 ### Fixed
 
@@ -116,6 +117,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Python: a copied link, person or enclosure shares `json_extensions` in either access order (#781, #794)
 - The `parse_file` and `parse_url` examples read their argument (#780, #794)
 - CI: the remaining test time bounds measure thread CPU time (#783, #794)
+- Text after MathML or SVG element names such as `<set>` is no longer dropped by the sanitizer (#787)
+- `xml:base` inside XHTML values applies to the links below it (#788)
+- A rejected `itunes:image` URL no longer replaces a stored good image (#796)
+- RSS items before the channel `<link>` resolve their relative links (#789)
+- `fprs` keeps word boundaries at removed blocks in more shapes (#792)
+- Examples print `bozo` and run from any directory; the example tests reject stale binaries (#790, #791, #793)
+- The pull request labeler runs on `pull_request` (#795)
 
 ### Security
 
