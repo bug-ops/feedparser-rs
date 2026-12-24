@@ -53,6 +53,11 @@ related:
 - [x] T017: Check every commit, pin the head commit on merge, disable auto-merge on a push by another actor (FR-008)
 - [ ] T018: Observe both auto-merge jobs running on a Dependabot pull request (FR-008)
 
+## Labeler trigger
+
+- [x] T019: Run the labeler on `pull_request`, for this repository's branches only (FR-015) (#795)
+- [ ] T020: Observe the labeler labelling a same-repository pull request and skipping a fork one (FR-015)
+
 ## See Also
 
 - [[MOC-specs]]

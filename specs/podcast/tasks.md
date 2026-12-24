@@ -41,6 +41,10 @@ related:
 - [x] T019: `itunes:keywords` as tags (FR-014) (#706)
 - [x] T020: Ignore non-finite podcast numbers (FR-015) (#707)
 
+## Rejected images
+
+- [x] T021: Keep a good image over a rejected `itunes:image` (FR-016) (#796)
+
 ## See Also
 
 - [[MOC-specs]]

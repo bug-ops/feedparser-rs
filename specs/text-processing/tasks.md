@@ -65,6 +65,11 @@ related:
 - [x] T023: Record the type origin per `TextConstruct`; a closed `<...>` with `=` is markup only in the shape of a tag (FR-012) (#778)
 - [x] T024: Base per HTML value and `xml:base` of the XHTML wrapper `<div>` (FR-005) (#779)
 
+## Inner and late bases
+
+- [x] T025: Apply `xml:base` inside XHTML values (FR-005) (#788)
+- [x] T026: Resolve RSS items that precede the channel `<link>` (FR-005) (#789)
+
 ## See Also
 
 - [[MOC-specs]]

@@ -543,8 +543,17 @@ channel-less document are extracted.
 ### FR-034
 
 WHEN the `parse_file` or `parse_url` example gets a first argument THE SYSTEM SHALL parse only that
-file or URL and exit non-zero on failure (#780). Without one the demo runs; `parse_file` resolves its
-fixtures from `CARGO_MANIFEST_DIR`.
+file or URL and exit non-zero on failure (#780). Without one the demo runs. The `parse_file`,
+`error_handling` and `podcast_feed` examples resolve their fixtures from `CARGO_MANIFEST_DIR`, so
+they run from any directory (#790), and `parse_url` prints `bozo` and its reason when set (#791).
+
+**Priority**: should
+
+### FR-035
+
+WHEN `test_780_examples` or `acceptance_790_examples` runs an example binary that is missing, or
+older than a source listed in its dep-info (or such a source is gone, or the dep-info is empty), THE
+SYSTEM SHALL fail with the command that builds it instead of running it (#793).
 
 **Priority**: should
 
@@ -585,7 +594,8 @@ that they vectorize, with the same results as a character-by-character scan (#74
 | `FeedMeta` | Feed-level metadata | titles with `*_detail`, links, people, dates with `*_str`, tags, image/icon/logo, RSS channel extras, namespace data |
 | `Entry` | One item | `id`, texts, `content`, links, enclosures, `image`, dates with `*_str`, people, tags, `source`, namespace data |
 | `FeedVersion` | Closed enum of dialects, including `Rss093`, `Rss094` and `RssUnknown` (`rss`) | see FR-002 and [[json-feed/spec]] FR-009 |
-| `Url`, `MimeType`, `Email` | String newtypes without validation | |
+| `Url` | String newtype holding a URL with an acceptable scheme, a relative reference or `""` | [[safety/spec]] FR-009; only the scheme is checked, not SSRF protection |
+| `MimeType`, `Email` | String newtypes without validation | |
 
 Dates are `jiff::Timestamp` (UTC).
 
@@ -623,7 +633,7 @@ Dates are `jiff::Timestamp` (UTC).
 |----|--------|--------|
 | SC-001 | Workspace tests and doctests | pass |
 | SC-002 | Well-formed fixtures in `tests/fixtures/` | `bozo=false` |
-| SC-003 | `test_acceptance_detection_decoding.rs`, `test_self_closing_elements.rs`, `test_channel_image_and_keywords.rs`, `test_acceptance_inheritance_bounds.rs`, `test_entity_lang_empty_elements.rs`, `test_nested_text_and_empty_values.rs`, `test_empty_elements_and_xhtml_wrapper.rs`, `test_639_empty_elements.rs`, `test_641_mismatched_end_tags.rs`, `test_642_rss10_channel_qnames.rs`, `test_662_bare_ampersand.rs`, `test_663_resync_recovery.rs`, `test_609_entity_reason.rs`, `test_621_prose_markup.rs`, `test_668_unclosed_in_item.rs`, `test_669_broken_markup_split.rs`, `test_670_rss10_item_names.rs`, `test_671_partial_item.rs`, `test_673_bare_ampersand_attribute.rs`, `test_680_atom_attribute_unescape.rs`, `test_682_atom_attributes.rs`, `test_recovery_edges.rs`, `test_recovery_review.rs`, `test_685_truncated_recovery.rs`, `test_687_local_item_prefix.rs`, `test_696_atom_in_rss.rs`, `test_698_rss_authors.rs`, `test_700_damaged_prolog.rs`, `test_700_701_scan_linear.rs`, `test_701_well_formedness.rs`, `test_702_items_after_container.rs`, `test_702_stray_container_end.rs`, `test_703_guid_link.rs`, `test_717_prefixed_atom.rs`, `test_718_rss_root_items.rs`, `test_719_resync_past_unclosed_elements.rs`, `test_channelless_rss_and_misspelled_atom.rs`, `test_686_recovery_past_depth_limit.rs`, `test_780_examples.rs`, `test_785_shared_image.rs`, `test_785_holdout.rs` | pass |
+| SC-003 | `test_acceptance_detection_decoding.rs`, `test_self_closing_elements.rs`, `test_channel_image_and_keywords.rs`, `test_acceptance_inheritance_bounds.rs`, `test_entity_lang_empty_elements.rs`, `test_nested_text_and_empty_values.rs`, `test_empty_elements_and_xhtml_wrapper.rs`, `test_639_empty_elements.rs`, `test_641_mismatched_end_tags.rs`, `test_642_rss10_channel_qnames.rs`, `test_662_bare_ampersand.rs`, `test_663_resync_recovery.rs`, `test_609_entity_reason.rs`, `test_621_prose_markup.rs`, `test_668_unclosed_in_item.rs`, `test_669_broken_markup_split.rs`, `test_670_rss10_item_names.rs`, `test_671_partial_item.rs`, `test_673_bare_ampersand_attribute.rs`, `test_680_atom_attribute_unescape.rs`, `test_682_atom_attributes.rs`, `test_recovery_edges.rs`, `test_recovery_review.rs`, `test_685_truncated_recovery.rs`, `test_687_local_item_prefix.rs`, `test_696_atom_in_rss.rs`, `test_698_rss_authors.rs`, `test_700_damaged_prolog.rs`, `test_700_701_scan_linear.rs`, `test_701_well_formedness.rs`, `test_702_items_after_container.rs`, `test_702_stray_container_end.rs`, `test_703_guid_link.rs`, `test_717_prefixed_atom.rs`, `test_718_rss_root_items.rs`, `test_719_resync_past_unclosed_elements.rs`, `test_channelless_rss_and_misspelled_atom.rs`, `test_686_recovery_past_depth_limit.rs`, `test_780_examples.rs`, `test_785_shared_image.rs`, `test_785_holdout.rs`, `acceptance_790_examples.rs` | pass |
 
 ## 8. Agent Boundaries
 
@@ -641,10 +651,11 @@ Dates are `jiff::Timestamp` (UTC).
 - Empty elements outside the FR-019 list may still overwrite values or block fallbacks.
 - Past the record cap of FR-023 recovery stops, and a closed item beyond the depth limit can again
   cost earlier ones; `bozo` is set. This is a deliberate memory bound.
-- The `error_handling` and `podcast_feed` examples find their fixtures only from the crate directory
-  (#790), and `parse_url` does not print `bozo` (#791).
-- `test_780_examples` runs the example binaries as last built, so under a test filter they can be
-  missing or stale (#793).
+- A repeated single-valued URL field with a rejected scheme (RSS `docs`, `comments`,
+  `wfw:commentRss`, image and `textInput` URLs; Atom `icon`, `logo`, generator `uri`) replaces an
+  earlier good value with `""` (#801).
+- RSS channel URL fields before the channel `<link>` stay relative (#803).
+- Some conditions of Atom feed and entry link selection are not pinned by a test (#805).
 
 ## See Also
 

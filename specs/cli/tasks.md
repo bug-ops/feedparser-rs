@@ -189,6 +189,18 @@ graph TD
 **Files**: src/output.rs, README.md
 **Complexity**: medium
 
+### T015: Rename block tags only where the parser reads them
+
+**Spec reference**: [[cli/spec]] FR-010
+**Acceptance criteria**:
+- [x] Raw-text openers in comments, `script`, `style` and attributes no longer stop the renaming
+- [x] A stray renamed end tag does not close a real `div`; `svg` and `math` content stays hidden
+- [x] A missing raw text end tag is searched for once (#792)
+
+**Dependencies**: T013
+**Files**: `crates/feedparser-rs-cli/src/text.rs`
+**Complexity**: medium
+
 ## See Also
 
 - [[MOC-specs]]

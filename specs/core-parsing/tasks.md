@@ -107,6 +107,11 @@ related:
 - [x] T065: `parse_file` and `parse_url` examples parse their argument (FR-034) (#780)
 - [x] T066: One channel `<image>` reader for RSS 1.0 and 2.0 (FR-007) (#785)
 
+## Examples
+
+- [x] T067: Examples run from any directory and `parse_url` prints `bozo` (FR-034) (#790, #791)
+- [x] T068: Example tests reject missing or stale binaries (FR-035) (#793)
+
 ## See Also
 
 - [[MOC-specs]]

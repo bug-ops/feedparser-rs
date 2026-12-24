@@ -238,9 +238,17 @@ THE SYSTEM SHALL emit text as follows:
   figcaption figure footer form header hgroup legend main menu nav search section summary`) are
   renamed to `div` before sanitizing (FR-003), in the feed title, entry title and summary with their
   details, and content, so they separate words too (#784). Values typed plain are skipped, a value is
-  touched only if it holds `</` followed by a letter (so lookalikes such as `List<Address>` stay), and
-  tags between an opener of `iframe noembed noframes noscript plaintext textarea title xmp` and its
-  end tag stay as written, since their content is shown as text.
+  touched only if it holds `</` followed by a letter (so lookalikes such as `List<Address>` stay).
+- Only tags that the HTML parser reads as HTML tags are renamed (#792). Comments, declarations,
+  attribute values and the content of `iframe noembed noframes noscript plaintext script style
+  textarea title xmp` stay as written, and a construct without an end leaves the rest unrenamed. An
+  end tag is renamed only while a renamed start tag of the same name is open.
+- Nothing is renamed in `svg` or `math`: from a start tag that is not self-closed and has a later
+  end tag, to that end tag, or to `</p>`, `</br>`, a start tag that leaves foreign content or a
+  `font` with `color`, `face` or `size`. These do not leave it while `desc`, `foreignObject` or
+  `title` (in `svg`), or `annotation-xml`, `mi`, `mn`, `mo`, `ms` or `mtext` (in `math`), is open.
+  After an unended `svg` or `math` blocks are renamed, and a `style` or `script` that is self-closed
+  or has no end tag does not stop the renaming.
 - Runs of blank lines collapse to one. Titles are a single line.
 - C0 and C1 control characters (except newline and tab) are removed from the feed and server
   strings, as are invisible characters: bidirectional controls, tag characters, zero-width and
@@ -428,7 +436,8 @@ and caps are in FR-005, FR-008, FR-009 and FR-012.
 - SC-003: the default `fetch` of each feed measured in #759 is under 10 KB.
 - SC-004: every id printed by `fetch` is found by `show` on unchanged input.
 - SC-005: `acceptance_cli_text_links.rs` and `acceptance_cli_text_links_holdout.rs` pass, as do `acceptance_cli_block_words.rs` and
-  `acceptance_cli_block_words_holdout.rs`; the exit 1
+  `acceptance_cli_block_words_holdout.rs`, `acceptance_cli_792.rs` and
+  `acceptance_cli_792_holdout.rs`; the exit 1
   of a failed write is tested on Linux only (`/dev/full`), the `timeout` code by a unit test (#774).
 
 ## 8. Agent Boundaries
@@ -451,17 +460,21 @@ and caps are in FR-005, FR-008, FR-009 and FR-012.
 - [NEEDS CLARIFICATION: which targets the later prebuilt archives cover.]
 - Skill distribution: the repository file only for now; other channels (`npx skills add`, a plugin)
   stay open.
-- Known limits of the block renaming (FR-010), all rare and without safety effect (#792):
-  - words still join in a value without any end tag (`a<section>b<br>c`), and after a raw-text opener
-    that is no real element and has no end tag, in a comment, `script` or attribute
-    (`<!-- <title> --><section>a</section><section>b</section>` gives `ab`);
-  - `<section class="x">a<section class="y">b` gives `ab`, and `<br>intro<center>body` gives
-    `introbody`;
-  - a stray renamed end tag can close a real `div`: in `<button>w0<div></article>w1</button>w2`,
-    `w1` and `w2` join;
-  - a renamed tag inside `svg` ends it, so text dropped before is shown (still sanitized);
+- Known limits of the block renaming (FR-010), all without safety effect (#804):
+  - words still join in a value without any end tag (`a<section>b<br>c`,
+    `<section class="x">a<section class="y">b`, `<br>intro<center>body`);
   - unclosed inner blocks add up once all are `div`: `<article><section>w</article>` repeated 101
-    times exceeds the nesting limit, and the value is shown escaped, with its tags.
+    times exceeds the nesting limit, and the value is shown escaped, with its tags;
+  - a stray end tag of the same name as an open block is renamed and can close a real `div`;
+  - an end tag other than `</p>` and `</br>` that closes an HTML element around `svg` or `math` is
+    not followed, so blocks after it stay unrenamed up to `</svg>`
+    (`<div><svg></div><section>a</section><section>b</section></svg>` gives `ab`);
+  - `</plaintext>` is read as ending `plaintext`, so a block tag after it is renamed although it is
+    shown as text;
+  - `<article>a<svg><style></article> tail</style>` shows only `a`: the `style` content is skipped
+    as raw text, so `</article>` is not renamed.
+- Some conditions of the renaming are not pinned by a test, and its time bounds use the wall clock
+  (#805).
 
 ## See Also
 
