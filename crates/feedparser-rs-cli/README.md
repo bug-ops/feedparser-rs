@@ -33,7 +33,7 @@ Every run writes one JSON document of at most 64 KiB to stdout; `--help` and `--
 
 `fetch` returns `title`, `link`, `bozo`, `bozo_exception`, `status`, `href`, `etag`, `modified`, `not_modified`, `total_entries`, `truncated` and `entries` (`id`, `title`, `link`, `published`). `show` returns `id`, `title`, `link`, `published`, `bozo`, `text`, `total_chars` and `truncated`.
 
-An `http`, `https` or `//host` link is printed in its normalized form. `link` and `href` are `null` when there is no value, when the printed form is over 2048 bytes (percent-encoding lengthens non-ASCII links), when such a web link is invalid or names a local, private or reserved host, and when any other link holds a backslash.
+An `http`, `https` or `//host` link is printed in its normalized form, any other link as written, with the characters that would leave a quoted shell word percent-encoded. `link` and `href` are `null` when there is no value, when the printed form is over 2048 bytes (percent-encoding lengthens non-ASCII links), when a web link is invalid, when a `scheme://host` or `ftp:` link, on its own or wrapped in `feed:`, names an invalid, local, private or reserved host, when such a link of another scheme than `http(s)` has an `@` after `#` or `?` ahead of the first `/`, and when a link without `http`, `https` or a leading `//` holds a backslash.
 
 A failure is `{"ok": false, "error": {"code", "message", "status"}}`:
 

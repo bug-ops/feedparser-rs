@@ -118,7 +118,9 @@ impl CliError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use feedparser_rs::FeedHttpClient;
     use feedparser_rs::http::{HeaderField, HttpStatus, validate_url};
+    use std::time::Duration;
 
     fn expect(error: FetchError, code: ErrorCode, exit: u8) {
         let error = CliError::from(FeedError::Fetch(error));
@@ -157,6 +159,17 @@ mod tests {
         // `.invalid` never resolves (RFC 2606), so this needs no network.
         let error = feedparser_rs::parse_url("http://feed.invalid/", None, None, None).unwrap_err();
         assert_eq!(CliError::from(error).code(), ErrorCode::Transport);
+    }
+
+    #[test]
+    fn a_timed_out_request_is_a_timeout_error() {
+        // A zero timeout expires before the name is looked up, so this needs no network.
+        let client = FeedHttpClient::new().unwrap().with_timeout(Duration::ZERO);
+        let error = client
+            .get("http://feed.invalid/", None, None, None)
+            .err()
+            .unwrap();
+        assert_eq!(CliError::from(error).code(), ErrorCode::Timeout);
     }
 
     #[test]
