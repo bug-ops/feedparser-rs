@@ -5,6 +5,7 @@
 
 use super::base_url::BaseUrlContext;
 use super::html_cost::{UrlBudget, within_serializer_budget};
+use super::tag_bounds::within_tag_bounds;
 use crate::ParserLimits;
 use crate::types::{
     Content, Entry, EntryField, FeedField, FeedMeta, MimeType, ParsedFeed, TextConstruct, TextType,
@@ -111,10 +112,11 @@ static TEXT_ONLY_BUILDER: LazyLock<Builder<'static>> = LazyLock::new(|| {
 /// This function uses ammonia to clean HTML content, allowing only safe tags
 /// and attributes. It's designed to match feedparser's sanitization behavior.
 ///
-/// Input that is nested deeper than [`ParserLimits::max_html_nesting_depth`], that leaves too
-/// many formatting elements open, or whose sanitized form would not stay proportional to it in
-/// size and time is not parsed as markup: it is returned as escaped text, with its character
-/// references decoded once.
+/// Input that is nested deeper than [`ParserLimits::max_html_nesting_depth`], that holds a tag
+/// with more than 1024 attributes or more than 16 `<html>` start tags, that leaves too many
+/// formatting elements, attributes on them or long attribute names open, or whose sanitized
+/// form would not stay proportional to it in size and time is not parsed as markup: it is
+/// returned as escaped text, with its character references decoded once.
 ///
 /// # Arguments
 ///
@@ -634,7 +636,7 @@ impl Sanitizer {
 }
 
 /// Sanitize HTML, falling back to plain-text escaping when the input is nested
-/// deeper than `max_depth` or too costly to serialize.
+/// deeper than `max_depth`, past the tag bounds or too costly to serialize.
 ///
 /// Ammonia's HTML5 tree builder exhibits quadratic-time behavior on
 /// pathologically deep tag nesting within a single text field (verified:
@@ -648,7 +650,10 @@ fn sanitize_html_bounded(input: &str, max_depth: usize) -> String {
 }
 
 fn clean_bounded(builder: &Builder<'_>, input: &str, max_depth: usize) -> String {
-    if html_nesting_exceeds(input, max_depth) || !within_serializer_budget(input) {
+    if html_nesting_exceeds(input, max_depth)
+        || !within_tag_bounds(input)
+        || !within_serializer_budget(input)
+    {
         escape_html_plain(&decode_entities(input))
     } else {
         builder.clean(input).to_string()

@@ -177,6 +177,18 @@ graph TD
 **Files**: `crates/feedparser-rs-cli/src/source.rs`, `src/text.rs`
 **Complexity**: low
 
+### T014: Host check of links with no scheme or no `//`
+
+**Spec reference**: [[cli/spec]] FR-016
+**Acceptance criteria**:
+- [x] Refused hosts are dropped whatever the number of slashes, and without a scheme
+- [x] `{}` and `[]` where a client reads the host are dropped; IPv6 brackets are kept
+- [x] A bare `mailto:user@host` is kept; the length cap precedes the `feed:` walk
+
+**Dependencies**: T011
+**Files**: src/output.rs, README.md
+**Complexity**: medium
+
 ## See Also
 
 - [[MOC-specs]]
