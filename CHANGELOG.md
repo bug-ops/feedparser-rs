@@ -69,6 +69,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking** (Python): `dict(image)`, `items()` and `values()` hold `Link` objects under `links`, so they are not directly JSON serializable (#782, #794)
 - **Breaking**: RSS results serialized before this change load with declared types, so `sanitize_feed` strips lookalikes in them (#778, #794)
 - **Breaking**: `fprs` ids of entries without a source id can change once for values with block elements, relative links or markup lookalikes (#778, #784, #794)
+- The URL scheme pass takes every nested result type apart, so a new field must be classified to compile (#722)
 
 ### Fixed
 

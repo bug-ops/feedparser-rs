@@ -32,7 +32,7 @@ the code wins and the discrepancy is recorded in the spec.
 | XML namespace extensions | [[namespaces/spec\|spec]] | [[namespaces/plan\|plan]] | [[namespaces/tasks\|tasks]] | none |
 | iTunes and Podcast 2.0 | [[podcast/spec\|spec]] | [[podcast/plan\|plan]] | [[podcast/tasks\|tasks]] | none |
 | Encoding, dates, text and URL resolution | [[text-processing/spec\|spec]] | [[text-processing/plan\|plan]] | [[text-processing/tasks\|tasks]] | #788, #789 |
-| HTML sanitization, parser limits, URL safety | [[safety/spec\|spec]] | [[safety/plan\|plan]] | [[safety/tasks\|tasks]] | #720, #721, #722, #787 |
+| HTML sanitization, parser limits, URL safety | [[safety/spec\|spec]] | [[safety/plan\|plan]] | [[safety/tasks\|tasks]] | #720, #721, #787, #797 |
 | HTTP fetching | [[http-fetching/spec\|spec]] | [[http-fetching/plan\|plan]] | [[http-fetching/tasks\|tasks]] | #692 |
 | Python bindings | [[python-bindings/spec\|spec]] | [[python-bindings/plan\|plan]] | [[python-bindings/tasks\|tasks]] | none |
 | Node.js bindings | [[node-bindings/spec\|spec]] | [[node-bindings/plan\|plan]] | [[node-bindings/tasks\|tasks]] | none |

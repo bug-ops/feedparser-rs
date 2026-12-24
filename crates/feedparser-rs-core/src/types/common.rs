@@ -33,7 +33,8 @@ pub type SmallString = CompactString;
 /// `From` impls and deserialization accept any string with any scheme, so the type alone is no
 /// proof that a value is safe to render.
 ///
-/// The `parse*` functions scrub their results before returning them: a URL whose scheme is not
+/// [`parse`](crate::parse), its variants (`parse_with_*`, `parse_str_with_options`) and the
+/// `parse_url*` functions scrub their results before returning them: a URL whose scheme is not
 /// on the allow-list (`javascript:`, `data:` and the like) is blanked. A value that the caller
 /// builds or deserializes is not checked.
 ///

@@ -2,8 +2,9 @@
 //!
 //! A feed is untrusted input, so a `javascript:` or `data:` value must not reach a consumer
 //! that renders it as a link. [`scrub_feed_urls`] is the single enforcement point and takes
-//! every result struct apart without `..`, nested ones that hold no URL included, so a new
-//! field has to be classified to compile.
+//! every result struct apart without `..`, nested ones with no link-valued field included, so a
+//! new field has to be classified to compile. A field that holds a result struct is bound by
+//! name, never `_`. `scheme` and `srs_name` are identifiers, not links.
 
 use crate::namespace::georss::GeoLocation;
 use crate::namespace::syndication::SyndicationMeta;
@@ -548,7 +549,7 @@ fn podcast_meta(podcast: &mut PodcastMeta) {
     update_frequency.iter().for_each(inert_frequency);
 }
 
-// `inert_*`: types with no URL, taken apart so that a new field has to be classified.
+// `inert_*`: types with no link-valued field, taken apart so that a new field has to be classified.
 const fn inert_chat(chat: &PodcastChat) {
     let PodcastChat {
         server: _,

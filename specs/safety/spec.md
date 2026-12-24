@@ -165,9 +165,19 @@ also with `sanitize_html=false` and under `permissive()`, with no opt-out (#683)
   are blanked.
 - A link or enclosure whose URL is blanked is not stored as `link`, in `links` or in
   `enclosures`, so it cannot replace a good one; its item is kept.
-- Not scrubbed: `ParsedFeed::href`, ids, namespaces and `json_extensions`.
+- Not scrubbed: `ParsedFeed::href`, ids, namespaces, `json_extensions`, and the identifiers
+  `Tag::scheme`, `MediaRating::scheme`, `MediaCredit::scheme` and `GeoLocation::srs_name`, which can
+  hold any URI: consumers must not render them as links without their own check.
 - `resolve_safe` returns an empty string for an unacceptable scheme and for an absolute `http(s)`
   URL pointing to a blocked host; `file:`, `ftp:` and `gopher:` results keep the original text.
+- The scrub takes every result struct apart without `..`, nested ones without a link-valued field
+  included, so a new field of a known struct does not compile until classified (#722, #727). A
+  field that holds a result struct is bound by name, never `_`; the compiler does not enforce this
+  part.
+- `Url` construction does not validate: `Url::new`, the `From` impls and deserialization accept any
+  string, and its API docs say so. Results of `parse`, `parse_with_limits`,
+  `parse_with_options`, `parse_str_with_options`, `parse_with_content_type`, `parse_with_base` and
+  `parse_url*` are scrubbed; a value the caller builds or deserializes is not checked.
 
 **Priority**: must
 
@@ -417,7 +427,8 @@ description parses in under 1 second in a release build at default limits.
   per sanitize call), above the 15 percent gate; accepted, the result is still faster than before
   (#720).
 - The `html5ever` serializer itself remains quadratic; the guard only bounds it (#721).
-- `Url` accepts any scheme, so the allow-list depends on the post-parse pass (#722).
+- Accepted non-goal of #722: `Url` accepts any scheme, so the allow-list depends on the post-parse
+  pass, not on the type (FR-009). A validated URL type is left to #797.
 - Mutation survivors accepted in `util/html_cost.rs`: two equivalent fast-path mutants and two in
   `TreeSink` methods that predate #740; `util/url_scheme.rs` has none.
 - Some plain text is still typed HTML and sanitized, or typed `text/html` and escaped
