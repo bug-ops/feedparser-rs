@@ -218,6 +218,24 @@ Test feeds are located in `tests/fixtures/`. When adding support for new feed qu
 
 The `Semver Checks` CI job runs `cargo-semver-checks` on `feedparser-rs` against the pull request's base commit. Without the `breaking-change` label the pull request may add API but must not break it. A pull request that breaks the public API needs the `breaking-change` label, a `!` in the commit type (for example `fix!:`) and a `**Breaking**` entry in `CHANGELOG.md`. The job runs when the core crate, the CI configuration or the root manifests change.
 
+## Formal Proofs
+
+`formal/` holds a Lean 4 model of the SSRF classifier, host check and resolver filter, proofs against the IANA special-purpose registries, and an oracle that the Rust code is compared with. CI runs it when the classifier, the resolver or `formal/` changes.
+
+```bash
+mise run formal        # build, differential tests and proof gate
+mise run formal:diff   # differential tests only; PROPTEST_CASES sets the case count
+```
+
+The theorem statements in `formal/Ssrf/Spec/`, the model and `formal/Extracted/Spec/` are approved by a maintainer; a change to them needs a new approval record. `formal/Extracted/` proves that the Rust functions extracted with Charon and Aeneas equal the model. After a change to `classify_v4` or `classify_v6`, regenerate the extraction:
+
+```bash
+formal/Extracted/scripts/fetch-tools.sh      # once
+formal/Extracted/scripts/extract.sh --update
+cd formal/Extracted && lake exe cache get    # about 7 GB of Mathlib
+scripts/check-axioms.sh
+```
+
 ## Fuzzing
 
 The `fuzz/` crate holds [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) targets. It is outside the workspace and needs a nightly toolchain:
@@ -283,9 +301,12 @@ Include:
 ```
 feedparser-rs/
 ├── crates/
+│   ├── feedparser-rs-cli/     # fprs command line tool
 │   ├── feedparser-rs-core/    # Core Rust parser
+│   ├── feedparser-rs-formal-tests/  # Differential tests against the Lean oracle
 │   ├── feedparser-rs-node/    # Node.js bindings (napi-rs)
 │   └── feedparser-rs-py/      # Python bindings (PyO3)
+├── formal/                    # Lean 4 model and proofs
 ├── tests/
 │   └── fixtures/              # Test feed files
 └── benchmarks/                # Performance benchmarks
@@ -310,7 +331,7 @@ Releases are automated via GitHub Actions. Maintainers tag releases following [S
 
 Before 1.0.0, a breaking change bumps the MINOR version. For a release:
 
-1. Bump the version in every manifest (workspace `Cargo.toml`, `crates/feedparser-rs-node/package.json`, `crates/feedparser-rs-py/pyproject.toml`) and refresh the lockfiles.
+1. Bump the version in every manifest (workspace `Cargo.toml`, including the `feedparser-rs` entry of `[workspace.dependencies]`, `crates/feedparser-rs-node/package.json`, `crates/feedparser-rs-py/pyproject.toml`) and refresh the lockfiles.
 2. Move the `[Unreleased]` entries of `CHANGELOG.md` under the new version.
 3. Regenerate the Node.js bindings and commit the diff, because `index.js` embeds the version and the `test-node-verify-generated` CI job fails otherwise:
 

@@ -168,6 +168,10 @@
 //! - [`compat`] - Python feedparser API compatibility layer
 //! - [`http`] - HTTP client for fetching feeds (requires `http` feature)
 
+#[cfg(all(test, feature = "http"))]
+mod acceptance_760;
+#[cfg(all(test, feature = "http"))]
+mod acceptance_760_holdout;
 /// Compatibility utilities for Python feedparser API
 pub mod compat;
 mod error;
@@ -179,6 +183,8 @@ mod limits;
 pub mod namespace;
 mod options;
 mod parser;
+#[cfg(test)]
+mod test_oracle;
 
 /// Type definitions for feed data structures
 ///
@@ -210,6 +216,9 @@ pub use types::{
 };
 
 pub use namespace::syndication::{SyndicationMeta, UpdatePeriod};
+
+#[cfg(feature = "http")]
+use util::base_url::BaseUrlContext;
 
 #[cfg(feature = "http")]
 pub use http::{FeedHttpClient, FeedHttpResponse};
@@ -415,8 +424,16 @@ fn fetch_and_parse(
 /// Parses a successful response and carries its HTTP metadata into the feed.
 #[cfg(feature = "http")]
 fn feed_from_response(response: FeedHttpResponse, options: &ParseOptions) -> Result<ParsedFeed> {
-    let mut feed =
-        parser::parse_with_content_type(&response.body, response.content_type.as_deref(), options)?;
+    let content_location = response.headers.get("content-location");
+    let base = util::base_url::document_base(&response.url, content_location.map(String::as_str))
+        .map_or_else(BaseUrlContext::new, BaseUrlContext::with_base)
+        .with_resolve(options.resolve_relative_uris);
+    let mut feed = parser::parse_with_base(
+        &response.body,
+        response.content_type.as_deref(),
+        options,
+        &base,
+    )?;
 
     feed.status = Some(response.status);
     feed.href = Some(response.url);
@@ -469,6 +486,31 @@ mod tests {
     fn test_feed_version_display() {
         assert_eq!(FeedVersion::Rss20.to_string(), "rss20");
         assert_eq!(FeedVersion::Atom10.to_string(), "atom10");
+    }
+
+    #[cfg(feature = "http")]
+    #[test]
+    fn test_feed_from_response_json_author_cap_counts_resolved_bytes() {
+        let authors = [r#"{"name":"a","url":"u","avatar":"v"}"#; 8].join(",");
+        let body = format!(
+            r#"{{"version":"https://jsonfeed.org/version/1.1","title":"t",
+            "authors":[{authors}],"items":[{{"id":"1","content_text":"x"}}]}}"#
+        );
+        for (directory, inherited) in [(String::new(), 8), ("d".repeat(200), 0)] {
+            let mut response = response("application/feed+json", body.as_bytes());
+            response.url = format!("https://example.com/{directory}/feed.json");
+
+            let feed = feed_from_response(response, &ParseOptions::default()).unwrap();
+
+            assert_eq!(feed.entries[0].authors.len(), inherited, "{directory}");
+            assert!(
+                feed.feed.authors[0]
+                    .uri
+                    .as_deref()
+                    .unwrap()
+                    .starts_with("https://")
+            );
+        }
     }
 
     #[cfg(feature = "http")]

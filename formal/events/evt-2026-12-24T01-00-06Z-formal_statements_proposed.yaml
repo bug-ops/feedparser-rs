@@ -1,0 +1,10 @@
+event: formal_statements_proposed
+id: evt-2026-12-24T01-00-06Z-formal_statements_proposed
+created: "2026-12-24T01:00:06Z"
+package: Ssrf
+commit: "112673e666673b9015aee23fec106dca3da3718e"
+dirty: true
+produced_by: sdd-orchestrator
+requirements: [FR-019, FR-020, FR-021]
+statement_files: [formal/Ssrf/Spec/Registry.lean, formal/Ssrf/Spec/Address.lean, formal/Ssrf/Spec/Host.lean, formal/Ssrf/Spec/Resolver.lean]
+statements_sha256: "3a23402914b1ed15ea4a625ff4857c87866f3e6f60e6d3ca4489e91d1995fe72"

@@ -1,0 +1,13 @@
+name = "ssrf"
+defaultTargets = ["Ssrf", "oracle"]
+
+[leanOptions]
+autoImplicit = false
+relaxedAutoImplicit = false
+
+[[lean_lib]]
+name = "Ssrf"
+
+[[lean_exe]]
+name = "oracle"
+root = "Oracle"

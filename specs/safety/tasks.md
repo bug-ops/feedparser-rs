@@ -61,6 +61,12 @@ related:
 - [x] T030: `ammonia` 4.2.7 (FR-004)
 - [x] T031: Complete the mutation run over `util/url_scheme.rs` and `util/html_cost.rs`; accepted survivors in [[safety/spec]] section 9 (#740)
 
+## SSRF formal verification
+
+- [x] T032: Formalize FR-019 (L2): model, oracle ops, statements approved by a human, proofs, in `formal/` (#748)
+- [x] T033: Formalize FR-020 (L2): same artifacts for host names (#748)
+- [x] T034: Formalize FR-021 (L2): same artifacts for the resolver filter (#748)
+
 ## See Also
 
 - [[MOC-specs]]

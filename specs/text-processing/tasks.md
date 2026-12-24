@@ -51,6 +51,10 @@ related:
 
 - [x] T019: Basic ISO 8601, ordinal and `Sept` dates, with tests for mutation survivors (FR-003) (#705, #740)
 
+## Document base and formal checks
+
+- [x] T020: Resolve RSS and Atom links against the document base and `xml:base`, adopting only safe bases (FR-005) (#760)
+
 ## See Also
 
 - [[MOC-specs]]

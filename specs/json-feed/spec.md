@@ -22,8 +22,8 @@ objects without interpreting them.
 
 ### Out of Scope
 
-Interpreting any specific extension; relative URL resolution (`resolve_relative_uris` is
-ignored because JSON Feed has no base mechanism); serialization.
+Interpreting any specific extension; a base declared inside the document (JSON Feed has none);
+serialization.
 
 ## 2. User Stories
 
@@ -228,6 +228,14 @@ WHEN a `home_page_url`, `feed_url`, item `url`, `external_url`, `image`, `banner
 attachment URL has an unacceptable scheme ([[safety/spec]] FR-009) THE SYSTEM SHALL treat it as
 absent: no link or enclosure is stored, and a rejected hub or attachment does not count against its
 collection limit (#683).
+
+**Priority**: must
+
+### FR-018
+
+WHEN a fetched JSON Feed is parsed with `resolve_relative_uris` true THE SYSTEM SHALL resolve its
+relative URLs against the document base as [[text-processing/spec]] FR-005 describes (#760). Input
+without a document base keeps them as written.
 
 **Priority**: must
 

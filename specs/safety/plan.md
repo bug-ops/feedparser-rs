@@ -44,6 +44,14 @@ related:
 | `fuzz_parse_with_content_type(data, content_type)` (hidden, only with `cfg(fuzzing)`) | none | `parse_with_content_type` with default options | none |
 | `ParserLimits::check_*` | none | `Err(LimitError)` past the limit (`check_collection_size` errs when already at it) | none |
 
+Formalized kernel (#748). The Lean model, statements and proofs are in `formal/`; the Charon and
+Aeneas refinement is in `formal/Extracted/`.
+
+| Item | Preconditions | Postconditions | Undefined behaviour |
+|------|---------------|----------------|---------------------|
+| `classify_v4(u32)`, `classify_v6(u128)` (private) | none | The most specific blocking registry row, or `None` when allowed (FR-019); total, never panics; an embedded IPv4 address decides for the forms of FR-019 clause 3 | none |
+| `filter_safe_addrs(addrs)` (private) | none | Exactly the addresses FR-019 allows, in order (FR-021) | none |
+
 ## 3. Testing Strategy
 
 The integration files listed in [[safety/spec]], unit tests in the modules, a property test that

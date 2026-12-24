@@ -32,7 +32,8 @@ pub struct ParseOptions {
     /// Whether to resolve relative URLs to absolute URLs
     ///
     /// When `true`, relative URLs in links, images, and other resources
-    /// are converted to absolute URLs using the feed's base URL.
+    /// are converted to absolute URLs using the feed's base URL: `xml:base`, and for a
+    /// fetched feed the `Content-Location` header or the final URL.
     ///
     /// Default: `true`
     ///

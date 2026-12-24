@@ -11,6 +11,14 @@
       - '!crates/feedparser-rs-core/tests/**'
       - '!crates/feedparser-rs-core/benches/**'
 
+'component: cli':
+  - changed-files:
+    - any-glob-to-any-file:
+      - 'crates/feedparser-rs-cli/src/**'
+      - 'crates/feedparser-rs-cli/Cargo.toml'
+      - 'crates/feedparser-rs-cli/README.md'
+      - 'skills/**'
+
 'component: python':
   - changed-files:
     - any-glob-to-any-file:

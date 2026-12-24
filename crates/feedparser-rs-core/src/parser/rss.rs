@@ -1,5 +1,7 @@
 //! RSS 2.0 parser implementation
 
+use std::borrow::Cow;
+
 use crate::{
     ParseOptions, ParserLimits,
     error::{FeedError, Result},
@@ -22,9 +24,9 @@ use quick_xml::events::{BytesStart, Event};
 use super::common::{
     EVENT_BUFFER_CAPACITY, ElementForm, LimitedCollectionExt, MALFORMED_ATTRIBUTES_ERROR,
     admit_or_skip_entry, check_depth, collect_attributes, entry_capacity_hint, extract_namespaces,
-    extract_xml_lang, find_attribute, init_feed, keeps_earlier_value, open_tag, podcast_feed_meta,
-    push_tag, read_child_event, read_item_prose, read_item_text, read_prose, read_prose_text,
-    read_text, skip_element, skip_to_end_qualified, text_construct_from_content,
+    extract_xml_base, extract_xml_lang, find_attribute, init_feed, keeps_earlier_value, open_tag,
+    podcast_feed_meta, push_tag, read_child_event, read_item_prose, read_item_text, read_prose,
+    read_prose_text, read_text, skip_element, skip_to_end_qualified, text_construct_from_content,
 };
 use super::{
     context::{
@@ -103,11 +105,17 @@ pub fn parse_rss20_with_limits(data: &[u8], limits: ParserLimits) -> Result<Pars
             limits,
             ..ParseOptions::default()
         },
+        &BaseUrlContext::new(),
     )
 }
 
-/// Parse RSS 2.0 with custom parser limits and relative URI resolution control
-pub fn parse_rss20_with_options(data: &[u8], options: &ParseOptions) -> Result<ParsedFeed> {
+/// Parse RSS 2.0 with custom parser limits, relative URI resolution control and the
+/// document's own base
+pub fn parse_rss20_with_options(
+    data: &[u8],
+    options: &ParseOptions,
+    base: &BaseUrlContext,
+) -> Result<ParsedFeed> {
     let limits = options.limits;
     limits
         .check_feed_size(data.len())
@@ -121,7 +129,7 @@ pub fn parse_rss20_with_options(data: &[u8], options: &ParseOptions) -> Result<P
         barrier: None,
     };
     Ok(parse_with_implied_ends(scope, |implied| {
-        parse_rss20_pass(data, options, implied)
+        parse_rss20_pass(data, options, base, implied)
     }))
 }
 
@@ -129,6 +137,7 @@ pub fn parse_rss20_with_options(data: &[u8], options: &ParseOptions) -> Result<P
 fn parse_rss20_pass<'a>(
     data: &'a [u8],
     options: &ParseOptions,
+    base: &BaseUrlContext,
     implied: Option<ImpliedEnds<'a>>,
 ) -> (ParsedFeed, Option<Resync>) {
     let limits = &options.limits;
@@ -139,19 +148,21 @@ fn parse_rss20_pass<'a>(
         .reserve(entry_capacity_hint(data.len(), limits));
     let mut buf = Vec::with_capacity(EVENT_BUFFER_CAPACITY);
     let mut depth: usize = 1;
-    let mut base_ctx = BaseUrlContext::new().with_resolve(options.resolve_relative_uris);
+    let mut base_ctx = base.clone();
     let mut root_lang = None;
 
     loop {
         match reader.read_event_into(&mut buf) {
             Event::Start(e) if e.local_name().as_ref() == "rss" => {
                 extract_namespaces(&e, &mut feed, limits);
+                base_ctx = scoped_base(&base_ctx, &e, limits.max_attribute_length).into_owned();
                 root_lang =
                     extract_xml_lang(&e, limits.max_attribute_length).filter(|s| !s.is_empty());
             }
             Event::Start(e) if e.local_name().as_ref() == "channel" => {
                 // Some feeds declare xmlns on <channel> rather than <rss>
                 extract_namespaces(&e, &mut feed, limits);
+                base_ctx = scoped_base(&base_ctx, &e, limits.max_attribute_length).into_owned();
                 let declared_lang = extract_xml_lang(&e, limits.max_attribute_length);
                 depth += 1;
                 if let Err(e) = parse_channel(
@@ -204,6 +215,17 @@ fn parse_rss20_pass<'a>(
     (feed, reader.into_resync())
 }
 
+/// The context under `element`'s `xml:base`.
+fn scoped_base<'a>(
+    base: &'a BaseUrlContext,
+    element: &BytesStart<'_>,
+    max_attribute_length: usize,
+) -> Cow<'a, BaseUrlContext> {
+    extract_xml_base(element, max_attribute_length)
+        .map(|xml_base| base.child_with_base(&xml_base))
+        .map_or(Cow::Borrowed(base), Cow::Owned)
+}
+
 /// Reads an `<item>` that is a direct child of the root element.
 fn parse_root_item(
     ctx: &mut ChannelCtx,
@@ -215,10 +237,9 @@ fn parse_root_item(
         feed.bozo = true;
         feed.bozo_exception = Some(MALFORMED_ATTRIBUTES_ERROR.to_string());
     }
-    let item_lang = extract_xml_lang(element, ctx.xml.limits.max_attribute_length);
     // The root and the item itself.
     let mut depth = 2;
-    parse_channel_item(ctx, item_lang.as_deref(), feed, &mut depth, form);
+    parse_channel_item(ctx, element, feed, &mut depth, form);
 }
 
 /// Parse <channel> element (feed metadata and items)
@@ -257,18 +278,7 @@ fn parse_channel(
                     feed.bozo_exception = Some(MALFORMED_ATTRIBUTES_ERROR.to_string());
                 }
 
-                // Extract xml:lang before matching to avoid borrow issues
-                let item_lang = extract_xml_lang(e, ctx.xml.limits.max_attribute_length);
-
-                dispatch_channel_tag(
-                    &mut ctx,
-                    &element,
-                    &attrs,
-                    item_lang.as_deref(),
-                    feed,
-                    depth,
-                    form,
-                );
+                dispatch_channel_tag(&mut ctx, &element, &attrs, feed, depth, form);
                 *depth = depth.saturating_sub(1);
             }
             Event::End(e) if e.local_name().as_ref() == "channel" => {
@@ -359,7 +369,6 @@ fn dispatch_channel_tag(
     ctx: &mut ChannelCtx,
     element: &BytesStart<'_>,
     attrs: &[(Vec<u8>, String)],
-    item_lang: Option<&str>,
     feed: &mut ParsedFeed,
     depth: &mut usize,
     form: ElementForm,
@@ -418,7 +427,7 @@ fn dispatch_channel_tag(
             );
         }
         b"item" => {
-            parse_channel_item(ctx, item_lang, feed, depth, form);
+            parse_channel_item(ctx, element, feed, depth, form);
         }
         _ => {
             let namespace = classify(name.as_ref(), RSS2_NAMESPACES, ctx.xml.reader);
@@ -441,7 +450,7 @@ fn dispatch_channel_tag(
 #[inline]
 fn parse_channel_item(
     ctx: &mut ChannelCtx,
-    item_lang: Option<&str>,
+    element: &BytesStart<'_>,
     feed: &mut ParsedFeed,
     depth: &mut usize,
     form: ElementForm,
@@ -470,10 +479,12 @@ fn parse_channel_item(
         }
     }
 
-    let effective_lang = item_lang.or(ctx.lang).filter(|s| !s.is_empty());
+    let item_lang = extract_xml_lang(element, ctx.xml.limits.max_attribute_length);
+    let effective_lang = item_lang.as_deref().or(ctx.lang).filter(|s| !s.is_empty());
+    let item_base = scoped_base(ctx.base, element, ctx.xml.limits.max_attribute_length);
     let depth_before = *depth;
 
-    match parse_item(&mut ctx.xml, depth, ctx.base, effective_lang, form) {
+    match parse_item(&mut ctx.xml, depth, &item_base, effective_lang, form) {
         Ok((mut entry, has_attr_errors, bozo_reason)) => {
             if has_attr_errors {
                 feed.bozo = true;
@@ -574,11 +585,16 @@ fn parse_channel_text(ctx: &mut ChannelCtx, tag: &[u8], feed: &mut ParsedFeed) -
         b"link" => {
             let link_text = read_text(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits);
             // A URL blanked for its scheme counts as no link.
-            if link_text.is_empty() || ctx.base.resolve_safe(&link_text).is_empty() {
+            let href = if link_text.is_empty() {
+                String::new()
+            } else {
+                ctx.base.resolve_safe(&link_text)
+            };
+            if href.is_empty() {
                 return true;
             }
             feed.feed
-                .set_alternate_link(link_text.clone(), ctx.xml.limits.max_links_per_feed);
+                .set_alternate_link(href, ctx.xml.limits.max_links_per_feed);
 
             if ctx.base.base().is_none() {
                 ctx.base.update_base(&link_text);
@@ -4359,8 +4375,7 @@ mod tests {
 
     #[test]
     fn test_parse_rss_xml_base_from_link() {
-        // In RSS 2.0, xml:base on <channel> is not extracted by the current implementation.
-        // base is populated from <link> instead.
+        // Without xml:base or a document URL the channel <link> is the base.
         let xml = br#"<?xml version="1.0"?>
         <rss version="2.0">
             <channel xml:lang="en">
@@ -4377,7 +4392,6 @@ mod tests {
         let feed = parse_rss20(xml).unwrap();
         assert!(!feed.bozo);
 
-        // base is populated from <link>, not xml:base attribute
         let title_detail = feed.feed.title_detail.as_ref().unwrap();
         // Note: title is parsed before link, so base may be None on title_detail
         assert_eq!(title_detail.language.as_deref(), Some("en"));
@@ -4386,6 +4400,50 @@ mod tests {
         let subtitle_detail = feed.feed.subtitle_detail.as_ref().unwrap();
         assert_eq!(subtitle_detail.base.as_deref(), Some("http://example.com/"));
         assert_eq!(subtitle_detail.language.as_deref(), Some("en"));
+    }
+
+    #[test]
+    fn test_parse_rss_relative_xml_base_without_document_url_keeps_channel_link_as_base() {
+        let xml = br#"<rss version="2.0"><channel xml:base="sub/">
+            <link>http://example.com/dir/</link><item><link>post</link></item></channel></rss>"#;
+
+        let feed = parse_rss20(xml).unwrap();
+
+        assert_eq!(
+            feed.entries[0].link.as_deref(),
+            Some("http://example.com/dir/post")
+        );
+    }
+
+    #[test]
+    fn test_parse_rss_channel_atom_link_is_resolved() {
+        let xml = br#"<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
+            <channel xml:base="http://example.com/dir/feed.xml">
+            <atom:link rel="next" href="?page=2"/></channel></rss>"#;
+
+        let feed = parse_rss20(xml).unwrap();
+
+        let expected = "http://example.com/dir/feed.xml?page=2";
+        assert_eq!(feed.feed.next_url.as_deref(), Some(expected));
+        assert_eq!(feed.feed.links[0].href.as_str(), expected);
+    }
+
+    #[test]
+    fn test_parse_rss_unusable_xml_base_keeps_channel_link_as_base() {
+        for xml_base in ["urn:x:y", "http://localhost/"] {
+            let xml = format!(
+                r#"<rss version="2.0" xml:base="{xml_base}"><channel>
+                <link>http://example.com/</link><item><link>p</link></item></channel></rss>"#
+            );
+
+            let feed = parse_rss20(xml.as_bytes()).unwrap();
+
+            assert_eq!(
+                feed.entries[0].link.as_deref(),
+                Some("http://example.com/p"),
+                "{xml_base}"
+            );
+        }
     }
 
     #[test]

@@ -1,0 +1,21 @@
+name = "ssrfExtracted"
+defaultTargets = ["SsrfExtracted"]
+
+[leanOptions]
+autoImplicit = false
+relaxedAutoImplicit = false
+
+# Mathlib arrives only through Aeneas, so it stays out of the formal/ package.
+[[require]]
+name = "ssrf"
+path = ".."
+
+# Unpacked from the release archive pinned in tools.toml by scripts/fetch-tools.sh.
+[[require]]
+name = "aeneas"
+path = ".lake/aeneas/backends/lean"
+
+[[lean_lib]]
+name = "SsrfExtracted"
+roots = ["SsrfExtracted", "Generated", "Spec", "Proofs"]
+globs = ["SsrfExtracted", "Generated.+", "Spec.+", "Proofs.+"]

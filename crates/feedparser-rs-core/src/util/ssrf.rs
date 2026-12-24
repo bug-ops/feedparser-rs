@@ -119,14 +119,10 @@ impl From<SsrfRejection> for UrlRejection {
     }
 }
 
-fn reserved(
-    ip: impl Into<IpAddr>,
-    label: &'static str,
-    range: Option<&'static str>,
-) -> SsrfRejection {
+fn reserved(ip: impl Into<IpAddr>, rule: SsrfRule) -> SsrfRejection {
     SsrfRejection::ReservedIp {
         ip: ip.into(),
-        rule: SsrfRule { label, range },
+        rule,
     }
 }
 
@@ -195,296 +191,300 @@ pub fn validate_ip_addr(ip: IpAddr) -> Result<(), SsrfRejection> {
     }
 }
 
+// The classifier below works on plain integers, one comparison per block, so that it can be
+// compared with the Lean model in `formal/` check by check and extracted by Aeneas. The order of
+// the checks decides which reason an address gets and is the order of the model.
+
+/// Why an IPv4 address is rejected.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum V4Block {
+    Private,
+    Loopback,
+    LinkLocal,
+    Broadcast,
+    Documentation,
+    Multicast,
+    Reserved,
+    IetfProtocol,
+    SixToFourRelay,
+    Benchmarking,
+    SharedAddress,
+    As112,
+    Amt,
+    As112Direct,
+    ThisNetwork,
+}
+
+/// Why an IPv6 address is rejected.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum V6Block {
+    /// The address carries an IPv4 address (`v4`) that is rejected as `block`.
+    Embedded {
+        v4: u32,
+        block: V4Block,
+    },
+    Loopback,
+    Unspecified,
+    LinkLocal,
+    SiteLocal,
+    UniqueLocal,
+    IetfProtocol,
+    Documentation,
+    DiscardOnly,
+    DummyPrefix,
+    Nat64Local,
+    As112Direct,
+    Documentation2,
+    SegmentRouting,
+    Multicast,
+}
+
+/// Whether `ip` is inside `prefix/len`, for `len` in `1..=32`.
+const fn v4_in(ip: u32, prefix: u32, len: u32) -> bool {
+    (ip ^ prefix) >> (32 - len) == 0
+}
+
+/// Whether `ip` is inside `prefix/len`, for `len` in `1..=128`.
+const fn v6_in(ip: u128, prefix: u128, len: u32) -> bool {
+    (ip ^ prefix) >> (128 - len) == 0
+}
+
+/// Classifies an IPv4 address against the IANA special-purpose registry and multicast.
+const fn classify_v4(ip: u32) -> Option<V4Block> {
+    if v4_in(ip, 0x0A00_0000, 8) {
+        return Some(V4Block::Private);
+    }
+    if v4_in(ip, 0xAC10_0000, 12) {
+        return Some(V4Block::Private);
+    }
+    if v4_in(ip, 0xC0A8_0000, 16) {
+        return Some(V4Block::Private);
+    }
+    if v4_in(ip, 0x7F00_0000, 8) {
+        return Some(V4Block::Loopback);
+    }
+    // Includes the cloud metadata address 169.254.169.254.
+    if v4_in(ip, 0xA9FE_0000, 16) {
+        return Some(V4Block::LinkLocal);
+    }
+    if ip == 0xFFFF_FFFF {
+        return Some(V4Block::Broadcast);
+    }
+    // RFC 5737
+    if v4_in(ip, 0xC000_0200, 24) {
+        return Some(V4Block::Documentation);
+    }
+    if v4_in(ip, 0xC633_6400, 24) {
+        return Some(V4Block::Documentation);
+    }
+    if v4_in(ip, 0xCB00_7100, 24) {
+        return Some(V4Block::Documentation);
+    }
+    if v4_in(ip, 0xE000_0000, 4) {
+        return Some(V4Block::Multicast);
+    }
+    // RFC 1112; the broadcast address is matched above.
+    if v4_in(ip, 0xF000_0000, 4) {
+        return Some(V4Block::Reserved);
+    }
+    // RFC 6890
+    if v4_in(ip, 0xC000_0000, 24) {
+        return Some(V4Block::IetfProtocol);
+    }
+    // RFC 3068, deprecated by RFC 7526 but still seen in older configurations.
+    if v4_in(ip, 0xC058_6300, 24) {
+        return Some(V4Block::SixToFourRelay);
+    }
+    // RFC 2544
+    if v4_in(ip, 0xC612_0000, 15) {
+        return Some(V4Block::Benchmarking);
+    }
+    // Carrier-grade NAT, RFC 6598
+    if v4_in(ip, 0x6440_0000, 10) {
+        return Some(V4Block::SharedAddress);
+    }
+    // RFC 7535
+    if v4_in(ip, 0xC01F_C400, 24) {
+        return Some(V4Block::As112);
+    }
+    // RFC 7450
+    if v4_in(ip, 0xC034_C100, 24) {
+        return Some(V4Block::Amt);
+    }
+    // RFC 7534
+    if v4_in(ip, 0xC0AF_3000, 24) {
+        return Some(V4Block::As112Direct);
+    }
+    if v4_in(ip, 0x0000_0000, 8) {
+        return Some(V4Block::ThisNetwork);
+    }
+    None
+}
+
+/// The IPv4 address that decides for `ip`, when `ip` is one of the forms that carry one.
+///
+/// Such an address reaches the IPv4 target on the wire or through a gateway, past every native
+/// IPv6 rule. `::` and `::1` have native rules of their own.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "each cast keeps the 32 bits that hold the embedded address"
+)]
+const fn embedded_v4(ip: u128) -> Option<u32> {
+    if ip <= 1 {
+        return None;
+    }
+    // Deprecated IPv4-compatible form `::a.b.c.d`.
+    if v6_in(ip, 0, 96) {
+        return Some(ip as u32);
+    }
+    // IPv4-mapped form `::ffff:a.b.c.d`.
+    if v6_in(ip, 0xFFFF_0000_0000, 96) {
+        return Some(ip as u32);
+    }
+    // IPv4-translated form `::ffff:0:a.b.c.d` (RFC 2765).
+    if v6_in(ip, 0xFFFF_0000_0000_0000, 96) {
+        return Some(ip as u32);
+    }
+    // NAT64 well-known prefix (RFC 6052), standard on IPv6-only cloud subnets.
+    if v6_in(ip, 0x0064_FF9B << 96, 96) {
+        return Some(ip as u32);
+    }
+    // 6to4 (RFC 3056): the address follows the prefix.
+    if v6_in(ip, 0x2002 << 112, 16) {
+        return Some((ip >> 80) as u32);
+    }
+    None
+}
+
+/// Classifies an IPv6 address: by its embedded IPv4 address if it has one, else natively.
+const fn classify_v6(ip: u128) -> Option<V6Block> {
+    if let Some(v4) = embedded_v4(ip) {
+        return match classify_v4(v4) {
+            Some(block) => Some(V6Block::Embedded { v4, block }),
+            None => None,
+        };
+    }
+    if ip == 1 {
+        return Some(V6Block::Loopback);
+    }
+    if ip == 0 {
+        return Some(V6Block::Unspecified);
+    }
+    if v6_in(ip, 0xFE80 << 112, 10) {
+        return Some(V6Block::LinkLocal);
+    }
+    // Deprecated by RFC 3879, still routed inside some sites.
+    if v6_in(ip, 0xFEC0 << 112, 10) {
+        return Some(V6Block::SiteLocal);
+    }
+    if v6_in(ip, 0xFC00 << 112, 7) {
+        return Some(V6Block::UniqueLocal);
+    }
+    // The whole IETF Protocol Assignments block (RFC 6890), so that a future registration
+    // inside it cannot become reachable silently (#474).
+    if v6_in(ip, 0x2001 << 112, 23) {
+        return Some(V6Block::IetfProtocol);
+    }
+    // RFC 3849
+    if v6_in(ip, 0x2001_0DB8 << 96, 32) {
+        return Some(V6Block::Documentation);
+    }
+    // RFC 6666
+    if v6_in(ip, 0x0100 << 112, 64) {
+        return Some(V6Block::DiscardOnly);
+    }
+    // RFC 9780
+    if v6_in(ip, 0x0100_0000_0000_0001 << 64, 64) {
+        return Some(V6Block::DummyPrefix);
+    }
+    // RFC 8215
+    if v6_in(ip, 0x0064_FF9B_0001 << 80, 48) {
+        return Some(V6Block::Nat64Local);
+    }
+    // RFC 7534
+    if v6_in(ip, 0x2620_004F_8000 << 80, 48) {
+        return Some(V6Block::As112Direct);
+    }
+    // RFC 9637
+    if v6_in(ip, 0x3FFF << 112, 20) {
+        return Some(V6Block::Documentation2);
+    }
+    // RFC 9602
+    if v6_in(ip, 0x5F00 << 112, 16) {
+        return Some(V6Block::SegmentRouting);
+    }
+    if v6_in(ip, 0xFF00 << 112, 8) {
+        return Some(V6Block::Multicast);
+    }
+    None
+}
+
+impl V4Block {
+    const fn rule(self) -> SsrfRule {
+        let (label, range) = match self {
+            Self::Private => ("Private IP address", Some("RFC 1918")),
+            Self::Loopback => ("Loopback address", None),
+            Self::LinkLocal => ("Link-local address", Some("169.254.0.0/16")),
+            Self::Broadcast => ("Broadcast address", None),
+            Self::Documentation => ("Documentation IP", Some("RFC 5737")),
+            Self::Multicast => ("Multicast address", Some("224.0.0.0/4")),
+            Self::Reserved => ("Reserved address", Some("240.0.0.0/4")),
+            Self::IetfProtocol => ("IETF protocol assignment address", Some("192.0.0.0/24")),
+            Self::SixToFourRelay => ("6to4 relay anycast address", Some("192.88.99.0/24")),
+            Self::Benchmarking => ("Benchmarking address", Some("198.18.0.0/15")),
+            Self::SharedAddress => ("Carrier-grade NAT address", Some("100.64.0.0/10")),
+            Self::As112 => ("AS112-v4 address", Some("192.31.196.0/24")),
+            Self::Amt => ("AMT address", Some("192.52.193.0/24")),
+            Self::As112Direct => (
+                "Direct Delegation AS112 Service address",
+                Some("192.175.48.0/24"),
+            ),
+            Self::ThisNetwork => ("0.0.0.0/8 range", None),
+        };
+        SsrfRule { label, range }
+    }
+}
+
+impl V6Block {
+    /// The rejection of `ip`; an embedded IPv4 address is reported in place of `ip`.
+    fn rejection(self, ip: Ipv6Addr) -> SsrfRejection {
+        let (label, range) = match self {
+            Self::Embedded { v4, block } => {
+                return reserved(Ipv4Addr::from_bits(v4), block.rule());
+            }
+            Self::Loopback => ("IPv6 loopback address", None),
+            Self::Unspecified => ("IPv6 unspecified address", None),
+            Self::LinkLocal => ("IPv6 link-local address", Some("fe80::/10")),
+            Self::SiteLocal => ("IPv6 site-local address", Some("fec0::/10")),
+            Self::UniqueLocal => ("IPv6 unique local address", Some("fc00::/7")),
+            Self::IetfProtocol => (
+                "IPv6 IETF Protocol Assignments address",
+                Some("2001::/23, RFC 6890"),
+            ),
+            Self::Documentation => ("IPv6 documentation address", Some("2001:db8::/32")),
+            Self::DiscardOnly => ("IPv6 discard-only address", Some("100::/64")),
+            Self::DummyPrefix => ("IPv6 dummy prefix address", Some("100:0:0:1::/64")),
+            Self::Nat64Local => ("IPv6 NAT64 local-use address", Some("64:ff9b:1::/48")),
+            Self::As112Direct => (
+                "IPv6 Direct Delegation AS112 Service address",
+                Some("2620:4f:8000::/48"),
+            ),
+            Self::Documentation2 => ("IPv6 documentation address", Some("3fff::/20")),
+            Self::SegmentRouting => ("IPv6 segment routing address", Some("5f00::/16")),
+            Self::Multicast => ("IPv6 multicast address", Some("ff00::/8")),
+        };
+        reserved(ip, SsrfRule { label, range })
+    }
+}
+
 /// Validates an IPv4 address to prevent SSRF.
 fn validate_ipv4(ip: Ipv4Addr) -> Result<(), SsrfRejection> {
-    if ip.is_private() {
-        return Err(reserved(ip, "Private IP address", Some("RFC 1918")));
-    }
-
-    if ip.is_loopback() {
-        return Err(reserved(ip, "Loopback address", None));
-    }
-
-    if ip.is_link_local() {
-        return Err(reserved(ip, "Link-local address", Some("169.254.0.0/16")));
-    }
-
-    if ip.is_broadcast() {
-        return Err(reserved(ip, "Broadcast address", None));
-    }
-
-    if ip.is_documentation() {
-        return Err(reserved(ip, "Documentation IP", Some("RFC 5737")));
-    }
-
-    if ip.is_multicast() {
-        return Err(reserved(ip, "Multicast address", Some("224.0.0.0/4")));
-    }
-
-    validate_ipv4_special_purpose(ip, ip.octets())
-}
-
-/// Validates IANA special-purpose IPv4 ranges not covered by `Ipv4Addr`'s
-/// built-in classifiers, plus cloud-metadata/CGN/this-network/AS112/AMT
-/// blocks. Split out of [`validate_ipv4`] to keep that function close to the
-/// project's function-length target.
-fn validate_ipv4_special_purpose(ip: Ipv4Addr, octets: [u8; 4]) -> Result<(), SsrfRejection> {
-    // Reserved for future use (RFC 1112), excluding 255.255.255.255 which
-    // is already covered by the broadcast check in `validate_ipv4`.
-    if octets[0] >= 240 {
-        return Err(reserved(ip, "Reserved address", Some("240.0.0.0/4")));
-    }
-
-    // IETF Protocol Assignments (RFC 6890)
-    if octets[0] == 192 && octets[1] == 0 && octets[2] == 0 {
-        return Err(reserved(
-            ip,
-            "IETF protocol assignment address",
-            Some("192.0.0.0/24"),
-        ));
-    }
-
-    // 6to4 relay anycast (RFC 3068); deprecated by RFC 7526 but still seen
-    // in older configurations.
-    if octets[0] == 192 && octets[1] == 88 && octets[2] == 99 {
-        return Err(reserved(
-            ip,
-            "6to4 relay anycast address",
-            Some("192.88.99.0/24"),
-        ));
-    }
-
-    // Benchmarking (RFC 2544)
-    if octets[0] == 198 && (octets[1] & 0xFE) == 18 {
-        return Err(reserved(ip, "Benchmarking address", Some("198.18.0.0/15")));
-    }
-
-    // Block cloud metadata endpoints specifically
-    if octets[0] == 169 && octets[1] == 254 && octets[2] == 169 && octets[3] == 254 {
-        return Err(reserved(ip, "AWS metadata endpoint", None));
-    }
-
-    // Block carrier-grade NAT (100.64.0.0/10)
-    if octets[0] == 100 && (octets[1] & 0xC0) == 64 {
-        return Err(reserved(
-            ip,
-            "Carrier-grade NAT address",
-            Some("100.64.0.0/10"),
-        ));
-    }
-
-    // AS112-v4 (RFC 7535)
-    if octets[0] == 192 && octets[1] == 31 && octets[2] == 196 {
-        return Err(reserved(ip, "AS112-v4 address", Some("192.31.196.0/24")));
-    }
-
-    // AMT (RFC 7450)
-    if octets[0] == 192 && octets[1] == 52 && octets[2] == 193 {
-        return Err(reserved(ip, "AMT address", Some("192.52.193.0/24")));
-    }
-
-    // Direct Delegation AS112 Service (RFC 7534)
-    if octets[0] == 192 && octets[1] == 175 && octets[2] == 48 {
-        return Err(reserved(
-            ip,
-            "Direct Delegation AS112 Service address",
-            Some("192.175.48.0/24"),
-        ));
-    }
-
-    // Block 0.0.0.0/8
-    if octets[0] == 0 {
-        return Err(reserved(ip, "0.0.0.0/8 range", None));
-    }
-
-    Ok(())
-}
-
-/// Well-known NAT64 (RFC 6052) prefix `64:ff9b::/96`: the first 6 segments
-/// of any address translated by a standard NAT64/DNS64 gateway.
-const NAT64_PREFIX: [u16; 6] = [0x0064, 0xff9b, 0, 0, 0, 0];
-
-/// The zero prefix shared by deprecated IPv4-compatible addresses
-/// (`::a.b.c.d`), distinct from the IPv4-mapped prefix (`::ffff:a.b.c.d`),
-/// which `Ipv6Addr::to_ipv4_mapped` already covers.
-const IPV4_COMPATIBLE_PREFIX: [u16; 6] = [0, 0, 0, 0, 0, 0];
-
-/// Extracts the IPv4 address embedded in the low 32 bits of a segment array.
-const fn embedded_ipv4(segments: [u16; 8]) -> Ipv4Addr {
-    Ipv4Addr::from_octets([
-        (segments[6] >> 8) as u8,
-        (segments[6] & 0xFF) as u8,
-        (segments[7] >> 8) as u8,
-        (segments[7] & 0xFF) as u8,
-    ])
+    classify_v4(ip.to_bits()).map_or(Ok(()), |block| Err(reserved(ip, block.rule())))
 }
 
 /// Validates an IPv6 address to prevent SSRF.
 fn validate_ipv6(ip: Ipv6Addr) -> Result<(), SsrfRejection> {
-    // IPv4-mapped addresses (::ffff:0:0/96) embed an IPv4 address that the
-    // OS resolves to on the wire; e.g. `::ffff:127.0.0.1` is loopback but
-    // none of the native IPv6 checks below recognize it as such, so it must
-    // be unwrapped and validated against the IPv4 rules instead.
-    if let Some(mapped) = ip.to_ipv4_mapped() {
-        return validate_ipv4(mapped);
-    }
-
-    let segments = ip.segments();
-
-    // IPv4-compatible addresses (deprecated `::a.b.c.d` form, distinct from
-    // the IPv4-mapped form above) similarly embed a real IPv4 target that
-    // bypasses every native IPv6 check below. `::` and `::1` are excluded
-    // since is_unspecified()/is_loopback() already classify those natively
-    // (and correctly) further down.
-    let low32 = (u32::from(segments[6]) << 16) | u32::from(segments[7]);
-    if segments[..6] == IPV4_COMPATIBLE_PREFIX && low32 > 1 {
-        return validate_ipv4(embedded_ipv4(segments));
-    }
-
-    // NAT64 (RFC 6052): IPv6-only networks with NAT64/DNS64 — standard on
-    // modern cloud IPv6-only subnets — translate this prefix straight
-    // through to the embedded IPv4 address (e.g. `64:ff9b::a9fe:a9fe`
-    // reaches 169.254.169.254 on a real NAT64 gateway), bypassing every
-    // native IPv6 check below just like the mapped/compatible forms.
-    if segments[..6] == NAT64_PREFIX {
-        return validate_ipv4(embedded_ipv4(segments));
-    }
-
-    // Known follow-up gap, deliberately out of scope here: 6to4 addresses
-    // (`2002::/16`, RFC 3056) also embed an IPv4 address in the same way,
-    // but 6to4 relay infrastructure has been widely decommissioned and the
-    // range is not standard on any current cloud network, unlike the three
-    // forms above (mapped/compatible are used by real dual-stack stacks,
-    // NAT64 is standard on modern IPv6-only cloud subnets).
-
-    if ip.is_loopback() {
-        return Err(reserved(ip, "IPv6 loopback address", None));
-    }
-
-    if ip.is_unspecified() {
-        return Err(reserved(ip, "IPv6 unspecified address", None));
-    }
-
-    if ip.is_unicast_link_local() {
-        return Err(reserved(ip, "IPv6 link-local address", Some("fe80::/10")));
-    }
-
-    // Check for Unique Local Addresses (ULA) - fc00::/7
-    if (segments[0] & 0xFE00) == 0xFC00 {
-        return Err(reserved(ip, "IPv6 unique local address", Some("fc00::/7")));
-    }
-
-    validate_ipv6_special_purpose(ip, segments)?;
-    validate_ipv6_special_purpose_extended(ip, segments)?;
-
-    if ip.is_multicast() {
-        return Err(reserved(ip, "IPv6 multicast address", Some("ff00::/8")));
-    }
-
-    Ok(())
-}
-
-/// Validates IANA special-purpose IPv6 ranges not covered by `Ipv6Addr`'s
-/// built-in classifiers: the entire `2001::/23` IETF Protocol Assignments
-/// block (Teredo, `ORCHIDv2`, deprecated ORCHID, DRIP, PCP/TURN/DNS-SD
-/// anycast, AMT, AS112-v6, and any future IANA registration inside the
-/// block — see #474), the separate documentation range, discard-only, the
-/// RFC 9780 dummy prefix, the RFC 8215 NAT64 local-use prefix, and the AS112
-/// service range. Split out of [`validate_ipv6`] to keep that function under
-/// the project's function-length limit.
-fn validate_ipv6_special_purpose(ip: Ipv6Addr, segments: [u16; 8]) -> Result<(), SsrfRejection> {
-    // IETF Protocol Assignments (RFC 6890), 2001::/23: blocks the whole
-    // block in one check rather than allowlisting sub-ranges by omission,
-    // so a future IANA registration inside it can't silently become
-    // reachable (see #474).
-    if segments[0] == 0x2001 && (segments[1] & 0xFE00) == 0 {
-        return Err(reserved(
-            ip,
-            "IPv6 IETF Protocol Assignments address",
-            Some("2001::/23, RFC 6890"),
-        ));
-    }
-
-    // Documentation range (RFC 3849): a separate top-level IANA allocation,
-    // not a sub-range of 2001::/23 above (2001:0db8 falls outside the
-    // block's segments[1] mask).
-    if segments[0] == 0x2001 && segments[1] == 0x0db8 {
-        return Err(reserved(
-            ip,
-            "IPv6 documentation address",
-            Some("2001:db8::/32"),
-        ));
-    }
-
-    // Discard-only prefix (RFC 6666)
-    if segments[0] == 0x0100 && segments[1] == 0 && segments[2] == 0 && segments[3] == 0 {
-        return Err(reserved(ip, "IPv6 discard-only address", Some("100::/64")));
-    }
-
-    // Dummy IPv6 Prefix (RFC 9780), distinct from the discard-only prefix
-    // above — the IANA registry lists these as two independent /64 entries,
-    // not sub-ranges of a common parent block.
-    if segments[0] == 0x0100 && segments[1] == 0 && segments[2] == 0 && segments[3] == 1 {
-        return Err(reserved(
-            ip,
-            "IPv6 dummy prefix address",
-            Some("100:0:0:1::/64"),
-        ));
-    }
-
-    // NAT64 local-use prefix (RFC 8215), distinct from the well-known
-    // 64:ff9b::/96 prefix unwrapped to its embedded IPv4 address in
-    // `validate_ipv6`.
-    if segments[0] == 0x0064 && segments[1] == 0xff9b && segments[2] == 0x0001 {
-        return Err(reserved(
-            ip,
-            "IPv6 NAT64 local-use address",
-            Some("64:ff9b:1::/48"),
-        ));
-    }
-
-    // Direct Delegation AS112 Service (RFC 7534)
-    if segments[0] == 0x2620 && segments[1] == 0x004f && segments[2] == 0x8000 {
-        return Err(reserved(
-            ip,
-            "IPv6 Direct Delegation AS112 Service address",
-            Some("2620:4f:8000::/48"),
-        ));
-    }
-
-    Ok(())
-}
-
-/// Validates additional IANA IPv6 special-purpose ranges not covered by
-/// [`validate_ipv6_special_purpose`]: the RFC 9637 documentation range and
-/// the RFC 9602 Segment Routing range. Kept separate to keep both functions
-/// under the project's function-length limit.
-///
-/// `2002::/16` (6to4) is deliberately not blocked here either; see the
-/// comment in [`validate_ipv6`].
-fn validate_ipv6_special_purpose_extended(
-    ip: Ipv6Addr,
-    segments: [u16; 8],
-) -> Result<(), SsrfRejection> {
-    // Documentation range (RFC 9637)
-    if segments[0] == 0x3fff && (segments[1] & 0xF000) == 0 {
-        return Err(reserved(
-            ip,
-            "IPv6 documentation address",
-            Some("3fff::/20"),
-        ));
-    }
-
-    // Segment Routing (SRv6) SIDs (RFC 9602)
-    if segments[0] == 0x5f00 {
-        return Err(reserved(
-            ip,
-            "IPv6 segment routing address",
-            Some("5f00::/16"),
-        ));
-    }
-
-    Ok(())
+    classify_v6(ip.to_bits()).map_or(Ok(()), |block| Err(block.rejection(ip)))
 }
 
 /// Validates a domain name to prevent SSRF.
@@ -517,7 +517,70 @@ fn validate_domain(domain: &str) -> Result<(), SsrfRejection> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_oracle::Oracle;
+    use serde_json::json;
     use std::net::Ipv4Addr;
+    use std::num::NonZero;
+
+    /// Every variant, to read the oracle's variant names.
+    const V4_BLOCKS: [V4Block; 15] = [
+        V4Block::Private,
+        V4Block::Loopback,
+        V4Block::LinkLocal,
+        V4Block::Broadcast,
+        V4Block::Documentation,
+        V4Block::Multicast,
+        V4Block::Reserved,
+        V4Block::IetfProtocol,
+        V4Block::SixToFourRelay,
+        V4Block::Benchmarking,
+        V4Block::SharedAddress,
+        V4Block::As112,
+        V4Block::Amt,
+        V4Block::As112Direct,
+        V4Block::ThisNetwork,
+    ];
+
+    /// Compares all 2^24 addresses of `octet.0.0.0/8` with the oracle's runs.
+    fn compare_v4_octet(oracle: &mut Oracle, octet: u32) {
+        let runs = oracle.call("v4_runs", &json!({ "octet": octet }));
+        let mut next = u64::from(octet) << 24;
+        for run in runs.as_array().expect("runs") {
+            let length = run[0].as_u64().expect("run length");
+            let expected = run[1].as_str().map(|name| {
+                *V4_BLOCKS
+                    .iter()
+                    .find(|block| format!("{block:?}") == name)
+                    .unwrap_or_else(|| panic!("unknown block {name}"))
+            });
+            for ip in next..next + length {
+                let ip = u32::try_from(ip).expect("an IPv4 address");
+                assert_eq!(classify_v4(ip), expected, "{}", Ipv4Addr::from_bits(ip));
+            }
+            next += length;
+        }
+        assert_eq!(
+            next,
+            u64::from(octet + 1) << 24,
+            "runs of {octet} are short"
+        );
+    }
+
+    #[test]
+    #[ignore = "all of IPv4 against the Lean oracle; run by formal.yml with --release"]
+    fn classify_v4_agrees_with_the_model_on_every_address() {
+        let workers = std::thread::available_parallelism().map_or(1, NonZero::get);
+        std::thread::scope(|scope| {
+            for first in (0..256).take(workers) {
+                scope.spawn(move || {
+                    let mut oracle = Oracle::spawn();
+                    for octet in (first..256).step_by(workers) {
+                        compare_v4_octet(&mut oracle, octet);
+                    }
+                });
+            }
+        });
+    }
 
     #[test]
     fn test_validate_url_public_ok() {
@@ -793,16 +856,13 @@ mod tests {
     }
 
     #[test]
-    fn test_validate_ipv6_allows_6to4_deliberately_out_of_scope() {
-        // 2002::/16 (RFC 3056) is deliberately not blocked; see the comment
-        // in `validate_ipv6`. Pinned here as a regression guard.
-        assert!(validate_ipv6(Ipv6Addr::from_segments([0x2002, 0, 0, 0, 0, 0, 0, 0])).is_ok());
-        assert!(
-            validate_ipv6(Ipv6Addr::from_segments([
-                0x2002, 0x0a00, 0x0001, 0, 0, 0, 0, 0
-            ]))
-            .is_ok()
-        );
+    fn test_validate_ipv6_judges_6to4_by_the_embedded_ipv4() {
+        // 2002::/16 (RFC 3056) carries the IPv4 address after the prefix (#748).
+        let six_to_four = |high, low| Ipv6Addr::from_segments([0x2002, high, low, 0, 0, 0, 0, 1]);
+        for (high, low) in [(0x7f00, 0x0001), (0x0a00, 0x0001), (0xa9fe, 0xa9fe), (0, 0)] {
+            assert!(validate_ipv6(six_to_four(high, low)).is_err());
+        }
+        assert!(validate_ipv6(six_to_four(0x0808, 0x0808)).is_ok());
     }
 
     // --- #462: IANA AS112/AMT/PCP anycast sub-ranges ---

@@ -13,7 +13,7 @@ pub mod rss10;
 use crate::{
     error::{FeedError, Result},
     types::{FeedVersion, ParsedFeed},
-    util::encoding::decode_document,
+    util::{base_url::BaseUrlContext, encoding::decode_document},
 };
 
 pub use common::{Prose, attribute_value, guessed_construct, push_tag};
@@ -138,7 +138,11 @@ pub fn parse_with_options(data: &[u8], options: &crate::ParseOptions) -> Result<
 /// ```
 pub fn parse_str_with_options(text: &str, options: &crate::ParseOptions) -> Result<ParsedFeed> {
     check_input_size(text.len(), options)?;
-    let feed = parse_decoded(text.trim_prefix('\u{FEFF}').as_bytes(), options)?;
+    let feed = parse_decoded(
+        text.trim_prefix('\u{FEFF}').as_bytes(),
+        options,
+        &no_base(options),
+    )?;
     Ok(finish(feed, "utf-8".to_string(), None, options))
 }
 
@@ -148,9 +152,24 @@ pub fn parse_with_content_type(
     content_type: Option<&str>,
     options: &crate::ParseOptions,
 ) -> Result<ParsedFeed> {
+    parse_with_base(data, content_type, options, &no_base(options))
+}
+
+/// The base context of input that has no document URL.
+const fn no_base(options: &crate::ParseOptions) -> BaseUrlContext {
+    BaseUrlContext::new().with_resolve(options.resolve_relative_uris)
+}
+
+/// [`parse_with_content_type`] for a document whose relative references resolve against `base`.
+pub fn parse_with_base(
+    data: &[u8],
+    content_type: Option<&str>,
+    options: &crate::ParseOptions,
+    base: &BaseUrlContext,
+) -> Result<ParsedFeed> {
     check_input_size(data.len(), options)?;
     let decoded = decode_document(data, content_type);
-    let feed = parse_decoded(decoded.text.as_bytes(), options)?;
+    let feed = parse_decoded(decoded.text.as_bytes(), options, base)?;
     Ok(finish(
         feed,
         decoded.encoding.name(),
@@ -193,16 +212,20 @@ fn finish(
 
 /// Detects the format of UTF-8 `data` and runs the matching parser. A document whose
 /// prolog is damaged is parsed from its root element and reported as bozo.
-fn parse_decoded(data: &[u8], options: &crate::ParseOptions) -> Result<ParsedFeed> {
+fn parse_decoded(
+    data: &[u8],
+    options: &crate::ParseOptions,
+    base: &BaseUrlContext,
+) -> Result<ParsedFeed> {
     // Detection needs UTF-8 input (required for correct UTF-16 handling).
     let Detection {
         detected,
         resync_at,
     } = detect_document(data);
     let Some(document) = resync_at.and_then(|at| data.get(at..)) else {
-        return parse_detected(detected, data, options);
+        return parse_detected(detected, data, options, base);
     };
-    let mut feed = parse_detected(detected, document, options)?;
+    let mut feed = parse_detected(detected, document, options, base)?;
     feed.bozo = true;
     feed.bozo_exception
         .get_or_insert_with(|| "Damaged XML prolog before the root element".to_string());
@@ -214,29 +237,26 @@ fn parse_detected(
     detected: Detected,
     data: &[u8],
     options: &crate::ParseOptions,
+    base: &BaseUrlContext,
 ) -> Result<ParsedFeed> {
     match detected {
         // RSS variants (all use RSS 2.0 parser; overwrite version after parsing)
         Detected::Rss(dialect) => {
-            let mut parsed = rss::parse_rss20_with_options(data, options)?;
+            let mut parsed = rss::parse_rss20_with_options(data, options, base)?;
             parsed.version = dialect.version();
             Ok(parsed)
         }
 
-        Detected::Atom(_) => atom::parse_atom10_with_options(data, options),
+        Detected::Atom(_) => atom::parse_atom10_with_options(data, options, base),
 
         // RSS 1.0 and 0.90 (RDF)
         Detected::Rdf(dialect) => {
-            let mut parsed = rss10::parse_rss10_with_options(data, options)?;
+            let mut parsed = rss10::parse_rss10_with_options(data, options, base)?;
             parsed.version = dialect.version();
             Ok(parsed)
         }
 
-        // JSON Feed: `resolve_relative_uris` is intentionally not threaded through
-        // here — the JSON Feed parser does not resolve relative URIs against a
-        // base URL at all (JSON Feed has no `xml:base`-equivalent concept), so
-        // there is nothing for the option to gate.
-        Detected::JsonFeed(_) => json::parse_json_feed_with_limits(data, options.limits),
+        Detected::JsonFeed(_) => json::parse_json_feed_with_base(data, options.limits, base),
 
         // Unknown format - return a bozo feed since the format is unrecognized.
         // The bozo pattern requires we never panic and always return partial data,

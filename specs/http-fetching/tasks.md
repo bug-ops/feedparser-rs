@@ -25,6 +25,10 @@ related:
 - [x] T007: Truncate the user agent at 512 bytes; `parse_url` example requires `http` (FR-006) (#645, #569)
 - [x] T008: Prefer post-quantum hybrid key exchange (#681)
 
+## Document base and formal checks
+
+- [x] T009: Compute the document base of a fetched feed (FR-009) (#760)
+
 ## See Also
 
 - [[MOC-specs]]

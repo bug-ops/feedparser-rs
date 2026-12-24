@@ -62,5 +62,17 @@ harness = false
 name = "parse_url"
 required-features = ["http"]
 
+[[test]]
+name = "acceptance_748_760"
+required-features = ["http"]
+
+[[test]]
+name = "acceptance_748_holdout"
+required-features = ["http"]
+
+[[test]]
+name = "acceptance_748_site_local"
+required-features = ["http"]
+
 [lints]
 workspace = true

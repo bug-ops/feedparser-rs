@@ -60,6 +60,12 @@ impl Resolve for SsrfSafeResolver {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_oracle::Oracle;
+    use proptest::prelude::*;
+    use proptest::test_runner::{Config, TestRunner};
+    use serde_json::{Value, json};
+    use std::cell::RefCell;
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
     use std::str::FromStr;
 
     /// Drives a resolver future to completion without pulling in a full
@@ -77,6 +83,63 @@ mod tests {
         // "localhost" resolves to 127.0.0.1/::1 without a network query.
         let result = block_on_resolve("localhost");
         assert!(result.is_err());
+    }
+
+    fn encode(ip: IpAddr) -> Value {
+        match ip {
+            IpAddr::V4(ip) => json!({ "v4": ip.to_bits() }),
+            IpAddr::V6(ip) => json!({ "v6": format!("{:032x}", ip.to_bits()) }),
+        }
+    }
+
+    /// Addresses of both outcomes: any address is mostly public, so blocked ones are added.
+    fn any_address() -> impl Strategy<Value = IpAddr> {
+        let blocked = prop::sample::select(vec![
+            "127.0.0.1",
+            "10.0.0.1",
+            "169.254.169.254",
+            "8.8.8.8",
+            "::1",
+            "64:ff9b::7f00:1",
+            "2002:a00:1::",
+            "ff02::1",
+            "2606:4700:4700::1111",
+        ]);
+        prop_oneof![
+            any::<u32>().prop_map(|ip| Ipv4Addr::from_bits(ip).into()),
+            any::<u128>().prop_map(|ip| Ipv6Addr::from_bits(ip).into()),
+            blocked.prop_map(|ip| ip.parse().expect("an address")),
+        ]
+    }
+
+    /// FR-021: the filter keeps what the model's resolver keeps, in the same order.
+    #[test]
+    #[ignore = "needs the Lean oracle; the formal-diff CI job runs it with --ignored"]
+    fn filter_safe_addrs_agrees_with_the_model() {
+        let oracle = RefCell::new(Oracle::spawn());
+        let mut runner = TestRunner::new(Config::default());
+        let result = runner.run(&prop::collection::vec(any_address(), 0..8), |addrs| {
+            let input: Vec<Value> = addrs.iter().copied().map(encode).collect();
+            let expected = oracle
+                .borrow_mut()
+                .call("resolve", &json!({ "addrs": input }));
+            let kept: Vec<Value> =
+                filter_safe_addrs(addrs.iter().map(|&ip| SocketAddr::new(ip, 0)))
+                    .iter()
+                    .map(|addr| encode(addr.ip()))
+                    .collect();
+            // `null` is the model's `NoPublicAddress`, which the resolver raises for no address.
+            let actual = if kept.is_empty() {
+                Value::Null
+            } else {
+                Value::Array(kept)
+            };
+            prop_assert_eq!(actual, expected);
+            Ok(())
+        });
+        if let Err(failure) = result {
+            panic!("Rust and the Lean model disagree: {failure}");
+        }
     }
 
     #[test]

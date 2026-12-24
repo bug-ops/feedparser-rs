@@ -110,6 +110,17 @@ no warning, with `biome.json` matching the locked biome version (#745).
 
 **Priority**: should
 
+### FR-010
+
+WHEN a change touches `formal/**`, the classifier or the resolver THE SYSTEM SHALL build the Lean
+proofs, verify them with the gate in a separate job and compare the Rust code with the oracle, all
+three part of `ci-success`. The gate scripts are not vendored: `formal/fetch-gate.sh` fetches them at
+a pinned commit. `formal.yml` runs the long differential run, all of IPv4, the L3 refinement and the
+IANA registry diff, nightly and by hand; its L3 jobs also run on pull requests that touch what they
+check, outside `ci-success` (#748).
+
+**Priority**: must
+
 ## 4. Non-Functional Requirements
 
 ### NFR-SEC-001
@@ -122,7 +133,8 @@ and uv's free-threaded Python downloads use TLS with an unproven key exchange gr
 
 Tasks: `fmt`, `fmt:{rust,python,node,check}`, `lint:{clippy,doc,python,node}`, `secrets`, `deny`,
 `audit:node`, `test:{rust,doc,python,python:rust,node,node:rust}`, `build:{python,node}`,
-`check:node-generated`, `coverage:{rust,python,node}`, `msrv`, `semver`, `ci`.
+`check:node-generated`, `coverage:{rust,python,node}`, `msrv`, `semver`, `formal`,
+`formal:{build,diff,gate}`, `ci`.
 
 ## 6. Edge Cases
 

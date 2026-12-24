@@ -1,6 +1,8 @@
 [workspace]
 members = [
+    "crates/feedparser-rs-cli",
     "crates/feedparser-rs-core",
+    "crates/feedparser-rs-formal-tests",
     "crates/feedparser-rs-node",
     "crates/feedparser-rs-py",
 ]
@@ -19,9 +21,11 @@ categories = ["parsing", "web-programming"]
 
 [workspace.dependencies]
 ammonia = "4.2.7"
+clap = { version = "4.6", features = ["derive"] }
 compact_str = { version = "0.10", features = ["serde"] }
 criterion = "0.8"
 encoding_rs = "0.8"
+feedparser-rs = { path = "crates/feedparser-rs-core", version = "0.8.0" }
 flate2 = "1.1"
 html-escape = "0.3"
 html5ever = "0.40.1"

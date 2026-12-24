@@ -33,6 +33,10 @@ related:
 - [x] T009: Gate auto-merge on author, head repository and actor (FR-008) (#713)
 - [x] T010: Ignore rules, binding README development sections and biome configuration (FR-009) (#743, #744, #745)
 
+## Document base and formal checks
+
+- [x] T011: Formal proof jobs, mise `formal*` tasks and the `formal.yml` workflow (FR-010) (#748)
+
 ## See Also
 
 - [[MOC-specs]]

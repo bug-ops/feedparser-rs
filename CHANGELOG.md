@@ -9,7 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Specification of a planned `fprs` command line tool and agent skill (#761)
+- `fprs` command line tool (crate `feedparser-rs-cli`) and the `reading-feeds` agent skill (#759, #777)
+- Specification of the `fprs` command line tool and agent skill (#761)
+- Lean 4 proofs of the SSRF classifier and resolver filter (`formal/`), checked in CI (#748, #777)
 - Python 3.15 support; wheels use the stable ABI (`abi3`), one per platform (#693)
 - Property tests for parser invariants and a secret scanning CI job (#693)
 - Python: `in`, iteration, `len`, `keys()`, `values()` and `items()` on parse results, feeds and entries (#695, #732)
@@ -57,6 +59,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Relative links of a fetched feed resolve against `Content-Location`, else the final URL after redirects, not the channel link, so item links can change (#760, #777)
+- RSS 2.0 reads `xml:base`, also for byte input; a base that is not a safe http(s) URL is ignored (#760, #777)
 - Items after unclosed elements are extracted, including RSS 1.0 items in an unclosed `channel` (#693)
 - A truncated document keeps its last partial item (#693)
 - A bare ampersand in an attribute value sets `bozo` and keeps the element (#693)
@@ -85,6 +89,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- 6to4 addresses (`2002::/16`) are judged by their embedded IPv4 address (#748, #777)
+- Site-local (`fec0::/10`) addresses are rejected, and IPv4-translated ones (`::ffff:0:a.b.c.d`) are judged by their embedded IPv4 address (#748, #777)
 - Update `serde_json` to 1.0.157 (RUSTSEC-2026-0649, RUSTSEC-2026-0650, RUSTSEC-2026-0659) and `rustls` to 0.23.48 (#693)
 - Sanitizing text with many `&` or U+0080-U+00BF characters is no longer quadratic (#684, #732)
 - Update `ammonia` to 4.2.6, so `cite` attributes no longer keep `javascript:` and `data:` URLs (#709, #732)
