@@ -118,9 +118,10 @@ local path. `--etag` and `--modified` with a non-URL source are a usage error.
 
 ### FR-003: Parser configuration
 
-THE SYSTEM SHALL use `ParseOptions::default()` (sanitization and relative URI resolution on) with
-`max_feed_size_bytes` lowered to 32 MiB. Local files and standard input are read at most one byte
-past that bound, rejected as `too_large` beyond it, and parsed with `parse_with_options`.
+THE SYSTEM SHALL parse with relative URI resolution on, sanitization off and `max_feed_size_bytes`
+lowered to 32 MiB, rename the dropped block tags (FR-010), then call `sanitize_feed` with the same
+limits, so that no unsanitized value is used (#784). Local files and standard input are read at most
+one byte past that bound, rejected as `too_large` beyond it, and parsed with `parse_with_options`.
 
 **Priority**: must
 
@@ -171,6 +172,9 @@ shell command line.
 3. When all of those are empty, the key is the first non-empty content value, else the summary.
 4. When several entries of one document share a key, the id of each of them is the hash of the
    key, title, raw published string and body.
+
+Because of FR-003 the hashed body and title hold dropped block tags as `div`, and relative links
+inside them as written, so they do not depend on the document base (#784).
 
 A relative Atom `id` is resolved against the document base ([[text-processing/spec]] FR-005), so
 for such a feed `fetch <URL>` and `show` on a saved copy give different ids (#768).
@@ -230,6 +234,13 @@ THE SYSTEM SHALL emit text as follows:
   `caption`, `dd`, `div`, `dl`, `dt`, `h1` to `h6`, `hr`, `li`, `ol`, `p`, `pre`, `table`, `tbody`,
   `tfoot`, `thead`, `tr` and `ul` give a newline unless the text is at the start of a line. `td` and
   `th` give one space before the next word unless whitespace comes first (#769).
+- The block tags that sanitizing removes (`address article aside center details dialog dir fieldset
+  figcaption figure footer form header hgroup legend main menu nav search section summary`) are
+  renamed to `div` before sanitizing (FR-003), in the feed title, entry title and summary with their
+  details, and content, so they separate words too (#784). Values typed plain are skipped, a value is
+  touched only if it holds `</` followed by a letter (so lookalikes such as `List<Address>` stay), and
+  tags between an opener of `iframe noembed noframes noscript plaintext textarea title xmp` and its
+  end tag stay as written, since their content is shown as text.
 - Runs of blank lines collapse to one. Titles are a single line.
 - C0 and C1 control characters (except newline and tab) are removed from the feed and server
   strings, as are invisible characters: bidirectional controls, tag characters, zero-width and
@@ -389,7 +400,8 @@ and caps are in FR-005, FR-008, FR-009 and FR-012.
 - SC-002: no output exceeds 65536 bytes, including for a generated feed with maximal strings.
 - SC-003: the default `fetch` of each feed measured in #759 is under 10 KB.
 - SC-004: every id printed by `fetch` is found by `show` on unchanged input.
-- SC-005: `acceptance_cli_text_links.rs` and `acceptance_cli_text_links_holdout.rs` pass; the exit 1
+- SC-005: `acceptance_cli_text_links.rs` and `acceptance_cli_text_links_holdout.rs` pass, as do `acceptance_cli_block_words.rs` and
+  `acceptance_cli_block_words_holdout.rs`; the exit 1
   of a failed write is tested on Linux only (`/dev/full`), the `timeout` code by a unit test (#774).
 
 ## 8. Agent Boundaries
@@ -412,8 +424,17 @@ and caps are in FR-005, FR-008, FR-009 and FR-012.
 - [NEEDS CLARIFICATION: which targets the later prebuilt archives cover.]
 - Skill distribution: the repository file only for now; other channels (`npx skills add`, a plugin)
   stay open.
-- Words can still join in `text` at elements that core sanitizing strips before `fprs` reads the
-  value (`section`, `article`, `figure`, `figcaption`, `address` and similar) (#784).
+- Known limits of the block renaming (FR-010), all rare and without safety effect (#792):
+  - words still join in a value without any end tag (`a<section>b<br>c`), and after a raw-text opener
+    that is no real element and has no end tag, in a comment, `script` or attribute
+    (`<!-- <title> --><section>a</section><section>b</section>` gives `ab`);
+  - `<section class="x">a<section class="y">b` gives `ab`, and `<br>intro<center>body` gives
+    `introbody`;
+  - a stray renamed end tag can close a real `div`: in `<button>w0<div></article>w1</button>w2`,
+    `w1` and `w2` join;
+  - a renamed tag inside `svg` ends it, so text dropped before is shown (still sanitized);
+  - unclosed inner blocks add up once all are `div`: `<article><section>w</article>` repeated 101
+    times exceeds the nesting limit, and the value is shown escaped, with its tags.
 
 ## See Also
 

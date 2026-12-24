@@ -60,6 +60,11 @@ related:
 - [x] T021: Three-way markup signal (FR-011, FR-012) (#739)
 - [x] T022: Resolve the remaining URL fields, embedded HTML URLs and Atom `<source>`; `xml:base` of child elements (FR-005) (#768)
 
+## Lookalike text and value bases
+
+- [x] T023: Record the type origin per `TextConstruct`; a closed `<...>` with `=` is markup only in the shape of a tag (FR-012) (#778)
+- [x] T024: Base per HTML value and `xml:base` of the XHTML wrapper `<div>` (FR-005) (#779)
+
 ## See Also
 
 - [[MOC-specs]]

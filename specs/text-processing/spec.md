@@ -97,15 +97,32 @@ An element's own `xml:base` applies once, and also to URL fields one level furth
 Also resolved (#768): RSS `docs`, `comments`, `wfw:commentRss`; channel image `url` and `link` and
 `textInput` `link`; Atom feed and entry `id` (before it can become the link), `atom:id` in RSS
 channels, person `uri`, generator `uri`; Atom `<source>` `links`, `link` and `id`, whose base is
-stored in `Source.base` and used for its `title` and `rights`. Kept as written: RSS `guid`
+stored in `Source.base` and used for its `title` and `rights` when they declare no `xml:base` of
+their own. Kept as written: RSS `guid`
 (`entry.link` holds the resolved permalink; Python feedparser resolves the `guid`), RSS `source url`,
 `itunes:image`, `media:content`, `media:thumbnail`, licenses, and a reference made only of C0
 controls or whitespace.
 
-URLs inside sanitized HTML are resolved by the sanitizer against the value's `base` (the Dublin Core,
-iTunes and Media RSS fallbacks record the item or channel base), within the budget of
-[[safety/spec]] FR-018. Fragment-only references such as `#fn1` stay as written. The public
-`sanitize_feed` does not resolve, and with `sanitize_html` false embedded URLs stay as written.
+URLs inside sanitized HTML are resolved by the sanitizer against the base of each value, within the
+budget of [[safety/spec]] FR-018 (#779):
+
+- a value with a `*_detail` or content block uses its `base`; a title or summary taken from Dublin
+  Core, iTunes or Media RSS carries the base of the element it was read from;
+- a value without one (`dc_rights`, iTunes title, subtitle and summary, `media_title`,
+  `media_description`, image and textInput title and description, Atom `<source>` title and rights)
+  uses the element-scoped base recorded where it was read, else the feed or entry base, else (source
+  text) `Source.base`;
+- setting a field again replaces or drops its base, so the last value wins, and an `itunes:image`
+  that replaces the RSS image drops the image bases.
+
+The `xml:base` of the single wrapper `<div>` of an XHTML construct applies on top of the construct's
+base and becomes the value's base, visible in `*_detail.base` and `content.base`, including `title`
+and `rights` inside `<source>` declared `xhtml`. It is ignored when the `<div>` is not a wrapper, and
+an `xml:base` on elements below it is not applied (#788).
+
+Fragment-only references such as `#fn1` stay as written. The public `sanitize_feed` does not resolve,
+and with `sanitize_html` false embedded URLs stay as written; the recorded field bases are then not
+exposed.
 
 The document base exists only for fetched feeds ([[http-fetching/spec]] FR-009). It replaces the
 channel `link` as the base, as in Python `feedparser`. A relative `xml:base` that stays relative is
@@ -202,17 +219,27 @@ the whole value markup.
 | `<!` | always | never |
 | `</` and a letter | always | never |
 | `</` and any other character except `>`, `</` at the end, or `<?` | never | no `>` follows |
-| `<` and a letter, `=` before the `>` (or the end) | it is closed; or it is unclosed, names a safe, active or absorbing element and goes on with attributes to an `=` | otherwise |
+| `<` and a letter, `=` before the `>` (or the end) | it has the shape of a tag with attributes and, when closed, its name holds no `<`, or, when unclosed, it names a safe, active or absorbing element | otherwise |
 | `<` and a letter, no `=` | it is closed and named `br`, `hr`, `wbr` (any case) or lowercase `p` | it is closed and its name holds `-` and no `@`; or it names an active element, closed or not; or it is unclosed and names an absorbing element |
 
-In the cut-tag case, attribute names may follow whitespace or `/`; after a valueless attribute or an
-`=` with space before it, the value must be quoted to count (`<img alt src="x` is markup,
-`x<b and c = d` is not).
+A tag with attributes, closed or not, goes on after the name with attribute names (after whitespace
+or `/`) up to an `=`; after a valueless attribute or an `=` with space before it, the value must be
+quoted to count (`<img alt src="x` is markup, `x<b and c = d` is not). The element name does not
+matter for a closed one (#778).
 
 Markup and lookalikes are typed `text/html` (FR-011). Markup is sanitized. A lookalike is escaped
 instead of stripped when `sanitize_html` is true (#739), in untyped fields of every format and in
-`text/html` details of RSS feeds, where the type was guessed; Atom and JSON Feed details and every
-`Content` keep their declared type and are sanitized. With `sanitize_html` false the value is verbatim.
+`text/html` details whose type the parser guessed. With `sanitize_html` false the value is verbatim.
+
+Each `TextConstruct` records, crate-privately, whether its type was guessed or declared (#778):
+
+| Type | Constructs |
+|------|------------|
+| Guessed | RSS 0.9x, 1.0 and 2.0 titles, descriptions and other elements without a type; titles, summaries, subtitles and rights taken from Dublin Core, iTunes or Media RSS in every format, Atom included |
+| Declared | Atom text constructs, `atom:title` and `atom:summary` with a `type` inside RSS, `media:*` with a declared non-plain `type`, JSON Feed, `TextConstruct::text()` and `html()` |
+
+Declared constructs and every `Content` are sanitized. The origin is serialized (serde and Python
+pickle state); data without it loads as declared.
 
 Active elements: `frameset iframe math noembed noframes noscript plaintext script style svg template
 textarea title xmp`. Absorbing elements: `applet audio base button embed form frame input isindex
@@ -263,7 +290,8 @@ workspace-wide.
 `test_704_utf16_and_macroman.rs`,
 `test_716_plain_text_with_angle_brackets.rs`, `test_739_lookalike_text.rs`,
 `test_739_768_holdout.rs`, `test_768_relative_urls.rs`, `test_768_element_base.rs`,
-`test_768_source_base.rs`, `tests/internal/decode_acceptance.rs` and unit tests pass.
+`test_768_source_base.rs`, `test_778_lookalike_origin.rs`, `test_778_holdout.rs`,
+`test_779_value_base.rs`, `test_779_holdout.rs`, `tests/internal/decode_acceptance.rs` and unit tests pass.
 
 ## 8. Agent Boundaries
 
@@ -282,16 +310,20 @@ workspace-wide.
   `detect_and_convert` do not apply the fallback chain of FR-002; the parser uses its own
   crate-private decoder.
 - "Timezone preservation" is limited to the raw `*_str` fields; parsed values are UTC.
-- Known residuals of FR-012 (#778): lookalikes are typed `text/html` with an escaped value, not
-  `text/plain` verbatim; a closed `<` with `=` before its `>` (`a<b c=1 > d`) and a lookalike next to
-  real markup are still sanitized; in Atom feeds a lookalike in a title or summary taken from Dublin
-  Core, iTunes or Media RSS is still stripped.
+- Known residuals of FR-012: lookalikes are typed `text/html` with an escaped value, not `text/plain`
+  verbatim, and a lookalike next to real markup is still sanitized.
+- Accepted costs of the tag-shape rule (#778, user decision): in a value with no end tag, reference or
+  other markup, a tag whose first `=` is spaced or follows a valueless attribute, with an unquoted
+  value (`<hr noshade size=1>`, `<img border src=x.png>`, `<font size = 3>`), shows as escaped text;
+  and a closed `<...>` with the shape of a tag is stripped whatever its name, so `Map<K, V=u8>` and
+  `<int N=3>` still lose text (for `<int>` also the text after it, #787).
+- A lookalike is now stripped, not escaped, in a declared HTML construct inside RSS (`media:*`,
+  `atom:title`, `atom:summary`), in `TextConstruct::html()` values of a hand-built feed, and in RSS
+  feeds serialized without the origin and sanitized later.
 - In RSS and untyped fields, a truncated tag of an element that sanitizing neither keeps nor has to
   remove, or with an unquoted value after a valueless attribute or a spaced `=`, shows as escaped text.
-- Not resolved (#779): URLs in HTML of fields that record no base (`dc_rights`, image and iTunes
-  text, `media_*`), and podcast URLs. HTML in Dublin Core, iTunes and Media RSS text elements
-  resolves against the item or channel base, not the element's own `xml:base`; `xml:base` is not
-  applied to embedded links in `title` or `rights` inside `<source>` or in markup inside XHTML.
+- Not resolved: podcast URLs; embedded links under an `xml:base` below the XHTML wrapper `<div>`
+  (#788); links of RSS items that precede the channel `<link>` (#789).
 - A relative Atom `id` depends on the base, so for fetched feeds it can change with the request URL.
 - The document base of a feed served from another host (a CDN) resolves its relative links to that
   host, and a token in a private feed URL also appears in resolved fragment-only links and in base

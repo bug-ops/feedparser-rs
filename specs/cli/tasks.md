@@ -166,6 +166,17 @@ graph TD
 **Files**: src/error.rs, tests/
 **Complexity**: low
 
+### T013: Keep word boundaries at block elements that sanitizing removes
+
+**Spec reference**: [[cli/spec]] FR-003, FR-010
+**Acceptance criteria**:
+- [x] Dropped block tags separate words; lookalikes, plain values and raw-text content are unchanged (#784)
+- [x] The feed is sanitized after renaming, with the same limits
+
+**Dependencies**: T010
+**Files**: `crates/feedparser-rs-cli/src/source.rs`, `src/text.rs`
+**Complexity**: low
+
 ## See Also
 
 - [[MOC-specs]]

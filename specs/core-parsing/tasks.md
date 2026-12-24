@@ -102,6 +102,11 @@ related:
 - [x] T063: Recover items after elements left open past the nesting limit (FR-023) (#762)
 - [x] T064: Derive the record cap of left-open elements from `max_entries` (FR-023) (#763)
 
+## Examples and shared image reader
+
+- [x] T065: `parse_file` and `parse_url` examples parse their argument (FR-034) (#780)
+- [x] T066: One channel `<image>` reader for RSS 1.0 and 2.0 (FR-007) (#785)
+
 ## See Also
 
 - [[MOC-specs]]

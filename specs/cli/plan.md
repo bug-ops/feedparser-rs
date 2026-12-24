@@ -27,7 +27,7 @@ related:
 | Errors | One `CliError` enum; code and exit status derived from it by exhaustive match | No stringly typed codes |
 | Dates | `Display` of the core `Timestamp` | No direct `jiff` dependency |
 | Id hash | FNV-1a 64 in the crate | `DefaultHasher` may change between Rust releases; no dependency |
-| Block breaks | Pre-pass in the CLI before `strip_tags` | Leaves core behaviour alone |
+| Block breaks | Parse unsanitized, rename dropped block tags to `div`, `sanitize_feed`; separators in a pre-pass before `strip_tags` | Sanitizing still sees every value; core behaviour unchanged (#784) |
 
 ```mermaid
 graph LR
