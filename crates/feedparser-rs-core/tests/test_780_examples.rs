@@ -1,22 +1,18 @@
 //! Acceptance tests for #780: the examples read their first argument.
 //!
 //! Runs the example binaries that `cargo test` and `cargo nextest run` build next to the tests.
+//! A run filtered to this file builds none, so a missing or stale binary fails the test (#793).
 
 #![expect(clippy::expect_used, reason = "test helpers outside #[test] functions")]
 
+#[path = "common/examples.rs"]
+mod examples;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::time::{Duration, SystemTime};
 
-/// Looks above the test binary, whose depth depends on the Cargo build layout.
-fn example(name: &str) -> PathBuf {
-    let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
-    std::env::current_exe()
-        .expect("test binary path")
-        .ancestors()
-        .map(|dir| dir.join("examples").join(&file))
-        .find(|path| path.is_file())
-        .expect("example binary; build it with `cargo build --examples`")
-}
+use examples::{dep_sources, example, is_stale};
 
 fn run(name: &str, cwd: &Path, args: &[&str]) -> Output {
     Command::new(example(name))
@@ -76,4 +72,43 @@ fn parse_url_fails_on_the_given_url_without_running_the_demo() {
         "{}",
         text(&output)
     );
+}
+
+#[test]
+fn dep_info_sources_may_contain_escaped_spaces() {
+    assert_eq!(
+        dep_sources("/t/examples/a: /my\\ dir/a.rs /src/lib.rs\n"),
+        [PathBuf::from("/my dir/a.rs"), PathBuf::from("/src/lib.rs")]
+    );
+}
+
+#[test]
+fn dep_info_sources_keep_windows_paths() {
+    assert_eq!(
+        dep_sources("C:\\t\\a.exe: C:\\my\\ dir\\a.rs C:\\src\\lib.rs\r\n"),
+        [
+            PathBuf::from(r"C:\my dir\a.rs"),
+            PathBuf::from(r"C:\src\lib.rs")
+        ]
+    );
+}
+
+#[test]
+fn a_newer_or_missing_source_makes_the_binary_stale() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let built = SystemTime::now();
+    let file = |name: &str, modified: SystemTime| {
+        let path = dir.join(name);
+        std::fs::File::create(&path)
+            .and_then(|file| file.set_modified(modified))
+            .expect("write the file");
+        path
+    };
+    let binary = file("binary_793", built);
+    let older = file("older_793.rs", built - Duration::from_mins(1));
+    let newer = file("newer_793.rs", built + Duration::from_mins(1));
+    assert!(!is_stale(&binary, std::slice::from_ref(&older)));
+    assert!(is_stale(&binary, &[older, newer]));
+    assert!(is_stale(&binary, &[dir.join("gone_793.rs")]));
+    assert!(is_stale(&binary, &[]));
 }

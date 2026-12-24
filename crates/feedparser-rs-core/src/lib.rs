@@ -71,7 +71,7 @@
 //! ```
 //! use feedparser_rs::{Url, MimeType, Email};
 //!
-//! // Url - wraps URL strings without validation (bozo-compatible)
+//! // Url - a URL string; one with a scheme such as `javascript:` is stored empty
 //! let url = Url::new("https://example.com/feed.xml");
 //! assert_eq!(url.as_str(), "https://example.com/feed.xml");
 //! assert!(url.starts_with("https://")); // Deref to str

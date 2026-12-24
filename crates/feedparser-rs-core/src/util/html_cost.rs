@@ -116,8 +116,9 @@ impl UrlBudget {
     }
 }
 
-/// Whether sanitizing `input` stays linear in its length.
-pub(super) fn within_serializer_budget(input: &str) -> bool {
+/// Whether sanitizing `input`, the value `original` or a rewrite of it, stays linear in the
+/// length of `original`.
+pub(super) fn within_serializer_budget(input: &str, original: &str) -> bool {
     let (mut ampersands, mut lead_bytes) = (0u64, 0u64);
     let (mut has_tag_open, mut has_formatting) = (false, false);
     for (at, byte) in input.bytes().enumerate() {
@@ -140,7 +141,7 @@ pub(super) fn within_serializer_budget(input: &str) -> bool {
     {
         return true;
     }
-    serialization_cost(input, Cost::budget_for(input)).is_some()
+    serialization_cost(input, Cost::budget_for(original)).is_some()
 }
 
 /// Whether the bytes after a `<` are the start of a formatting element's start tag.
@@ -868,6 +869,11 @@ mod tests {
     }
     use markup5ever_rcdom::{Handle as DomHandle, NodeData, RcDom};
     use proptest::prelude::*;
+
+    /// The check of a value that was not rewritten.
+    fn within_serializer_budget(input: &str) -> bool {
+        super::within_serializer_budget(input, input)
+    }
 
     const UNLIMITED: Cost = Cost {
         rescans: u64::MAX,

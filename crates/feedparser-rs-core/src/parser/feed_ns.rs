@@ -127,8 +127,9 @@ fn parse_atom_element(
         }
         "author" if !form.is_empty() => {
             let mut depth = depth;
-            let person = parse_person(xml.reader, xml.buf, xml.limits, &mut depth, base)?;
-            if !is_blank_person(&person) {
+            let (person, rejected_uri_bytes) =
+                parse_person(xml.reader, xml.buf, xml.limits, &mut depth, base)?;
+            if !is_blank_person(&person, rejected_uri_bytes) {
                 if feed.feed.author.is_none() {
                     feed.feed.set_author(person.clone());
                 }
@@ -160,7 +161,7 @@ fn add_atom_link(
     };
     let rel = attr(b"rel");
     if feed.feed.next_url.is_none() && rel.as_deref() == Some("next") {
-        feed.feed.next_url = Some(href.clone());
+        feed.feed.next_url = Some(href.as_str().into());
     }
     feed.feed.links.try_push_limited(
         Link {
@@ -287,7 +288,7 @@ fn parse_unprefixed(
     if !form.is_empty() {
         let text = read_text(xml.reader, xml.buf, xml.limits);
         if !text.is_empty() {
-            feed.feed.license = Some(text);
+            feed.feed.license = Some(text.into());
         }
     }
     Ok(true)

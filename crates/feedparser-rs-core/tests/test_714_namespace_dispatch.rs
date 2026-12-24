@@ -126,7 +126,11 @@ fn parse_rss10_prefixed_item_elements_stay_core_fields() -> Result<()> {
         let feed = prefixed_rss10(uri)?;
         assert_eq!(feed.entries.len(), 1, "{uri}");
         let item = &feed.entries[0];
-        let fields = [&item.title, &item.link, &item.summary].map(Option::as_deref);
+        let fields = [
+            item.title.as_deref(),
+            item.link.as_deref(),
+            item.summary.as_deref(),
+        ];
         assert_eq!(fields, [Some("T"), Some("http://a/i"), Some("D")], "{uri}");
     }
     Ok(())
@@ -136,7 +140,11 @@ fn parse_rss10_prefixed_item_elements_stay_core_fields() -> Result<()> {
 fn parse_rss10_prefixed_channel_elements_stay_core_fields() -> Result<()> {
     for uri in RSS10_CORE_URIS {
         let meta = prefixed_rss10(uri)?.feed;
-        let fields = [&meta.title, &meta.link, &meta.subtitle].map(Option::as_deref);
+        let fields = [
+            meta.title.as_deref(),
+            meta.link.as_deref(),
+            meta.subtitle.as_deref(),
+        ];
         assert_eq!(fields, [Some("C"), Some("http://a/c"), Some("CD")], "{uri}");
     }
     Ok(())

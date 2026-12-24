@@ -70,7 +70,7 @@ fn parse_link_and_atom_alternate_last_wins_without_duplicate() -> Result<()> {
             "<atom:link rel=\"alternate\" href=\"http://a/ns\"/>",
             "http://a/ns",
         ),
-        |e| e.link.clone(),
+        |e| e.link.as_deref().map(String::from),
     )?;
     let e = item("<link>http://a/x</link><atom:link href=\"http://a/x\"/>")?;
     assert_eq!(e.links.len(), 1);

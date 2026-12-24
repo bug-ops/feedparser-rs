@@ -1,10 +1,11 @@
 //! URI scheme allow-list for URL-valued output fields (#683).
 //!
 //! A feed is untrusted input, so a `javascript:` or `data:` value must not reach a consumer
-//! that renders it as a link. [`scrub_feed_urls`] is the single enforcement point and takes
-//! every result struct apart without `..`, nested ones with no link-valued field included, so a
-//! new field has to be classified to compile. A field that holds a result struct is bound by
-//! name, never `_`. `scheme` and `srs_name` are identifiers, not links.
+//! that renders it as a link. Every link-valued field is a [`Url`], whose constructors enforce
+//! the allow-list. [`scrub_feed_urls`] runs on parse results and takes every result struct
+//! apart without `..`, nested ones with no link-valued field included, so a new field has to
+//! be classified to compile: a link-valued one has to be a `Url`. A field that holds a result
+//! struct is bound by name, never `_`. `scheme` and `srs_name` are identifiers, not links.
 
 use crate::namespace::georss::GeoLocation;
 use crate::namespace::syndication::SyndicationMeta;
@@ -74,20 +75,9 @@ pub fn classify(url: &str) -> SchemeClass {
     SchemeClass::Relative
 }
 
-fn is_unacceptable(url: &str) -> bool {
+/// Whether `url` has a scheme that is not on the allow-list, so it must not be kept.
+pub fn is_unacceptable(url: &str) -> bool {
     classify(url) == SchemeClass::Unacceptable
-}
-
-fn text(value: &mut String) {
-    if is_unacceptable(value) {
-        value.clear();
-    }
-}
-
-fn optional(value: &mut Option<String>) {
-    if let Some(value) = value {
-        text(value);
-    }
 }
 
 fn url(value: &mut Url) {
@@ -112,7 +102,8 @@ fn optionally<T>(value: Option<&mut T>, scrub: fn(&mut T)) {
     }
 }
 
-/// Blanks every URL-valued field of `feed` whose scheme is not acceptable.
+/// Takes `feed` apart and blanks any URL-valued field whose scheme is not acceptable, which
+/// a [`Url`] never holds.
 ///
 /// `ParsedFeed::href`, identifiers, namespaces and JSON extensions are left as they are.
 pub fn scrub_feed_urls(parsed: &mut ParsedFeed) {
@@ -201,7 +192,7 @@ fn feed_meta(meta: &mut FeedMeta) {
         optionally(detail.as_mut(), text_construct);
     }
     for value in [link, icon, logo, docs, license, next_url] {
-        optional(value);
+        optional_url(value);
     }
     each(links, scrub_link);
     optionally(author_detail.as_mut(), person);
@@ -291,7 +282,7 @@ fn entry(entry: &mut Entry) {
         optionally(detail.as_mut(), text_construct);
     }
     for value in [link, comments, license, wfw_comment_rss, external_url] {
-        optional(value);
+        optional_url(value);
     }
     each(links, scrub_link);
     each(content, scrub_content);
@@ -324,7 +315,7 @@ fn text_construct(construct: &mut TextConstruct) {
         base,
         origin: _,
     } = construct;
-    optional(base);
+    optional_url(base);
 }
 
 fn scrub_content(content: &mut Content) {
@@ -335,8 +326,8 @@ fn scrub_content(content: &mut Content) {
         base,
         src,
     } = content;
-    optional(base);
-    optional(src);
+    optional_url(base);
+    optional_url(src);
 }
 
 fn scrub_link(link: &mut Link) {
@@ -362,8 +353,8 @@ fn person(person: &mut Person) {
         avatar,
         json_extensions: _,
     } = person;
-    optional(uri);
-    optional(avatar);
+    optional_url(uri);
+    optional_url(avatar);
 }
 
 fn generator(generator: &mut Generator) {
@@ -372,7 +363,7 @@ fn generator(generator: &mut Generator) {
         href,
         version: _,
     } = generator;
-    optional(href);
+    optional_url(href);
 }
 
 fn image(image: &mut Image) {
@@ -385,7 +376,7 @@ fn image(image: &mut Image) {
         description: _,
     } = image;
     url(source);
-    optional(link);
+    optional_url(link);
 }
 
 fn text_input(input: &mut TextInput) {
@@ -395,7 +386,7 @@ fn text_input(input: &mut TextInput) {
         name: _,
         link,
     } = input;
-    optional(link);
+    optional_url(link);
 }
 
 fn enclosure(enclosure: &mut Enclosure) {
@@ -424,9 +415,9 @@ fn scrub_source(source: &mut Source) {
         guidislink: _,
         base,
     } = source;
-    optional(href);
-    optional(link);
-    optional(base);
+    optional_url(href);
+    optional_url(link);
+    optional_url(base);
     each(links, scrub_link);
 }
 
@@ -463,7 +454,7 @@ fn media(media: &mut MediaContent) {
 
 fn copyright(copyright: &mut MediaCopyright) {
     let MediaCopyright { url } = copyright;
-    optional(url);
+    optional_url(url);
 }
 
 fn reply(reply: &mut InReplyTo) {
@@ -872,7 +863,7 @@ mod tests {
             value: "t".to_string(),
             content_type: crate::types::TextType::Text,
             language: None,
-            base: Some("javascript:b".to_string()),
+            base: Some("javascript:b".into()),
             origin: crate::types::TypeOrigin::Declared,
         };
         text_construct(&mut construct);

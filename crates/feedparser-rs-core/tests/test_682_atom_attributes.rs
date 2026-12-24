@@ -71,7 +71,7 @@ fn character_references_do_not_bypass_url_checks() -> Result<()> {
             )
             .as_bytes(),
         )?;
-        Ok(feed.entries[0].link.clone())
+        Ok(feed.entries[0].link.as_deref().map(String::from))
     };
     for (encoded, plain) in [
         ("http://&#49;27.0.0.1/", "http://127.0.0.1/"),

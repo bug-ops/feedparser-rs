@@ -39,7 +39,9 @@ fn test_is_safe_url_6to4_with_blocked_ipv4_is_unsafe() {
 
 fn first_item_link(body: &str) -> Option<String> {
     let feed = parse(body.as_bytes()).expect("the document parses");
-    feed.entries.first().and_then(|entry| entry.link.clone())
+    feed.entries
+        .first()
+        .and_then(|entry| entry.link.as_deref().map(String::from))
 }
 
 #[test]

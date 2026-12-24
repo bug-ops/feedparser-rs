@@ -1,5 +1,7 @@
 use super::{
-    common::{Cloud, Generator, Image, Link, MediaRating, Person, Tag, TextConstruct, TextInput},
+    common::{
+        Cloud, Generator, Image, Link, MediaRating, Person, Tag, TextConstruct, TextInput, Url,
+    },
     entry::Entry,
     field_bases::{FeedField, FieldBases},
     generics::LimitedCollectionExt,
@@ -21,7 +23,7 @@ pub struct FeedMeta {
     /// Detailed title with metadata
     pub title_detail: Option<TextConstruct>,
     /// Primary feed link
-    pub link: Option<String>,
+    pub link: Option<Url>,
     /// All links associated with this feed
     pub links: Vec<Link>,
     /// Feed subtitle/description
@@ -65,9 +67,9 @@ pub struct FeedMeta {
     /// Feed image
     pub image: Option<Image>,
     /// Icon URL (small image)
-    pub icon: Option<String>,
+    pub icon: Option<Url>,
     /// Logo URL (larger image)
-    pub logo: Option<String>,
+    pub logo: Option<Url>,
     /// Feed-level tags/categories
     pub tags: Vec<Tag>,
     /// Unique feed identifier
@@ -75,7 +77,7 @@ pub struct FeedMeta {
     /// Time-to-live (update frequency hint) in minutes (kept as string for API compatibility)
     pub ttl: Option<String>,
     /// URL of documentation for the RSS format used
-    pub docs: Option<String>,
+    pub docs: Option<Url>,
     /// iTunes podcast metadata (if present)
     pub itunes: Option<Box<ItunesFeedMeta>>,
     /// Podcast 2.0 namespace metadata (if present)
@@ -87,7 +89,7 @@ pub struct FeedMeta {
     /// Dublin Core rights (copyright)
     pub dc_rights: Option<String>,
     /// License URL (Creative Commons, etc.)
-    pub license: Option<String>,
+    pub license: Option<Url>,
     /// Syndication module metadata (RSS 1.0)
     pub syndication: Option<Box<SyndicationMeta>>,
     /// Geographic location from `GeoRSS` namespace (feed level, exposed as `where` per Python feedparser API)
@@ -97,7 +99,7 @@ pub struct FeedMeta {
     /// W3C Basic Geo longitude (`geo:long`)
     pub geo_long: Option<String>,
     /// Pagination URL for the next page of results (JSON Feed `next_url`, RFC 5005 `<link rel="next">`)
-    pub next_url: Option<String>,
+    pub next_url: Option<Url>,
     /// Media RSS thumbnails at feed/channel level
     pub media_thumbnail: Vec<super::common::MediaThumbnail>,
     /// Media RSS content items at feed/channel level
@@ -155,7 +157,8 @@ pub struct FeedMeta {
 /// Python feedparser's `FeedParserDict`.
 ///
 /// With the `serde` feature it can be serialized and deserialized. Deserialization
-/// applies no parser limits and no sanitization: only load data this crate produced.
+/// applies no parser limits and no sanitization beyond the scheme check of [`Url`]: only
+/// load data this crate produced.
 #[derive(Debug, Clone, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
@@ -431,7 +434,7 @@ impl FeedMeta {
     #[inline]
     pub fn set_alternate_link(&mut self, href: String, max_links: usize) {
         if self.link.is_none() {
-            self.link = Some(href.clone());
+            self.link = Some(href.as_str().into());
         }
         self.links.try_push_limited(
             Link {

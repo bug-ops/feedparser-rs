@@ -80,6 +80,11 @@ related:
 
 - [x] T038: Bound attributes per tag, `<html>` tags and the weight of open formatting elements (FR-005)
 
+## Parser and sanitizer batch
+
+- [x] T039: Keep the text of elements `ammonia` would delete by their SVG or MathML name (FR-022) (#787)
+- [x] T040: Check the URL scheme when a `Url` is constructed (FR-009) (#797)
+
 ## See Also
 
 - [[MOC-specs]]

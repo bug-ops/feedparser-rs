@@ -39,7 +39,7 @@ pub fn handle_slash_entry_element(element: &str, text: &str, entry: &mut Entry) 
 /// * `entry` - Entry to update
 pub fn handle_wfw_entry_element(element: &str, text: &str, entry: &mut Entry) {
     if element == "commentRss" || element == "commentrss" {
-        entry.wfw_comment_rss = Some(text.trim().to_string());
+        entry.wfw_comment_rss = Some(text.trim().into());
     }
 }
 

@@ -20,7 +20,7 @@ use crate::{
     namespace::media_rss,
     types::{
         Entry, EntryField, FeedMeta, MediaCopyright, MediaCredit, Tag, TextConstruct, TextType,
-        TypeOrigin,
+        TypeOrigin, Url,
     },
 };
 
@@ -133,7 +133,7 @@ fn parse_item_media_meta(
             true
         }
         "copyright" => {
-            let url = find_attribute(attrs, b"url").map(str::to_owned);
+            let url = find_attribute(attrs, b"url").map(Url::from);
             if !form.is_empty() {
                 read_text(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits);
             }

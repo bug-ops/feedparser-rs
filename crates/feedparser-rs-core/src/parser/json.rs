@@ -122,18 +122,19 @@ fn inherit_feed_defaults(entries: &mut [Entry], json: &Value, feed_authors: &[Pe
     // Over the cap no item inherits: the feed keeps its authors. Extensions are not
     // inherited: `inheritable_author_bytes` does not count them, so copying them into
     // every entry would multiply up to the whole extension budget by the entry count.
-    let inheritable_authors: Vec<Person> =
-        if inheritable_author_bytes(feed_authors, None) <= MAX_INHERITED_AUTHOR_BYTES {
-            feed_authors
-                .iter()
-                .map(|person| Person {
-                    json_extensions: HashMap::new(),
-                    ..person.clone()
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
+    let author_bytes = inheritable_author_bytes(feed_authors, None)
+        + rejected_author_url_bytes(json, feed_authors.len());
+    let inheritable_authors: Vec<Person> = if author_bytes <= MAX_INHERITED_AUTHOR_BYTES {
+        feed_authors
+            .iter()
+            .map(|person| Person {
+                json_extensions: HashMap::new(),
+                ..person.clone()
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
 
     for entry in entries {
         if entry.language.is_none()
@@ -214,7 +215,7 @@ fn parse_feed_metadata(json: &Value, feed: &mut FeedMeta, limits: &ParserLimits)
     }
 
     if let Some(url) = link_member(json, "home_page_url") {
-        feed.link = Some(url.to_string());
+        feed.link = Some(url.into());
     }
 
     if let Some(feed_url) = link_member(json, "feed_url") {
@@ -230,11 +231,11 @@ fn parse_feed_metadata(json: &Value, feed: &mut FeedMeta, limits: &ParserLimits)
     }
 
     if let Some(icon) = json.get("icon").and_then(|v| v.as_str()) {
-        feed.icon = Some(icon.to_string());
+        feed.icon = Some(icon.into());
     }
 
     if let Some(favicon) = json.get("favicon").and_then(|v| v.as_str()) {
-        feed.logo = Some(favicon.to_string());
+        feed.logo = Some(favicon.into());
     }
 
     parse_authors(
@@ -268,7 +269,7 @@ fn parse_feed_metadata(json: &Value, feed: &mut FeedMeta, limits: &ParserLimits)
     if let Some(next_url) = json.get("next_url").and_then(|v| v.as_str())
         && !next_url.is_empty()
     {
-        feed.next_url = Some(next_url.to_string());
+        feed.next_url = Some(next_url.into());
     }
 
     if let Some(hubs) = json.get("hubs").and_then(|v| v.as_array()) {
@@ -359,7 +360,7 @@ fn parse_item_identity(json: &Value, entry: &mut Entry, limits: &ParserLimits) -
     };
 
     if let Some(url) = link_member(json, "url") {
-        entry.link = Some(url.to_string());
+        entry.link = Some(url.into());
         let _ = entry
             .links
             .try_push_limited(Link::alternate(url), limits.max_links_per_entry);
@@ -369,7 +370,7 @@ fn parse_item_identity(json: &Value, entry: &mut Entry, limits: &ParserLimits) -
         let _ = entry
             .links
             .try_push_limited(Link::related(external_url), limits.max_links_per_entry);
-        entry.external_url = Some(external_url.to_string());
+        entry.external_url = Some(external_url.into());
     }
 
     mistyped
@@ -493,6 +494,24 @@ fn parse_authors(
         *author_detail = Some(parsed.clone());
         let _ = authors.try_push_limited(parsed, limits.max_authors);
     }
+}
+
+/// Length of the `url` and `avatar` members that the scheme check blanked in the first
+/// `count` authors, which are the ones [`parse_authors`] stored.
+fn rejected_author_url_bytes(json: &Value, count: usize) -> usize {
+    let authors = json.get("authors").and_then(Value::as_array).map_or_else(
+        || json.get("author").map_or(&[][..], std::slice::from_ref),
+        Vec::as_slice,
+    );
+    authors
+        .iter()
+        .filter_map(Value::as_object)
+        .take(count)
+        .flat_map(|author| ["url", "avatar"].map(|key| author.get(key).and_then(Value::as_str)))
+        .flatten()
+        .filter(|url| !is_linkable(url))
+        .map(str::len)
+        .sum()
 }
 
 /// The `_`-prefixed members of a JSON Feed author, attachment or hub object, which the

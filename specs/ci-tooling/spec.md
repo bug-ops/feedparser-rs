@@ -163,6 +163,16 @@ job SHALL time out after 20 minutes, twice the one measured duration (#772).
 
 **Priority**: should
 
+### FR-015
+
+WHEN a pull request from a branch of this repository is opened, updated or reopened THE SYSTEM SHALL
+label it with `labeler.yml`, triggered by `pull_request` (#795). Fork pull requests are skipped, not
+failed, since their token is read-only. The workflow file comes from the pull request's merge commit,
+so a Dependabot bump of an action used there runs the new version with `pull-requests: write` before
+review.
+
+**Priority**: should
+
 ## 4. Non-Functional Requirements
 
 ### NFR-SEC-001
@@ -187,6 +197,7 @@ Tasks: `fmt`, `fmt:{rust,python,node,check}`, `lint:{clippy,doc,python,node}`, `
 | Release leg fails on a pull request | Release is not part of `ci-success`; the failure does not block the merge gate |
 | A person rebases or amends a Dependabot branch | Auto-merge is not enabled; if it was enabled, it is disabled (FR-008) |
 | The job that disables auto-merge fails or starts late | Best effort: it is not a required check |
+| Pull request from a fork | The labeler job is skipped; the pull request stays unlabelled (FR-015) |
 
 ## 7. Success Criteria
 
@@ -217,7 +228,8 @@ not a clean checkout, and no CI or release run of this change existed yet.
 - Some tests outside `tests/common/linear.rs` keep absolute wall-clock bounds (#783).
 - As of 2026-12-24 the auto-merge workflow does not start (`startup_failure`): GitHub's default event
   policy blocks `pull_request_target`, so FR-008 is not in effect until the trigger is allowed or the
-  workflow is redesigned.
+  workflow is redesigned. `dependabot-automerge.yml` keeps that trigger (only the labeler moved,
+  FR-015), so the maintainer has to allow it in the repository's Actions policy (#806).
 - Coverage, benchmarks and helper targets of the former `Makefile.toml` without a task are run with
   cargo directly.
 

@@ -179,6 +179,16 @@ round-trip through `serde` (#707).
 
 **Priority**: should
 
+### FR-016
+
+WHEN an `itunes:image` `href` has a scheme that is not acceptable ([[safety/spec]] FR-009) THE
+SYSTEM SHALL NOT let it replace an acceptable one already stored, at feed and item level, and the
+feed-level promotion (FR-003) SHALL NOT replace an acceptable, non-empty `image` URL with it (#796).
+A lone rejected `href` still gives `""` in `itunes.image` and, when the feed has no other image,
+in `image`.
+
+**Priority**: must
+
 ## 4. Non-Functional Requirements
 
 ### NFR-REL-001
@@ -202,11 +212,12 @@ time_splits }`, `PodcastValueTimeSplit`, `PodcastChat { server, protocol, accoun
 | Self-closing `podcast:person` | Ignored |
 | Empty feed-level iTunes text element | Keeps the earlier value ([[core-parsing/spec]] FR-019, #639) |
 | `itunes:category` without `text` | Adds no tag; its nested categories are processed as top-level (FR-001) |
+| RSS `<image>` with a good URL and a `javascript:` `itunes:image`, in either order | `image` keeps the good URL (FR-016) |
 
 ## 7. Success Criteria
 
 `test_podcast_namespace.rs`, `test_acceptance_podcast_ns.rs`, `test_podcast_stream_position.rs`,
-`test_itunes_category_limit.rs`, `test_655_itunes_category_nested.rs`, `test_660_itunes_category_depth.rs`, `test_631_atom_itunes_author.rs`, `test_635_entry_image.rs`, `test_nested_text_and_empty_values.rs`, `test_706_itunes_keywords_tags.rs`, parser unit tests and the binding tests pass.
+`test_itunes_category_limit.rs`, `test_655_itunes_category_nested.rs`, `test_660_itunes_category_depth.rs`, `test_631_atom_itunes_author.rs`, `test_635_entry_image.rs`, `test_nested_text_and_empty_values.rs`, `test_706_itunes_keywords_tags.rs`, `acceptance_796_bad_image.rs`, `acceptance_796_bad_image_holdout.rs`, parser unit tests and the binding tests pass.
 
 ## 8. Agent Boundaries
 
@@ -231,6 +242,7 @@ time_splits }`, `PodcastValueTimeSplit`, `PodcastChat { server, protocol, accoun
 - `PodcastMeta::transcripts` exists but no parser fills it; channel-level `podcast:transcript` is
   ignored. [NEEDS CLARIFICATION: parse it or remove the field.]
 - Podcast text fields are not HTML-sanitized (see [[safety/spec]]).
+- A repeated `itunes:new-feed-url` with a rejected scheme replaces a good value with `""` (#801).
 
 ## See Also
 

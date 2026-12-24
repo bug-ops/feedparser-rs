@@ -61,7 +61,7 @@ pub(crate) fn handle_entry_prose(
                 value,
                 content_type: Some(content_type.into()),
                 language: lang.filter(|s| !s.is_empty()).map(Into::into),
-                base: base.filter(|s| !s.is_empty()).map(ToString::to_string),
+                base: base.filter(|s| !s.is_empty()).map(Into::into),
                 src: None,
             },
             limits.max_content_blocks,

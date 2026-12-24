@@ -11,7 +11,7 @@ use crate::{
         PodcastFollow, PodcastFunding, PodcastIntegrity, PodcastLocation, PodcastMeta,
         PodcastPerson, PodcastRemoteItem, PodcastSocialInteract, PodcastSoundbite,
         PodcastTranscript, PodcastTxt, PodcastUpdateFrequency, PodcastValue, PodcastValueRecipient,
-        PodcastValueTimeSplit, Source, Tag,
+        PodcastValueTimeSplit, Source, Tag, Url,
     },
     util::{
         base_url::BaseUrlContext,
@@ -32,8 +32,7 @@ use super::common::{
 };
 use super::{
     context::{
-        EntryCtx, ImpliedEnds, ItemName, ItemScope, Resync, XmlCtx, XmlReader,
-        parse_with_implied_ends,
+        EntryCtx, ImpliedEnds, ItemName, ItemScope, Resync, XmlCtx, XmlReader, parse_with_late_base,
     },
     feed_ns::dispatch_feed_namespace,
     item_ns::{ItemFormat, RssItem, add_last_author, classify, core_name, dispatch_item_namespace},
@@ -54,8 +53,38 @@ struct ChannelCtx<'r, 'd, 'p> {
     xml: XmlCtx<'r, 'd>,
     /// xml:base resolution context; mutated when `<link>` sets the channel base URL.
     base: &'p mut BaseUrlContext,
+    /// What items need to know about that base.
+    items: &'p mut ItemBase,
     /// xml:lang inherited by elements that don't declare their own.
     lang: Option<&'p str>,
+}
+
+impl ChannelCtx<'_, '_, '_> {
+    /// Makes the channel link the base of a feed that declares none.
+    fn adopt_link_base(&mut self, link: &str) {
+        if self.base.base().is_none() {
+            self.base.update_base(link);
+            self.items.adopted = self.base.base().map(String::from);
+        }
+    }
+}
+
+/// The base of items that precede the channel `<link>` it comes from (#789).
+#[derive(Default)]
+struct ItemBase {
+    /// Stands in, for items only, while the channel has no base yet.
+    fallback: Option<BaseUrlContext>,
+    /// Whether an item was read while the channel had no base.
+    missed: bool,
+    /// The base taken from the channel `<link>`.
+    adopted: Option<String>,
+}
+
+impl ItemBase {
+    /// The adopted base, when items were read before it.
+    fn late(self) -> Option<String> {
+        self.adopted.filter(|_| self.missed)
+    }
 }
 
 /// Parse RSS 2.0 feed from raw bytes
@@ -131,18 +160,20 @@ pub fn parse_rss20_with_options(
         fallback_container: Some("rss"),
         barrier: None,
     };
-    Ok(parse_with_implied_ends(scope, |implied| {
-        parse_rss20_pass(data, options, base, implied)
+    Ok(parse_with_late_base(scope, |implied, item_base| {
+        parse_rss20_pass(data, options, base, item_base, implied)
     }))
 }
 
-/// One parsing pass; also reports whether the reader had to resynchronise.
+/// One parsing pass; also reports whether the reader had to resynchronise and the base
+/// that items preceding the channel link missed.
 fn parse_rss20_pass<'a>(
     data: &'a [u8],
     options: &ParseOptions,
     base: &BaseUrlContext,
+    item_base: Option<&str>,
     implied: Option<ImpliedEnds<'a>>,
-) -> (ParsedFeed, Option<Resync>) {
+) -> (ParsedFeed, Option<Resync>, Option<String>) {
     let limits = &options.limits;
     let mut reader = XmlReader::with_limits(data, limits).with_implied_ends(implied);
 
@@ -152,6 +183,10 @@ fn parse_rss20_pass<'a>(
     let mut buf = Vec::with_capacity(EVENT_BUFFER_CAPACITY);
     let mut depth: usize = 1;
     let mut base_ctx = base.clone();
+    let mut items = ItemBase {
+        fallback: item_base.map(|late| base.child_with_base(late)),
+        ..ItemBase::default()
+    };
     let mut root_lang = None;
 
     loop {
@@ -174,6 +209,7 @@ fn parse_rss20_pass<'a>(
                     limits,
                     &mut depth,
                     &mut base_ctx,
+                    &mut items,
                     // An explicit empty xml:lang clears the inherited language.
                     declared_lang
                         .as_deref()
@@ -199,6 +235,7 @@ fn parse_rss20_pass<'a>(
                         limits,
                     },
                     base: &mut base_ctx,
+                    items: &mut items,
                     lang: root_lang.as_deref(),
                 };
                 parse_root_item(&mut ctx, &element, &mut feed, form);
@@ -217,7 +254,7 @@ fn parse_rss20_pass<'a>(
         feed.feed.language = root_lang.map(Into::into);
     }
 
-    (feed, reader.into_resync())
+    (feed, reader.into_resync(), items.late())
 }
 
 /// Reads an `<item>` that is a direct child of the root element.
@@ -243,6 +280,7 @@ fn parse_channel(
     limits: &ParserLimits,
     depth: &mut usize,
     base_ctx: &mut BaseUrlContext,
+    items: &mut ItemBase,
     lang: Option<&str>,
 ) -> Result<()> {
     let mut buf = Vec::with_capacity(EVENT_BUFFER_CAPACITY);
@@ -253,6 +291,7 @@ fn parse_channel(
             limits,
         },
         base: base_ctx,
+        items,
         lang,
     };
 
@@ -378,15 +417,14 @@ fn dispatch_scoped_channel_tag(
     let mut child = ChannelCtx {
         xml: ctx.xml.reborrow(),
         base: &mut base,
+        items: &mut *ctx.items,
         lang: ctx.lang,
     };
     dispatch_channel_tag(&mut child, element, attrs, feed, depth, form);
-    // The channel link is the base of a feed that declares none.
-    if ctx.base.base().is_none()
-        && name.as_ref() == "link"
+    if name.as_ref() == "link"
         && let Some(link) = &feed.feed.link
     {
-        ctx.base.update_base(link);
+        ctx.adopt_link_base(link);
     }
 }
 
@@ -509,7 +547,13 @@ fn parse_channel_item(
 
     let item_lang = extract_xml_lang(element, ctx.xml.limits.max_attribute_length);
     let effective_lang = item_lang.as_deref().or(ctx.lang).filter(|s| !s.is_empty());
-    let item_base = scoped_base(ctx.base, element, ctx.xml.limits.max_attribute_length);
+    let outer_base = if ctx.base.base().is_some() {
+        &*ctx.base
+    } else {
+        ctx.items.missed = true;
+        ctx.items.fallback.as_ref().unwrap_or(ctx.base)
+    };
+    let item_base = scoped_base(outer_base, element, ctx.xml.limits.max_attribute_length);
     let depth_before = *depth;
 
     match parse_item(&mut ctx.xml, depth, &item_base, effective_lang, form) {
@@ -562,18 +606,16 @@ fn parse_enclosure(attrs: &[(Vec<u8>, String)], limits: &ParserLimits) -> Option
         }
     }
 
-    if url.is_empty() {
-        None
-    } else {
-        Some(Enclosure {
-            url: url.into(),
+    Url::accepted(url)
+        .filter(|url| !url.is_empty())
+        .map(|url| Enclosure {
+            url,
             length,
             enclosure_type: enc_type.map(Into::into),
             title: None,
             duration: None,
             ..Enclosure::default()
         })
-    }
 }
 
 /// Parse standard RSS 2.0 channel elements
@@ -620,9 +662,7 @@ fn parse_channel_text(ctx: &mut ChannelCtx, tag: &[u8], feed: &mut ParsedFeed) -
             feed.feed
                 .set_alternate_link(href, ctx.xml.limits.max_links_per_feed);
 
-            if ctx.base.base().is_none() {
-                ctx.base.update_base(&link_text);
-            }
+            ctx.adopt_link_base(&link_text);
         }
         b"description" => {
             let text = read_prose(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits);
@@ -664,7 +704,7 @@ fn parse_channel_text(ctx: &mut ChannelCtx, tag: &[u8], feed: &mut ParsedFeed) -
         b"docs" => {
             let text = read_text(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits);
             if !text.is_empty() {
-                feed.feed.docs = Some(ctx.base.resolve_reference_or_keep(text));
+                feed.feed.docs = Some(ctx.base.resolve_reference_or_keep(text).into());
             }
         }
         _ => return false,
@@ -1075,7 +1115,7 @@ pub(super) fn parse_item_enclosure(
 ) -> Result<()> {
     if let Some(mut enclosure) = parse_enclosure(attrs, ctx.xml.limits) {
         enclosure.url = ctx.base.resolve_safe(&enclosure.url).into();
-        // Empty means the URL was blanked for its scheme.
+        // Empty means the URL was blocked as unsafe.
         if !enclosure.url.is_empty() && !item.has_atom_enclosure(&enclosure.url) {
             let link = Link {
                 href: enclosure.url.clone(),
@@ -1152,7 +1192,7 @@ fn parse_item_text(ctx: &mut EntryCtx, tag: &[u8], entry: &mut Entry, form: Elem
         b"comments" => {
             let text = read_item_text(&mut ctx.xml, form);
             if !keeps_earlier_value(&text, entry.comments.as_deref()) {
-                entry.comments = Some(ctx.base.resolve_reference_or_keep(text));
+                entry.comments = Some(ctx.base.resolve_reference_or_keep(text).into());
             }
         }
         _ => return false,
@@ -1209,7 +1249,7 @@ fn parse_item_links(
                 && let resolved = ctx.base.resolve_safe(&text)
                 && !resolved.is_empty()
             {
-                entry.link = Some(resolved.clone());
+                entry.link = Some(resolved.as_str().into());
                 item.provisional_link = Some(resolved.clone().into());
                 entry.links.try_push_limited(
                     Link {
@@ -2102,7 +2142,7 @@ fn parse_text_input(
                     b"link" => {
                         let base = scoped_base(base, &e, limits.max_attribute_length);
                         let text = read_text(reader, buf, limits);
-                        ti.link = Some(base.resolve_reference_or_keep(text));
+                        ti.link = Some(base.resolve_reference_or_keep(text).into());
                     }
                     _ => {}
                 }
@@ -2186,7 +2226,7 @@ fn parse_skip_days(
 fn parse_source(xml: &mut XmlCtx, attrs: &[(Vec<u8>, String)], form: ElementForm) -> Source {
     // RSS 2.0: <source url="...">Title text</source>
     // The url attribute becomes link; the text content becomes title.
-    let link = find_attribute(attrs, b"url").map(ToOwned::to_owned);
+    let link = find_attribute(attrs, b"url").map(Url::from);
     let id = None;
 
     let raw_title = read_item_prose(xml, form).into_string();
@@ -6752,7 +6792,17 @@ mod tests {
         let mut feed = ParsedFeed::new();
         let mut depth = 3;
         let mut base = BaseUrlContext::new();
-        parse_channel(&mut reader, &mut feed, &limits, &mut depth, &mut base, None).unwrap();
+        let mut items = ItemBase::default();
+        parse_channel(
+            &mut reader,
+            &mut feed,
+            &limits,
+            &mut depth,
+            &mut base,
+            &mut items,
+            None,
+        )
+        .unwrap();
         assert_eq!(depth, 3);
         assert_eq!(feed.entries.len(), 1);
         assert!(feed.bozo);

@@ -1,7 +1,7 @@
 use super::{
     common::{
         Content, Enclosure, Image, Link, MediaContent, MediaCopyright, MediaCredit, MediaRating,
-        MediaThumbnail, Person, Source, Tag, TextConstruct,
+        MediaThumbnail, Person, Source, Tag, TextConstruct, Url,
     },
     field_bases::{EntryField, FieldBases},
     generics::LimitedCollectionExt,
@@ -23,7 +23,7 @@ pub struct Entry {
     /// Detailed title with metadata
     pub title_detail: Option<TextConstruct>,
     /// Primary link
-    pub link: Option<String>,
+    pub link: Option<Url>,
     /// All links associated with this entry
     pub links: Vec<Link>,
     /// Entry subtitle (Atom §4.2.12 at entry level)
@@ -71,7 +71,7 @@ pub struct Entry {
     /// Media enclosures (audio, video, etc.)
     pub enclosures: Vec<Enclosure>,
     /// Comments URL or text
-    pub comments: Option<String>,
+    pub comments: Option<Url>,
     /// Source feed reference
     pub source: Option<Source>,
     /// Entry-level image: item or entry `itunes:image` href, or a JSON Feed item `image`
@@ -115,7 +115,7 @@ pub struct Entry {
     /// W3C Basic Geo longitude (`geo:long`)
     pub geo_long: Option<String>,
     /// License URL (Creative Commons, etc.)
-    pub license: Option<String>,
+    pub license: Option<Url>,
     /// Atom Threading Extensions: entries this is a reply to (thr:in-reply-to)
     pub in_reply_to: Vec<InReplyTo>,
     /// Atom Threading Extensions: total response count (thr:total)
@@ -128,7 +128,7 @@ pub struct Entry {
     /// Slash namespace: hit parade (`slash:hit_parade`)
     pub slash_hit_parade: Option<String>,
     /// WFW namespace: comment RSS feed URL (`wfw:commentRss`)
-    pub wfw_comment_rss: Option<String>,
+    pub wfw_comment_rss: Option<Url>,
     /// Whether the RSS `<guid>` is a permalink (`isPermaLink` attribute).
     ///
     /// `true` when `isPermaLink="true"` or the attribute is absent (RSS 2.0 default).
@@ -137,7 +137,7 @@ pub struct Entry {
     /// Entry language (JSON Feed `language` field)
     pub language: Option<super::common::SmallString>,
     /// External URL where the full content lives (JSON Feed `external_url`)
-    pub external_url: Option<String>,
+    pub external_url: Option<Url>,
     /// Custom JSON Feed extension objects captured from this item.
     ///
     /// Same capture mechanism as [`super::feed::FeedMeta::json_extensions`],
@@ -315,7 +315,7 @@ impl Entry {
     #[inline]
     pub fn set_alternate_link(&mut self, href: String, max_links: usize) {
         if self.link.is_none() {
-            self.link = Some(href.clone());
+            self.link = Some(href.as_str().into());
         }
         self.links.try_push_limited(
             Link {

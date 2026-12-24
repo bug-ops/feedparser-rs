@@ -10,13 +10,9 @@ use crate::{
     namespace::namespaces,
     types::{
         Content, Enclosure, Entry, EntryField, FeedVersion, FieldBases, Generator, Link, MimeType,
-        ParsedFeed, Person, Source, Tag, TextConstruct, TextType, TypeOrigin,
+        ParsedFeed, Person, Source, Tag, TextConstruct, TextType, TypeOrigin, Url,
     },
-    util::{
-        base_url::BaseUrlContext,
-        parse_date,
-        url_scheme::{SchemeClass, classify as classify_url},
-    },
+    util::{base_url::BaseUrlContext, parse_date, url_scheme::is_unacceptable},
 };
 use quick_xml::events::{BytesStart, Event, attributes::Attribute};
 
@@ -51,6 +47,9 @@ struct FeedCtx<'r, 'd, 'p> {
     base: &'p BaseUrlContext,
     /// xml:lang inherited by elements that don't declare their own.
     lang: Option<&'p str>,
+    /// Length of the stored authors' URIs that the scheme check blanked. It still counts
+    /// against the cap on the author data that entries inherit.
+    rejected_author_url_bytes: &'p mut usize,
 }
 
 /// Namespace URIs whose names are core elements of an Atom entry.
@@ -151,6 +150,7 @@ fn parse_atom10_pass<'a>(
     let mut depth: usize = 1;
     let mut base_ctx = base.clone();
     let mut found_feed_element = false;
+    let mut rejected_author_url_bytes = 0;
 
     loop {
         match reader.read_event_into(&mut buf) {
@@ -187,6 +187,7 @@ fn parse_atom10_pass<'a>(
                     &mut depth,
                     &base_ctx,
                     feed_lang.as_deref(),
+                    &mut rejected_author_url_bytes,
                 ) {
                     feed.bozo = true;
                     feed.bozo_exception = Some(e.to_string());
@@ -197,7 +198,7 @@ fn parse_atom10_pass<'a>(
                 if feed.feed.link.is_none()
                     && let Some(id) = feed.feed.id.as_deref()
                 {
-                    feed.feed.link = Some(id.to_string());
+                    feed.feed.link = Some(id.into());
                 }
                 depth = depth.saturating_sub(1);
             }
@@ -214,7 +215,7 @@ fn parse_atom10_pass<'a>(
         buf.clear();
     }
 
-    inherit_feed_authors(&mut feed);
+    inherit_feed_authors(&mut feed, rejected_author_url_bytes);
     inherit_feed_base(&mut feed.feed, base_ctx.base());
 
     reader.report_defects(&mut feed);
@@ -224,10 +225,10 @@ fn parse_atom10_pass<'a>(
 
 /// RFC 4287 §4.1.2: entries with no authors inherit feed-level authors, unless that
 /// data exceeds [`MAX_INHERITED_AUTHOR_BYTES`].
-fn inherit_feed_authors(feed: &mut ParsedFeed) {
+fn inherit_feed_authors(feed: &mut ParsedFeed, rejected_url_bytes: usize) {
     let meta = &feed.feed;
     if meta.authors.is_empty()
-        || inheritable_author_bytes(&meta.authors, meta.author.as_deref())
+        || inheritable_author_bytes(&meta.authors, meta.author.as_deref()) + rejected_url_bytes
             > MAX_INHERITED_AUTHOR_BYTES
     {
         return;
@@ -309,6 +310,7 @@ fn parse_feed_element(
     depth: &mut usize,
     base_ctx: &BaseUrlContext,
     feed_lang: Option<&str>,
+    rejected_author_url_bytes: &mut usize,
 ) -> Result<()> {
     let mut buf = Vec::with_capacity(EVENT_BUFFER_CAPACITY);
     let mut ctx = FeedCtx {
@@ -319,6 +321,7 @@ fn parse_feed_element(
         },
         base: base_ctx,
         lang: feed_lang,
+        rejected_author_url_bytes,
     };
 
     loop {
@@ -333,6 +336,7 @@ fn parse_feed_element(
                     xml: ctx.xml.reborrow(),
                     base: &base,
                     lang: ctx.lang,
+                    rejected_author_url_bytes: &mut *ctx.rejected_author_url_bytes,
                 };
                 dispatch_feed_tag(&mut child, &element, feed, depth, form);
                 *depth = depth.saturating_sub(1);
@@ -458,7 +462,7 @@ fn parse_feed_core_text(
                 parse_generator(ctx.xml.reader, ctx.xml.buf, element, ctx.xml.limits);
             generator.href = generator
                 .href
-                .map(|href| ctx.base.resolve_reference_or_keep(href));
+                .map(|href| ctx.base.resolve_reference_or_keep(href.into_inner()).into());
             if !keeps_earlier_value(&generator.name, feed.feed.generator.as_deref()) {
                 feed.feed.set_generator(generator);
             }
@@ -466,13 +470,13 @@ fn parse_feed_core_text(
         b"icon" => {
             let url = read_text(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits);
             if !url.is_empty() {
-                feed.feed.icon = Some(ctx.base.resolve_safe(&url));
+                feed.feed.icon = Some(ctx.base.resolve_safe(&url).into());
             }
         }
         b"logo" => {
             let url = read_text(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits);
             if !url.is_empty() {
-                feed.feed.logo = Some(ctx.base.resolve_safe(&url));
+                feed.feed.logo = Some(ctx.base.resolve_safe(&url).into());
             }
         }
         b"rights" | b"copyright" => {
@@ -500,7 +504,7 @@ fn parse_feed_link_or_category(
                 ctx.xml.limits.max_attribute_length,
             ) {
                 link.href = ctx.base.resolve_safe(&link.href).into();
-                // Empty covers a URL blanked for its scheme: it must not mask a later link.
+                // An empty target must not mask a later link.
                 if link.href.is_empty() {
                     if !form.is_empty() {
                         skip_to_end(ctx.xml.reader, ctx.xml.buf, b"link");
@@ -509,13 +513,13 @@ fn parse_feed_link_or_category(
                 }
 
                 if feed.feed.link.is_none() && link.rel.as_deref() == Some("alternate") {
-                    feed.feed.link = Some(link.href.to_string());
+                    feed.feed.link = Some(link.href.clone());
                 }
                 if feed.feed.license.is_none() && link.rel.as_deref() == Some("license") {
-                    feed.feed.license = Some(link.href.to_string());
+                    feed.feed.license = Some(link.href.clone());
                 }
                 if feed.feed.next_url.is_none() && link.rel.as_deref() == Some("next") {
-                    feed.feed.next_url = Some(link.href.to_string());
+                    feed.feed.next_url = Some(link.href.clone());
                 }
                 feed.feed
                     .links
@@ -542,11 +546,12 @@ fn parse_feed_link_or_category(
 
 /// Parse feed-level `<author>` and `<contributor>` elements.
 fn parse_feed_person(ctx: &mut FeedCtx, local: &str, feed: &mut ParsedFeed, depth: &mut usize) {
-    let Ok(person) = parse_person(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, depth, ctx.base)
+    let Ok((person, rejected_uri_bytes)) =
+        parse_person(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, depth, ctx.base)
     else {
         return;
     };
-    if is_blank_person(&person) {
+    if is_blank_person(&person, rejected_uri_bytes) {
         return;
     }
     if local == "contributor" {
@@ -558,9 +563,13 @@ fn parse_feed_person(ctx: &mut FeedCtx, local: &str, feed: &mut ParsedFeed, dept
     if feed.feed.author.is_none() {
         feed.feed.set_author(person.clone());
     }
-    feed.feed
+    if feed
+        .feed
         .authors
-        .try_push_limited(person, ctx.xml.limits.max_authors);
+        .try_push_limited(person, ctx.xml.limits.max_authors)
+    {
+        *ctx.rejected_author_url_bytes += rejected_uri_bytes;
+    }
 }
 
 /// Applies the entry limit to a feed-level `<entry>`.
@@ -823,7 +832,7 @@ fn parse_rss_atom_link(
         }
         rel => {
             if rel == Some("license") && entry.license.is_none() {
-                entry.license = Some(link.href.to_string());
+                entry.license = Some(link.href.clone());
             }
             entry
                 .links
@@ -914,7 +923,7 @@ fn parse_entry_content(
 }
 
 /// Resolves a link target, or `None` when nothing is left: an empty `href` with no base
-/// to stand for, or a URL blanked for its scheme.
+/// to stand for, or a URL blocked as unsafe.
 fn resolve_link_href(base: &BaseUrlContext, href: &str) -> Option<String> {
     let resolved = base.resolve_safe(href);
     (!resolved.is_empty()).then_some(resolved)
@@ -958,10 +967,10 @@ fn parse_entry_link(
         return;
     };
     if entry.link.is_none() && link.rel.as_deref() == Some("alternate") {
-        entry.link = Some(link.href.to_string());
+        entry.link = Some(link.href.clone());
     }
     if entry.license.is_none() && link.rel.as_deref() == Some("license") {
-        entry.license = Some(link.href.to_string());
+        entry.license = Some(link.href.clone());
     }
     if link.rel.as_deref() == Some("enclosure") {
         entry
@@ -1000,7 +1009,7 @@ fn parse_entry_person(
     depth: usize,
 ) {
     let mut depth = depth;
-    let Ok(person) = parse_person(
+    let Ok((person, rejected_uri_bytes)) = parse_person(
         ctx.xml.reader,
         ctx.xml.buf,
         ctx.xml.limits,
@@ -1009,7 +1018,7 @@ fn parse_entry_person(
     ) else {
         return;
     };
-    if is_blank_person(&person) {
+    if is_blank_person(&person, rejected_uri_bytes) {
         return;
     }
     if local == "contributor" {
@@ -1035,7 +1044,7 @@ fn parse_entry_person(
 fn promote_entry_id_to_link(entry: &mut Entry) {
     if let Some(id) = entry.id.as_deref() {
         if entry.link.is_none() {
-            entry.link = Some(id.to_string());
+            entry.link = Some(id.into());
             entry.guidislink = Some(true);
         } else {
             entry.guidislink = Some(false);
@@ -1145,19 +1154,21 @@ fn parse_text_construct(
         value,
         content_type,
         language: effective_lang.filter(|s| !s.is_empty()).map(Into::into),
-        base,
+        base: base.map(Into::into),
         origin: TypeOrigin::Declared,
     }
 }
 
-/// Parse <person> element (author, contributor)
+/// Parse <person> element (author, contributor).
+///
+/// Also returns the length of a `<uri>` that the scheme check blanked, zero otherwise.
 pub(super) fn parse_person(
     reader: &mut XmlReader<'_>,
     buf: &mut Vec<u8>,
     limits: &ParserLimits,
     depth: &mut usize,
     base: &BaseUrlContext,
-) -> Result<Person> {
+) -> Result<(Person, usize)> {
     let mut name = None;
     let mut email = None;
     let mut uri = None;
@@ -1192,18 +1203,25 @@ pub(super) fn parse_person(
         buf.clear();
     }
 
-    Ok(Person {
+    let rejected_uri_bytes = uri
+        .as_deref()
+        .filter(|uri| is_unacceptable(uri))
+        .map_or(0, str::len);
+    let person = Person {
         name,
         email,
-        uri,
+        uri: uri.map(Into::into),
         avatar: None,
         ..Person::default()
-    })
+    };
+    Ok((person, rejected_uri_bytes))
 }
 
-/// Whether a person element carried no name, email or URI at all.
-pub(super) fn is_blank_person(person: &Person) -> bool {
-    person.name.as_deref().is_none_or(str::is_empty)
+/// Whether a person element carried no name, email or URI at all. A rejected URI, which
+/// `person` holds blank, still counts.
+pub(super) fn is_blank_person(person: &Person, rejected_uri_bytes: usize) -> bool {
+    rejected_uri_bytes == 0
+        && person.name.as_deref().is_none_or(str::is_empty)
         && person.email.as_deref().is_none_or(str::is_empty)
         && person.uri.as_deref().is_none_or(str::is_empty)
 }
@@ -1231,7 +1249,7 @@ fn parse_generator(
 
     Generator {
         name: read_text(reader, buf, limits),
-        href: uri,
+        href: uri.map(Into::into),
         version,
     }
 }
@@ -1272,7 +1290,7 @@ fn parse_content(ctx: &mut EntryCtx, e: &quick_xml::events::BytesStart) -> Conte
         Some(l) => Some(l.as_str()),
         None => ctx.lang,
     };
-    let effective_base = ctx.base.base().map(ToString::to_string);
+    let effective_base = ctx.base.base().map(Url::from);
 
     // RFC 4287 §4.1.3.2: when src is present, content is out-of-line; value is empty.
     if src.is_some() {
@@ -1282,14 +1300,14 @@ fn parse_content(ctx: &mut EntryCtx, e: &quick_xml::events::BytesStart) -> Conte
             content_type,
             language: effective_lang.filter(|s| !s.is_empty()).map(Into::into),
             base: effective_base,
-            src,
+            src: src.map(Into::into),
         };
     }
 
     let mut base = effective_base;
     let (value, content_type) = if is_xhtml {
         let xhtml = read_xhtml_content(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits);
-        base = xhtml.base_within(ctx.base);
+        base = xhtml.base_within(ctx.base).map(Into::into);
         (xhtml.value, content_type)
     } else {
         let cdata = if content_type.as_deref() == Some(MimeType::TEXT_PLAIN) {
@@ -1361,14 +1379,14 @@ fn parse_content_empty(
         Some(l) => Some(l.as_str()),
         None => lang,
     };
-    let effective_base = base_ctx.base().map(ToString::to_string);
+    let effective_base = base_ctx.base().map(Url::from);
 
     src.map(|src_val| Content {
         value: String::new(),
         content_type,
         language: effective_lang.filter(|s| !s.is_empty()).map(Into::into),
         base: effective_base,
-        src: Some(src_val),
+        src: Some(src_val.into()),
     })
 }
 
@@ -1404,7 +1422,6 @@ impl SourceFields {
     ) {
         if let Some(mut lnk) =
             Link::from_attributes(element.attributes().flatten(), limits.max_attribute_length)
-            && classify_url(&lnk.href) != SchemeClass::Unacceptable
         {
             if let Some(href) = base.resolve_reference(&lnk.href) {
                 lnk.href = href.into();
@@ -1447,7 +1464,7 @@ impl SourceFields {
         Source {
             title: self.title,
             href: None,
-            link: self.link,
+            link: self.link.map(Into::into),
             author: self.author,
             id: self.id,
             links: self.links,
@@ -1455,7 +1472,7 @@ impl SourceFields {
             updated_str: self.updated_str,
             rights: self.rights,
             guidislink,
-            base: base.base().map(String::from),
+            base: base.base().map(Url::from),
         }
     }
 }
@@ -1515,7 +1532,8 @@ fn parse_atom_source(
                         }
                     }
                     b"author" if !form.is_empty() => {
-                        if let Ok(person) = parse_person(reader, buf, limits, depth, &element_base)
+                        if let Ok((person, _)) =
+                            parse_person(reader, buf, limits, depth, &element_base)
                         {
                             fields.author = person.flat_string().map(|s| s.to_string());
                         }
@@ -2959,14 +2977,17 @@ mod tests {
             <title>Test</title>
             <entry>
                 <title>Entry</title>
-                <id>urn:uuid:1234</id>
+                <id>http://example.com/1234</id>
                 <updated>2024-01-01T00:00:00Z</updated>
             </entry>
         </feed>"#;
 
         let feed = parse_atom10(xml).unwrap();
         assert_eq!(feed.entries[0].guidislink, Some(true));
-        assert_eq!(feed.entries[0].link.as_deref(), Some("urn:uuid:1234"));
+        assert_eq!(
+            feed.entries[0].link.as_deref(),
+            Some("http://example.com/1234")
+        );
     }
 
     #[test]
@@ -3563,6 +3584,7 @@ mod tests {
                 },
                 base: &base,
                 lang: None,
+                rejected_author_url_bytes: &mut 0,
             };
             let mut feed = ParsedFeed::new();
             assert!(

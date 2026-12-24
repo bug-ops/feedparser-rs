@@ -28,10 +28,10 @@ fn resolve_feed(feed: &mut FeedMeta, base: &BaseUrlContext) {
         &mut feed.next_url,
     ];
     for member in members.into_iter().flatten() {
-        resolve_string(member, base);
+        resolve(member, base);
     }
     for link in &mut feed.links {
-        resolve_newtype(&mut link.href, base);
+        resolve(&mut link.href, base);
     }
     for person in feed.authors.iter_mut().chain(&mut feed.author_detail) {
         resolve_person(person, base);
@@ -43,38 +43,32 @@ fn resolve_entry(entry: &mut Entry, base: &BaseUrlContext) {
         .into_iter()
         .flatten()
     {
-        resolve_string(member, base);
+        resolve(member, base);
     }
     for link in &mut entry.links {
-        resolve_newtype(&mut link.href, base);
+        resolve(&mut link.href, base);
     }
     if let Some(image) = &mut entry.image {
-        resolve_newtype(&mut image.url, base);
+        resolve(&mut image.url, base);
     }
     for enclosure in &mut entry.enclosures {
-        resolve_newtype(&mut enclosure.url, base);
+        resolve(&mut enclosure.url, base);
     }
     for person in entry.authors.iter_mut().chain(&mut entry.author_detail) {
         resolve_person(person, base);
     }
     for content in &mut entry.content {
-        content.base = base.base().map(String::from);
+        content.base = base.base().map(Url::from);
     }
 }
 
 fn resolve_person(person: &mut Person, base: &BaseUrlContext) {
     for member in [&mut person.uri, &mut person.avatar].into_iter().flatten() {
-        resolve_string(member, base);
+        resolve(member, base);
     }
 }
 
-fn resolve_string(url: &mut String, base: &BaseUrlContext) {
-    if let Some(resolved) = base.resolve_reference(url) {
-        *url = resolved;
-    }
-}
-
-fn resolve_newtype(url: &mut Url, base: &BaseUrlContext) {
+fn resolve(url: &mut Url, base: &BaseUrlContext) {
     if let Some(resolved) = base.resolve_reference(url.as_str()) {
         *url = resolved.into();
     }

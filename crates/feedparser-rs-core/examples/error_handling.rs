@@ -48,7 +48,10 @@ fn malformed_feed_example() -> Result<(), Box<dyn std::error::Error>> {
     println!("Example 1: Malformed Feed (Bozo Pattern)");
     println!("{}", "-".repeat(40));
 
-    let feed_path = "examples/feeds/malformed_feed.xml";
+    let feed_path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/examples/feeds/malformed_feed.xml"
+    );
     let feed_data = fs::read(feed_path)?;
 
     println!("Parsing feed with known issues...\n");

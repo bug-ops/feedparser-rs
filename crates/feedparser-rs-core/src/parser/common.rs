@@ -11,7 +11,7 @@ use crate::{
     types::{
         Entry, FeedField, FeedMeta, FeedVersion, Image, ItunesEntryMeta, ItunesFeedMeta,
         MediaContent, MediaThumbnail, ParsedFeed, Person, PodcastMeta, Tag, TextConstruct,
-        TextType, TypeOrigin,
+        TextType, TypeOrigin, Url,
     },
     util::{
         base_url::BaseUrlContext,
@@ -1568,7 +1568,7 @@ pub fn guessed_prose_construct(
         value,
         content_type,
         language: language.map(Into::into),
-        base: base.map(String::from),
+        base: base.map(Url::from),
         origin: TypeOrigin::Guessed,
     }
 }
@@ -1585,6 +1585,8 @@ pub enum ImageFields {
 /// A channel `<image>` with the bases of its HTML values.
 pub struct ChannelImage {
     image: Image,
+    /// Whether `<url>` carried text, which a blanked `image.url` no longer shows.
+    has_url: bool,
     title_base: Option<String>,
     description_base: Option<String>,
 }
@@ -1594,6 +1596,7 @@ impl ChannelImage {
     pub fn store_in(self, feed: &mut FeedMeta) {
         let Self {
             image,
+            has_url: _,
             title_base,
             description_base,
         } = self;
@@ -1621,7 +1624,8 @@ pub fn read_image(
     fields: ImageFields,
 ) -> Result<Option<ChannelImage>> {
     let mut channel = ChannelImage {
-        image: Image::new(String::new().into()),
+        image: Image::new(Url::default()),
+        has_url: false,
         title_base: None,
         description_base: None,
     };
@@ -1643,7 +1647,7 @@ pub fn read_image(
         }
         xml.buf.clear();
     }
-    Ok((!channel.image.url.is_empty()).then_some(channel))
+    Ok(channel.has_url.then_some(channel))
 }
 
 /// A child of a channel `<image>`, as far as its format reads it.
@@ -1689,8 +1693,9 @@ fn read_image_child(
     let image = &mut channel.image;
     match child {
         ImageChild::Url => {
-            let text = read_text(reader, buf, limits);
-            image.url = base.resolve_reference_or_keep(text).into();
+            let url = base.resolve_reference_or_keep(read_text(reader, buf, limits));
+            channel.has_url = !url.is_empty();
+            image.url = url.into();
         }
         ImageChild::Title => {
             image.title = Some(read_prose(reader, buf, limits).into_string());
@@ -1698,7 +1703,7 @@ fn read_image_child(
         }
         ImageChild::Link => {
             let text = read_text(reader, buf, limits);
-            image.link = Some(base.resolve_reference_or_keep(text));
+            image.link = Some(base.resolve_reference_or_keep(text).into());
         }
         ImageChild::Width => {
             image.width = read_text(reader, buf, limits).parse().ok().or(image.width);
@@ -1746,7 +1751,7 @@ pub fn inherit_entry_base(entry: &mut Entry, base: Option<&str>) {
         return;
     };
     for content in &mut entry.content {
-        content.base.get_or_insert_with(|| base.to_string());
+        content.base.get_or_insert_with(|| base.into());
     }
 }
 
@@ -1755,7 +1760,7 @@ fn inherit_base(details: [&mut Option<TextConstruct>; 4], base: Option<&str>) {
         return;
     };
     for detail in details.into_iter().flatten() {
-        detail.base.get_or_insert_with(|| base.to_string());
+        detail.base.get_or_insert_with(|| base.into());
     }
 }
 
