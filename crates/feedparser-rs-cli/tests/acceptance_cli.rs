@@ -411,3 +411,42 @@ fn test_show_unknown_id_is_entry_not_found() {
     show(&numbered(1), "0000000000000000", &[]).fails(3, "entry_not_found");
     show(&numbered(1), "g0", &[]).fails(3, "entry_not_found");
 }
+
+#[test]
+fn test_fetch_input_of_exactly_32_mib_is_accepted() {
+    let mut body = numbered(1).into_bytes();
+    body.resize(32 * 1024 * 1024, b' ');
+    let doc = run_with_stdin(&["fetch", "-"], &body).ok();
+
+    assert_eq!(doc["total_entries"], 1);
+}
+
+#[test]
+fn test_show_text_of_exactly_max_chars_is_not_truncated() {
+    let feed = rss("<item><guid>k</guid><description>abcde</description></item>");
+    let id = first_id(&feed);
+    for (max, text, truncated) in [("5", "abcde", false), ("4", "abcd", true)] {
+        let doc = show(&feed, &id, &["--max-chars", max]).ok();
+        assert_eq!(doc["text"], text, "{max}");
+        assert_eq!(doc["total_chars"], 5, "{max}");
+        assert_eq!(doc["truncated"], truncated, "{max}");
+    }
+}
+
+#[test]
+fn test_id_without_source_id_does_not_follow_the_body() {
+    // Any one of link, title and date is enough of a key.
+    for key in [
+        "<title>T</title>",
+        "<link>https://example.com/e</link>",
+        "<pubDate>Tue, 03 Jun 2025 09:39:21 GMT</pubDate>",
+    ] {
+        let feed = |body: &str| {
+            rss(&format!(
+                "<item>{key}<description>{body}</description></item>"
+            ))
+        };
+
+        assert_eq!(first_id(&feed("old")), first_id(&feed("new")), "{key}");
+    }
+}
