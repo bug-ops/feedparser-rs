@@ -303,8 +303,10 @@ feedparser-rs/
 ├── crates/
 │   ├── feedparser-rs-cli/     # fprs command line tool
 │   ├── feedparser-rs-core/    # Core Rust parser
+│   ├── feedparser-rs-formal-tests/  # Differential tests against the Lean oracle
 │   ├── feedparser-rs-node/    # Node.js bindings (napi-rs)
 │   └── feedparser-rs-py/      # Python bindings (PyO3)
+├── formal/                    # Lean 4 model and proofs
 ├── tests/
 │   └── fixtures/              # Test feed files
 └── benchmarks/                # Performance benchmarks

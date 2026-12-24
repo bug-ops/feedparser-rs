@@ -17,7 +17,7 @@ import sys
 import urllib.request
 from pathlib import Path
 
-ORACLE = Path(__file__).resolve().parents[1] / ".lake" / "build" / "bin" / "oracle"
+ORACLE = Path(__file__).resolve().parents[0] / ".lake" / "build" / "bin" / "oracle"
 URL = "https://www.iana.org/assignments/iana-ipv{v}-special-registry/iana-ipv{v}-special-registry-1.csv"
 # A footnote such as ` [1]` may follow any cell.
 FOOTNOTE = re.compile(r"\s*\[\d+\]")

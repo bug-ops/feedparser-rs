@@ -13,7 +13,7 @@ mod source;
 mod text;
 
 use std::ffi::OsString;
-use std::io::Write as _;
+use std::io::{self, Write};
 use std::process::ExitCode;
 
 use clap::error::ErrorKind;
@@ -86,15 +86,28 @@ fn run(command: Command) -> Result<String, CliError> {
     }
 }
 
-/// Writes `text` to stdout. A reader that has gone away is not an error worth reporting.
+/// Writes `text` to `out`. A reader that has gone away is not a failure; any other error is,
+/// since the document is lost or cut short.
+fn deliver(mut out: impl Write, text: &str) -> io::Result<()> {
+    match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
+        Err(error) if error.kind() != io::ErrorKind::BrokenPipe => Err(error),
+        _ => Ok(()),
+    }
+}
+
+/// Prints `text` and returns `status`, or 1 when stdout cannot be written.
 fn emit(text: &str, status: ExitCode) -> ExitCode {
-    let mut stdout = std::io::stdout().lock();
-    drop(
-        stdout
-            .write_all(text.as_bytes())
-            .and_then(|()| stdout.flush()),
-    );
-    status
+    match deliver(io::stdout().lock(), text) {
+        Ok(()) => status,
+        Err(error) => {
+            // Nothing is left to report to when stderr fails too.
+            drop(writeln!(
+                io::stderr(),
+                "fprs: cannot write the result: {error}"
+            ));
+            ExitCode::FAILURE
+        }
+    }
 }
 
 fn fail(error: &CliError) -> ExitCode {
@@ -126,6 +139,25 @@ fn main() -> ExitCode {
 mod tests {
     use super::*;
     use std::assert_matches;
+
+    /// Fails every write with one kind of error.
+    struct Failing(io::ErrorKind);
+
+    impl Write for Failing {
+        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+            Err(self.0.into())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_closed_pipe_is_the_only_ignored_write_error() {
+        assert_matches!(deliver(Failing(io::ErrorKind::BrokenPipe), "x"), Ok(()));
+        assert_matches!(deliver(Failing(io::ErrorKind::StorageFull), "x"), Err(_));
+    }
 
     #[test]
     fn validators_may_start_with_a_hyphen() {

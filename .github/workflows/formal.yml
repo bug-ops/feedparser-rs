@@ -222,7 +222,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           status=0
-          report=$(python3 formal/scripts/iana-diff.py) || status=$?
+          report=$(python3 formal/iana-diff.py) || status=$?
           ((status == 0)) && exit 0
           ((status == 1)) || exit "$status"
 
