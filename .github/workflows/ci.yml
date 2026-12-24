@@ -54,18 +54,22 @@ jobs:
 
       - name: Check for full-ci label or main branch push
         id: check-full-ci
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          HAS_FULL_CI_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
         run: |
           FULL_CI="false"
 
           # Always run full CI on main branch pushes
-          if [[ "${{ github.event_name }}" == "push" && "${{ github.ref }}" == "refs/heads/main" ]]; then
+          if [[ "$EVENT_NAME" == "push" && "$REF" == "refs/heads/main" ]]; then
             FULL_CI="true"
             echo "Full CI enabled: main branch push"
           fi
 
           # Check for full-ci label on PRs
-          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
-            if [[ "${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}" == "true" ]]; then
+          if [[ "$EVENT_NAME" == "pull_request" ]]; then
+            if [[ "$HAS_FULL_CI_LABEL" == "true" ]]; then
               FULL_CI="true"
               echo "Full CI enabled: full-ci label present"
             fi

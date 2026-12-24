@@ -67,6 +67,11 @@ related:
 - [x] T033: Formalize FR-020 (L2): same artifacts for host names (#748)
 - [x] T034: Formalize FR-021 (L2): same artifacts for the resolver filter (#748)
 
+## Lookalike text and embedded URL budget
+
+- [x] T035: Escape lookalike markup instead of stripping it (FR-017) (#739)
+- [x] T036: Bound the URLs resolved inside one value (FR-018) (#768)
+
 ## See Also
 
 - [[MOC-specs]]

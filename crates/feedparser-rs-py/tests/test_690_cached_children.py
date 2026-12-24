@@ -14,10 +14,13 @@ ATOM = b"""<feed xmlns="http://www.w3.org/2005/Atom"><title>t</title><subtitle>s
 <author><name>a</name></author><contributor><name>c</name></contributor>
 <entry><title>e</title><summary>s</summary><rights>r</rights><link href="http://a/1"/>
 <link rel="enclosure" href="http://a/e" type="a/b" length="1"/>
+<source><link href="http://a/s"/></source>
 <author><name>a</name></author><contributor><name>c</name></contributor></entry></feed>"""
 
-RSS = b"""<rss version="2.0"><channel><title>t</title><managingEditor>a@b.c (A)</managingEditor>
-<webMaster>w@b.c (W)</webMaster><item><title>e</title></item></channel></rss>"""
+RSS = b"""<rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd">
+<channel><title>t</title><managingEditor>a@b.c (A)</managingEditor><webMaster>w@b.c (W)</webMaster>
+<image><url>http://a/i</url></image>
+<item><title>e</title><itunes:image href="http://a/it"/></item></channel></rss>"""
 
 # Any: the extension module ships no type stubs.
 Owner = Callable[[feedparser_rs.FeedParserDict], Any]
@@ -60,6 +63,9 @@ MUTABLE: list[tuple[bytes, str, Callable[[Any], Any]]] = [
     (ATOM, "entry", lambda o: o.contributors[0]),
     (ATOM, "entry", lambda o: o.author_detail),
     (ATOM, "entry", lambda o: o.enclosures[0]),
+    (ATOM, "entry", lambda o: o.source.links[0]),
+    (RSS, "feed", lambda o: o.image.links[0]),
+    (RSS, "entry", lambda o: o.image.links[0]),
 ]
 MUTABLE_IDS = [
     "feed-link",
@@ -72,6 +78,9 @@ MUTABLE_IDS = [
     "entry-contributor",
     "entry-author_detail",
     "entry-enclosure",
+    "entry-source-link",
+    "feed-image-link",
+    "entry-image-link",
 ]
 
 

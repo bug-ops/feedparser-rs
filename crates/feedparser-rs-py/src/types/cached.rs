@@ -119,6 +119,18 @@ impl<T: PyClass + Into<PyClassInitializer<T>>> Cached<Option<Py<T>>> {
     }
 }
 
+impl Cached<Option<Py<PyDict>>> {
+    /// The dict for an optional core value.
+    pub fn dict<C>(
+        &self,
+        py: Python<'_>,
+        item: Option<&C>,
+        build: fn(Python<'_>, &C) -> PyResult<Py<PyDict>>,
+    ) -> PyResult<Option<Py<PyDict>>> {
+        self.get_or_try_init(py, || item.map(|item| build(py, item)).transpose())
+    }
+}
+
 /// The `*_detail` text objects of a feed or entry; immutable, so pickling rebuilds them.
 #[derive(Clone, Default)]
 pub struct TextDetails {

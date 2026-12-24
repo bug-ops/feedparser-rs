@@ -21,8 +21,9 @@ use quick_xml::events::{BytesStart, Event};
 use super::common::{
     EVENT_BUFFER_CAPACITY, ElementForm, MALFORMED_ATTRIBUTES_ERROR, Prose, admit_or_skip_entry,
     attribute_value, check_depth, collect_attributes, entry_capacity_hint, extract_namespaces,
-    extract_xml_base, extract_xml_lang, init_feed, keeps_earlier_value, open_tag, read_child_event,
-    read_prose, read_text, skip_element, skip_to_end_qualified,
+    extract_xml_base, extract_xml_lang, in_element_scope, inherit_entry_base, inherit_feed_base,
+    init_feed, keeps_earlier_value, open_tag, read_child_event, read_prose, read_text, scoped_base,
+    skip_element, skip_to_end_qualified,
 };
 use super::context::{
     EntryCtx, ImpliedEnds, ItemName, ItemScope, Resync, XmlCtx, XmlReader, parse_with_implied_ends,
@@ -226,7 +227,9 @@ fn dispatch_rdf_element(
         *depth = depth.saturating_sub(1);
     } else if name.as_ref() == "image" {
         if !form.is_empty()
-            && let Ok(image) = parse_image(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, depth)
+            && let base = scoped_base(&ctx.base, element, ctx.xml.limits.max_attribute_length)
+            && let Ok(image) =
+                parse_image(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits, depth, &base)
         {
             feed.feed.image = Some(image);
         }
@@ -307,12 +310,14 @@ fn handle_rdf_channel(
             feed.feed.id = Some(attribute_value(&attr).as_ref().into());
         }
     }
+    let base = scoped_base(&ctx.base, element, ctx.xml.limits.max_attribute_length);
     if !form.is_empty()
-        && let Err(e) = parse_channel(ctx.xml.reader, feed, ctx.xml.limits, &ctx.base, depth)
+        && let Err(e) = parse_channel(ctx.xml.reader, feed, ctx.xml.limits, &base, depth)
     {
         feed.bozo = true;
         feed.bozo_exception = Some(e.to_string());
     }
+    inherit_feed_base(&mut feed.feed, base.base());
 }
 
 /// Parse a top-level `<item>` element (RSS 1.0 items are siblings of `<channel>`).
@@ -352,10 +357,8 @@ fn parse_rdf_item(
         .as_deref()
         .or(ctx.lang.as_deref())
         .filter(|s| !s.is_empty());
-    let item_base_owned = extract_xml_base(element, ctx.xml.limits.max_attribute_length);
-    let item_base_ctx = item_base_owned
-        .as_deref()
-        .map_or_else(|| ctx.base.child(), |b| ctx.base.child_with_base(b));
+    let item_base_ctx =
+        scoped_base(&ctx.base, element, ctx.xml.limits.max_attribute_length).into_owned();
 
     let admitted = if form.is_empty() {
         Ok(feed.admits_entry(ctx.xml.limits))
@@ -381,6 +384,7 @@ fn parse_rdf_item(
     ) {
         Ok((mut entry, bozo_reason)) => {
             finish_rss_entry(&mut entry);
+            inherit_entry_base(&mut entry, item_base_ctx.base());
             if let Some(reason) = bozo_reason
                 && !feed.bozo
             {
@@ -413,6 +417,8 @@ fn parse_channel(
                 check_depth(*depth, limits.max_nesting_depth)?;
 
                 let element = e.to_owned();
+                let scoped = scoped_base(base, &element, limits.max_attribute_length);
+                let base = scoped.as_ref();
                 let name = element.name();
                 let qname = name.as_ref();
                 let namespace = classify(qname, ITEM_NAMESPACES, reader);
@@ -510,7 +516,7 @@ fn parse_channel_standard(
             value,
             content_type,
             language: None,
-            base: None,
+            base: base.base().map(String::from),
         }
     };
     match element {
@@ -523,7 +529,7 @@ fn parse_channel_standard(
         ChannelText::Link => {
             let text = read_text(ctx.reader, ctx.buf, ctx.limits);
             if !text.is_empty() && classify_url(&text) != SchemeClass::Unacceptable {
-                let href = base.resolve_reference(&text).unwrap_or(text);
+                let href = base.resolve_reference_or_keep(text);
                 feed.feed
                     .set_alternate_link(href, ctx.limits.max_links_per_feed);
             }
@@ -569,7 +575,9 @@ fn parse_item(
                 *depth += 1;
                 check_depth(*depth, ctx.xml.limits.max_nesting_depth)?;
 
-                parse_item_child(&mut ctx, &mut item, &element, &mut entry, *depth, form)?;
+                in_element_scope(&mut ctx, &element, |ctx| {
+                    parse_item_child(ctx, &mut item, &element, &mut entry, *depth, form)
+                })?;
                 *depth = depth.saturating_sub(1);
             }
             Event::End(e)
@@ -687,6 +695,7 @@ fn parse_image(
     buf: &mut Vec<u8>,
     limits: &ParserLimits,
     depth: &mut usize,
+    base: &BaseUrlContext,
 ) -> Result<Image> {
     let mut url = String::new();
     let mut title = None;
@@ -699,10 +708,17 @@ fn parse_image(
                 check_depth(*depth, limits.max_nesting_depth)?;
 
                 if !form.is_empty() {
+                    let element_base = scoped_base(base, e, limits.max_attribute_length);
                     match e.local_name().as_ref() {
-                        "url" => url = read_text(reader, buf, limits),
+                        "url" => {
+                            let text = read_text(reader, buf, limits);
+                            url = element_base.resolve_reference_or_keep(text);
+                        }
                         "title" => title = Some(read_prose(reader, buf, limits).into_string()),
-                        "link" => link = Some(read_text(reader, buf, limits)),
+                        "link" => {
+                            let text = read_text(reader, buf, limits);
+                            link = Some(element_base.resolve_reference_or_keep(text));
+                        }
                         _ => skip_element(reader, buf, limits, *depth)?,
                     }
                 }

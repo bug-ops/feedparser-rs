@@ -1,5 +1,6 @@
 //! The JSON documents, and the caps that bound them.
 
+use std::borrow::Cow;
 use std::fmt::Write as _;
 
 use feedparser_rs::http::validate_url;
@@ -188,29 +189,111 @@ fn reason(feed: &ParsedFeed) -> Option<String> {
         .map(|reason| cut(clean(reason), MAX_TITLE_CHARS))
 }
 
-/// A link to print: an http(s) one, scheme-relative included, only when the library accepts
-/// the printed string. It is dropped rather than cut: a shortened URL would point elsewhere.
+/// A link to print, only when the host it names, if any, is one the library accepts. It is
+/// dropped rather than cut: a shortened URL would point elsewhere.
 fn link(value: Option<&str>) -> Option<String> {
     // As a URL parser reads it, so that the scheme is seen.
     let mut read = clean(value?);
     read.retain(|c| !matches!(c, '\t' | '\n'));
     let read = read.trim_matches(' ');
-    let is_web = read.split_once(':').is_some_and(|(scheme, _)| {
-        scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")
-    });
-    let printed = if is_web {
+    let printed = if is_web(read) {
         web_link(read)?
     } else if matches!(read.as_bytes(), [b'/' | b'\\', b'/' | b'\\', ..]) {
-        web_link(&format!("https:{read}"))?
-            .strip_prefix("https:")?
-            .to_string()
+        scheme_relative_link(read)?
     } else if read.contains('\\') {
         // Escaping a backslash can turn what a client reads as the host into user info.
         return None;
     } else {
-        escape_link(read)
+        Some(escape_link(read)).filter(|printed| names_no_refused_host(printed))?
     };
     (!printed.is_empty() && printed.len() <= MAX_LINK_BYTES).then_some(printed)
+}
+
+/// Whether the scheme of `link` is `http` or `https`.
+fn is_web(link: &str) -> bool {
+    link.split_once(':').is_some_and(|(scheme, _)| {
+        scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")
+    })
+}
+
+/// A `//host` link, accepted in both readings. It takes the `http` spelling when that one
+/// keeps an explicit port, which the `https` spelling drops for 443.
+fn scheme_relative_link(link: &str) -> Option<String> {
+    let http = web_link(&format!("http:{link}"))?;
+    let https = web_link(&format!("https:{link}"))?;
+    let printed = if validate_url(&http).ok()?.port().is_some() {
+        http.strip_prefix("http:")
+    } else {
+        https.strip_prefix("https:")
+    };
+    printed.map(String::from)
+}
+
+/// The host that a link names.
+enum NamedHost<'a> {
+    Absent,
+    /// An `http(s)` URL with that host.
+    Url(Cow<'a, str>),
+    /// Clients disagree on where it ends.
+    Ambiguous,
+}
+
+/// Whether a link of another scheme than `http(s)`, and every URL it wraps in `feed:`, names no
+/// host that [`validate_url`] refuses.
+fn names_no_refused_host(link: &str) -> bool {
+    // Each step is shorter than the one before, and nesting costs no stack.
+    std::iter::successors(Some(link), |link| inside_feed(link)).all(|link| match named_host(link) {
+        NamedHost::Absent => true,
+        NamedHost::Url(url) => validate_url(&url).is_ok(),
+        NamedHost::Ambiguous => false,
+    })
+}
+
+/// The URL that a feed reader opens for a `feed:` link.
+fn inside_feed(link: &str) -> Option<&str> {
+    let (scheme, rest) = link.split_once(':')?;
+    scheme
+        .eq_ignore_ascii_case("feed")
+        .then(|| rest.trim_start_matches('/'))
+}
+
+fn named_host(link: &str) -> NamedHost<'_> {
+    // Only inside `feed:`: `link` sends other web links elsewhere.
+    if is_web(link) {
+        return NamedHost::Url(Cow::Borrowed(link));
+    }
+    let Some((scheme, rest)) = link.split_once(':') else {
+        return NamedHost::Absent;
+    };
+    let is_scheme = scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+        && scheme
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
+    if !is_scheme {
+        return NamedHost::Absent;
+    }
+    // URL parsers read a host after `ftp:` whatever the number of slashes.
+    let authority = if scheme.eq_ignore_ascii_case("ftp") {
+        Some(rest.trim_start_matches('/'))
+    } else {
+        rest.strip_prefix("//")
+    };
+    let Some(authority) = authority else {
+        return NamedHost::Absent;
+    };
+    // ssh and git end the authority at `/` only, so an `@` after `#` or `?` moves their host.
+    let to_slash = authority.split('/').next().unwrap_or_default();
+    if to_slash
+        .split_once(['#', '?'])
+        .is_some_and(|(_, tail)| tail.contains('@'))
+    {
+        return NamedHost::Ambiguous;
+    }
+    if to_slash.is_empty() || to_slash.starts_with(['?', '#']) {
+        return NamedHost::Absent;
+    }
+    // Not the path: every level of nested `feed:` would parse it again.
+    NamedHost::Url(Cow::Owned(format!("https://{to_slash}")))
 }
 
 /// An http(s) link in the parser's own spelling, so that escaping it cannot move the host.
@@ -388,6 +471,55 @@ mod tests {
     }
 
     #[test]
+    fn the_host_of_a_link_of_any_scheme_is_checked() {
+        for refused in [
+            "FTP:///127.0.0.1/x",
+            "ssh://user@10.0.0.1:22/x",
+            "git+ssh://[::1]/x",
+            "ssh://exa mple.com/x",
+            "ssh://user@/x",
+            "Feed:///HTTP://127.0.0.1/x",
+            "feed:http:127.0.0.1/x",
+            "ssh://good.example#@127.0.0.1/",
+            "ssh://good.example?@127.0.0.1/",
+            "git://#@10.0.0.1/repo",
+            "ftp:good.example?x@127.0.0.1",
+            "feed:ftp://127.0.0.1/x",
+            "feed:feed://127.0.0.1/x",
+            "feed:ssh://127.0.0.1/x",
+            "feed://Feed:FTP:127.0.0.1/x",
+            "feed:ssh://good.example#@127.0.0.1/",
+            "feed://localhost:80/x",
+        ] {
+            assert_eq!(link(Some(refused)), None, "{refused:?}");
+        }
+        for kept in [
+            "file:///etc/hosts",
+            "file://",
+            "ftp:",
+            "urn:uuid:1",
+            "path?u=ssh://127.0.0.1/",
+            "a/b://127.0.0.1",
+            "ssh://example.com/a#@b",
+            "ssh://example.com?a=1",
+            "feed://example.com:8080/x",
+            "feed:ftp://example.com/x",
+            "feed:feed://example.com/x",
+            "feed://ssh://example.com/x",
+        ] {
+            assert_eq!(link(Some(kept)).as_deref(), Some(kept), "{kept:?}");
+        }
+    }
+
+    #[test]
+    fn the_host_is_found_under_any_depth_of_feed_wrappers() {
+        let wrapped = |url: &str| format!("{}{url}", "feed://".repeat(250));
+        assert_eq!(link(Some(&wrapped("ssh://127.0.0.1/x"))), None);
+        let public = wrapped("ssh://example.com/x");
+        assert_eq!(link(Some(&public)), Some(public.clone()));
+    }
+
+    #[test]
     fn escaping_a_link_does_not_move_its_host() {
         for (value, printed) in [
             // A backslash ends the host, as a browser reads it; escaped it would be userinfo.
@@ -396,6 +528,7 @@ mod tests {
                 "http://example.com/@127.0.0.1/admin",
             ),
             (r"ftp://example.com\@127.0.0.1/admin", ""),
+            ("//example.com:443", "//example.com:443/"),
             (
                 r"http://example.com\@other.org/x",
                 "http://example.com/@other.org/x",

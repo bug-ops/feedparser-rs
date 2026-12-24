@@ -204,3 +204,32 @@ def test_restore_nested_rejects_an_undecodable_state() -> None:
     restore, (kind, _state, extensions) = person.__reduce__()  # type: ignore[attr-defined]
     with pytest.raises(ValueError):
         restore(kind, b"not a state", extensions)
+
+
+LINK_OWNERS = {
+    "source": lambda: feedparser_rs.parse(
+        b'<feed xmlns="http://www.w3.org/2005/Atom">'
+        b'<entry><source><link href="http://a/"/></source></entry></feed>'
+    ).entries[0]["source"],
+    "image": lambda: feedparser_rs.parse(RSS).feed["image"],
+}
+
+
+@pytest.mark.parametrize("owner", LINK_OWNERS)
+def test_unread_links_are_not_in_the_state(owner: str) -> None:
+    _, (_, links) = LINK_OWNERS[owner]().__reduce__()  # type: ignore[attr-defined]
+    assert links is None
+
+
+@pytest.mark.parametrize("owner", LINK_OWNERS)
+def test_copy_shares_unread_links(owner: str) -> None:
+    original = LINK_OWNERS[owner]()
+    clone = copy.copy(original)
+    assert clone.links[0] is original.links[0]  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize("owner", LINK_OWNERS)
+def test_restore_of_a_link_owner_rejects_an_undecodable_state(owner: str) -> None:
+    restore, (_, links) = LINK_OWNERS[owner]().__reduce__()  # type: ignore[attr-defined]
+    with pytest.raises(ValueError):
+        restore(b"not a state", links)

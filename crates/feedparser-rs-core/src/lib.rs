@@ -133,6 +133,8 @@
 //! With the `http` feature (enabled by default), fetch feeds from URLs:
 //!
 //! ```no_run
+//! # #[cfg(feature = "http")]
+//! # {
 //! use feedparser_rs::parse_url;
 //!
 //! // Simple fetch
@@ -149,6 +151,7 @@
 //! if feed2.status == Some(304) {
 //!     println!("Feed not modified since last fetch");
 //! }
+//! # }
 //! # Ok::<(), feedparser_rs::FeedError>(())
 //! ```
 //!

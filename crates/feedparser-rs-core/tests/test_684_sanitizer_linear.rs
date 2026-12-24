@@ -1,32 +1,47 @@
 //! #684: sanitizing text must not be quadratic in the number of characters the
 //! HTML serializer has to escape, whatever tree html5ever builds from the input.
 
+#[path = "common/linear.rs"]
+mod linear;
+
 use std::time::{Duration, Instant};
 
 use feedparser_rs::util::sanitize::{sanitize_html, strip_tags};
 use feedparser_rs::{ParseOptions, ParserLimits, parse, parse_with_limits, parse_with_options};
+use linear::{Growth, thread_time};
 
-const SCALE: usize = 8;
-const MAX_RATIO: u32 = 20;
-// Above the jitter of a loaded runner, far below the quadratic times at these sizes.
-const NOISE_FLOOR: Duration = Duration::from_millis(400);
+const GROWTH: Growth = Growth {
+    scale: 8,
+    max_ratio: 20,
+    // Above the jitter of a loaded runner, far below the quadratic times at these sizes.
+    noise_floor: Duration::from_millis(400),
+};
 
-fn fastest(input: &str, run: fn(&str)) -> Duration {
-    (0..3)
-        .map(|_| {
-            let start = Instant::now();
-            run(input);
-            start.elapsed()
-        })
-        .min()
-        .unwrap_or_default()
+/// RSS with one item holding `html`, and `attributes` on the root element.
+fn item_document(attributes: &str, html: &str) -> String {
+    format!(
+        "<rss version=\"2.0\"{attributes}><channel><item><description><![CDATA[{html}]]></description></item></channel></rss>"
+    )
 }
 
 fn through_parse(html: &str) {
-    let xml = format!(
-        "<rss version=\"2.0\"><channel><item><description><![CDATA[{html}]]></description></item></channel></rss>"
-    );
+    let xml = item_document("", html);
     assert!(parse(xml.as_bytes()).is_ok_and(|feed| feed.entries.len() == 1));
+}
+
+/// Every URL resolved against this base costs the serializer all of its ampersands.
+fn through_parse_under_ampersand_base(html: &str) {
+    let base = format!(" xml:base=\"http://example.com/{}/\"", "&amp;".repeat(470));
+    let summary = parse(item_document(&base, html).as_bytes())
+        .ok()
+        .and_then(|feed| feed.entries.first()?.summary.clone())
+        .unwrap_or_default();
+    assert!(
+        summary.contains("src=\"http://example.com/&amp;&amp;"),
+        "nothing resolved"
+    );
+    assert!(summary.contains("src=\"a\""), "budget never ran out");
+    assert!(summary.len() <= html.len() * 24, "{} bytes", summary.len());
 }
 
 fn through_sanitize_html(html: &str) {
@@ -37,16 +52,33 @@ fn through_strip_tags(html: &str) {
     std::hint::black_box(strip_tags(html));
 }
 
-/// Time for `SCALE` times the repetitions must grow linearly, not quadratically.
 fn assert_linear(build: impl Fn(usize) -> String, n: usize, run: fn(&str)) {
-    let small = fastest(&build(n), run);
-    let big = fastest(&build(n * SCALE), run);
-    let allowed = (small * MAX_RATIO).max(NOISE_FLOOR);
-    assert!(
-        big <= allowed,
-        "n={n}: {small:?}, n={}: {big:?}, allowed {allowed:?}",
-        n * SCALE
-    );
+    linear::assert_linear(&GROWTH, build, n, run);
+}
+
+/// Burns CPU for the square of the input length in nanoseconds, whatever the machine or profile.
+fn quadratic(input: &str) {
+    let len = u64::try_from(input.len()).unwrap_or(u64::MAX);
+    let cost = Duration::from_nanos(len.saturating_mul(len));
+    let mut spent = Duration::ZERO;
+    while spent < cost {
+        spent += thread_time(|| {
+            std::hint::black_box((0..1_000).sum::<u64>());
+        });
+    }
+}
+
+#[test]
+#[should_panic(expected = "not linear")]
+fn assert_linear_rejects_quadratic_time() {
+    assert_linear(|n| "x".repeat(n), 3_000, quadratic);
+}
+
+#[cfg(unix)]
+#[test]
+fn thread_time_ignores_time_off_the_cpu() {
+    let pause = Duration::from_millis(200);
+    assert!(thread_time(|| std::thread::sleep(pause)) < pause / 2);
 }
 
 /// `prefix` followed by `m` copies of 100 ampersands and `separator`.
@@ -96,6 +128,12 @@ linear! {
         blocks("<table><tbody><tr><td></tbody>", "<!---->"), 40;
     parse_ampersands_in_attribute_value_is_linear:
         |n| format!("<a title=\"{}\">x</a>", "& ".repeat(n)), 4_000;
+}
+
+#[test]
+fn parse_short_links_under_a_base_of_ampersands_is_linear() {
+    let links = |n| "<img src=a>".repeat(n);
+    assert_linear(links, 1_000, through_parse_under_ampersand_base);
 }
 
 #[test]

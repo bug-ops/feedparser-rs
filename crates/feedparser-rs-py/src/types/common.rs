@@ -1,6 +1,6 @@
 use super::cached::Cached;
 use super::datetime::{optional_datetime_to_struct_time, timestamp_to_rfc3339};
-use crate::pickle::{ReducedNested, reduce_nested};
+use crate::pickle::{ReducedLinked, ReducedNested, decode, reduce_linked, reduce_nested};
 use feedparser_rs::{
     Cloud as CoreCloud, Content as CoreContent, Enclosure as CoreEnclosure,
     Generator as CoreGenerator, Image as CoreImage, Link as CoreLink, Person as CorePerson,
@@ -517,12 +517,30 @@ impl PyTag {
 #[derive(Clone)]
 pub struct PyImage {
     inner: CoreImage,
+    links: Cached<Vec<Py<PyLink>>>,
 }
 
 impl PyImage {
     pub const fn from_core(core: CoreImage) -> Self {
-        Self { inner: core }
+        Self {
+            inner: core,
+            links: Cached::new(),
+        }
     }
+}
+
+/// Rebuilds an image from the state written by its `__reduce__`.
+#[pyfunction]
+#[pyo3(name = "_restore_image")]
+pub fn restore_image(
+    py: Python<'_>,
+    state: &[u8],
+    links: Option<Vec<Py<PyLink>>>,
+) -> PyResult<PyImage> {
+    Ok(PyImage {
+        inner: decode(state)?,
+        links: Cached::restored(py, links),
+    })
 }
 
 #[pymethods]
@@ -590,12 +608,9 @@ impl PyImage {
     }
 
     #[getter]
-    fn links(&self, py: Python<'_>) -> PyResult<Py<PyList>> {
-        use feedparser_rs::Link as CoreLink;
+    fn links(&self, py: Python<'_>) -> PyResult<Vec<Py<PyLink>>> {
         let link = CoreLink::alternate(self.inner.url.clone());
-        let py_link = PyLink::from_core(link);
-        let list = PyList::new(py, [py_link])?;
-        Ok(list.unbind())
+        self.links.list(py, &[link], PyLink::from_core)
     }
 
     fn __repr__(&self) -> String {
@@ -674,8 +689,19 @@ impl PyImage {
             .collect()
     }
 
-    fn __reduce__(&self, py: Python<'_>) -> PyResult<ReducedNested> {
-        reduce_nested::<Self>(py, &self.inner, None)
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<ReducedLinked> {
+        reduce_linked(
+            py,
+            "_restore_image",
+            &self.inner,
+            self.links.materialized(py),
+        )
+    }
+
+    /// `copy.copy`: the copy shares the links, whether they were read before or not.
+    fn __copy__(&self, py: Python<'_>) -> PyResult<Self> {
+        self.links(py)?;
+        Ok(self.clone())
     }
 }
 
@@ -1009,12 +1035,30 @@ impl PyGenerator {
 #[derive(Clone)]
 pub struct PySource {
     inner: CoreSource,
+    links: Cached<Vec<Py<PyLink>>>,
 }
 
 impl PySource {
     pub const fn from_core(core: CoreSource) -> Self {
-        Self { inner: core }
+        Self {
+            inner: core,
+            links: Cached::new(),
+        }
     }
+}
+
+/// Rebuilds a source from the state written by its `__reduce__`.
+#[pyfunction]
+#[pyo3(name = "_restore_source")]
+pub fn restore_source(
+    py: Python<'_>,
+    state: &[u8],
+    links: Option<Vec<Py<PyLink>>>,
+) -> PyResult<PySource> {
+    Ok(PySource {
+        inner: decode(state)?,
+        links: Cached::restored(py, links),
+    })
 }
 
 #[pymethods]
@@ -1052,12 +1096,8 @@ impl PySource {
     }
 
     #[getter]
-    fn links(&self) -> Vec<PyLink> {
-        self.inner
-            .links
-            .iter()
-            .map(|l| PyLink::from_core(l.clone()))
-            .collect()
+    fn links(&self, py: Python<'_>) -> PyResult<Vec<Py<PyLink>>> {
+        self.links.list(py, &self.inner.links, PyLink::from_core)
     }
 
     /// Raw updated date string (timezone preserved).
@@ -1176,15 +1216,7 @@ impl PySource {
                 .into_pyobject(py)?
                 .into_any()
                 .unbind()),
-            "links" => {
-                let py_links: Vec<PyLink> = self
-                    .inner
-                    .links
-                    .iter()
-                    .map(|l| PyLink::from_core(l.clone()))
-                    .collect();
-                Ok(py_links.into_pyobject(py)?.into_any().unbind())
-            }
+            "links" => self.links(py)?.into_py_any(py),
             "updated" => Ok(self
                 .inner
                 .updated_str
@@ -1208,8 +1240,19 @@ impl PySource {
         }
     }
 
-    fn __reduce__(&self, py: Python<'_>) -> PyResult<ReducedNested> {
-        reduce_nested::<Self>(py, &self.inner, None)
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<ReducedLinked> {
+        reduce_linked(
+            py,
+            "_restore_source",
+            &self.inner,
+            self.links.materialized(py),
+        )
+    }
+
+    /// `copy.copy`: the copy shares the links, whether they were read before or not.
+    fn __copy__(&self, py: Python<'_>) -> PyResult<Self> {
+        self.links(py)?;
+        Ok(self.clone())
     }
 }
 

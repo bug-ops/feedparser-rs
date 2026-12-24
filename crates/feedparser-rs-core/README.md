@@ -294,6 +294,8 @@ let feed = parse_with_options(xml, &options)?;
 
 `sanitize_html` defaults to `true`: values typed `TextType::Html` or `TextType::Xhtml` are sanitized against XSS, matching Python feedparser's sanitizer coverage. Disable it only for feed sources you fully trust.
 
+RSS declares no type, so text there that only looks like markup (`Vec<Title>`, `if x<y`) is typed `TextType::Html` and escaped rather than stripped. Relative URLs inside sanitized HTML are resolved against the value's base unless `resolve_relative_uris` is `false`. Fragment-only references such as `#fn1` stay as written.
+
 > [!WARNING]
 > Values typed `TextType::Text` are **not** sanitized or escaped. This covers values without markup, Atom text constructs without `type`, and JSON Feed `title`, `description` (the feed subtitle) and `summary`. Escape them before rendering as HTML.
 

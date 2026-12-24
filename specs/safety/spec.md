@@ -216,8 +216,9 @@ WHEN an XML end tag does not match the innermost open element THE SYSTEM SHALL r
 instead of aborting: `XmlReader` keeps its own stack of open element names (quick-xml end-name
 checks are off), synthesizes end events for the unclosed inner elements, drops an end tag that
 matches no open element, and sets `bozo` ("Mismatched or unmatched end tag"). The stack is capped
-at `max_nesting_depth` names. Of the deeper elements the outermost 4096 are kept by name, so their
-end tags close their own element and the ones left open inside it are recorded
+at `max_nesting_depth` names. Of the deeper elements the outermost ones are kept by name, up to
+`max_entries * 8` clamped to 4096..=1048576 (the record cap of [[core-parsing/spec]] FR-023, #763), so
+their end tags close their own element and the ones left open inside it are recorded
 ([[core-parsing/spec]] FR-023); a stray end tag there is dropped. Elements beyond that are counted
 without names, and an end tag that matches no tracked element closes one of them. The enclosing item
 and later items are kept (#641, #686).
@@ -252,7 +253,9 @@ escaping or sanitizing them corrupts valid data.
 ### FR-017
 
 WHEN a value without a declared type has no markup signal ([[text-processing/spec]] FR-012) THE
-SYSTEM SHALL leave it unsanitized. Such a value is not HTML-inert and consumers must escape it.
+SYSTEM SHALL leave it unsanitized. WHEN it only looks like markup (a lookalike, same requirement)
+and `sanitize_html` is true THE SYSTEM SHALL escape `&`, `<` and `>` instead of stripping (#739).
+An unsanitized value is not HTML-inert and consumers must escape it.
 As defence in depth, inserted unescaped into element content and followed by markup of the
 consumer, it cannot:
 
@@ -278,6 +281,12 @@ A property test in `test_716_plain_text_with_angle_brackets.rs` checks clauses 1
 WHEN sanitizing a single field THE SYSTEM SHALL keep the generated output and the work spent on it
 proportional to the size of the input. A field over the budget is returned as escaped plain text,
 as in FR-005.
+
+URLs resolved inside HTML ([[text-processing/spec]] FR-005) are charged to a separate budget of 16
+(markup) and 256 (rescans) per byte of the value, without the floor that short fragments get.
+Resolution stops at the first URL that does not fit, and it and the later ones stay as written, so a
+very short value under a base of about 270 bytes or more can keep a relative link (#768). A resolved
+URL replaces the written one only when it is `http` or `https`.
 
 **Priority**: must
 
@@ -411,7 +420,8 @@ description parses in under 1 second in a release build at default limits.
 - `Url` accepts any scheme, so the allow-list depends on the post-parse pass (#722).
 - Mutation survivors accepted in `util/html_cost.rs`: two equivalent fast-path mutants and two in
   `TreeSink` methods that predate #740; `util/url_scheme.rs` has none.
-- Some plain text is still typed HTML and sanitized ([[text-processing/spec]] section 9, #739).
+- Some plain text is still typed HTML and sanitized, or typed `text/html` and escaped
+  ([[text-processing/spec]] section 9).
 - Former draft 002: shipped by #438 as option A (wired). `resolve_relative_uris` was wired too.
   Deviations from the draft: sanitization is one post-parse pass; a nesting guard was added.
 - `unsafe_code` is `forbid` in `feedparser-rs` and `feedparser-rs-py` (`#![forbid(unsafe_code)]`); the workspace lint stays `deny` because `#[napi]` (napi-derive 3.7.2) emits `allow(unsafe_code)`, so `feedparser-rs-node` cannot forbid it (#571).

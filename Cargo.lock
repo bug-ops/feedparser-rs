@@ -710,6 +710,7 @@ dependencies = [
  "proptest",
  "quick-xml",
  "reqwest",
+ "rustix",
  "serde",
  "serde_json",
  "thiserror",

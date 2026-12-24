@@ -52,6 +52,10 @@ related:
 
 - [x] T025: Build child objects once per parent (FR-016) (#690)
 
+## Cached children
+
+- [x] T026: Cache the remaining child objects and add `__copy__` (FR-016) (#764)
+
 ## See Also
 
 - [[MOC-specs]]

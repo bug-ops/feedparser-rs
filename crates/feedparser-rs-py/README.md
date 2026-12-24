@@ -123,6 +123,8 @@ print(copy.deepcopy(d.feed).title)  # T
 
 The pickled state is readable only by the same `feedparser-rs` version that wrote it, so do not use it as long-term storage. As with any pickle, load only data you trust.
 
+A feed or entry builds `links`, `authors`, `contributors`, `enclosures`, the `*_detail` objects, `source`, `image`, `where`, `thr_in-reply-to` and `media_rating` on first access and hands out the same objects afterwards (a list property returns a new list of them), as do the `links` of a source or image. Changes to them persist, survive pickling and `copy.deepcopy`, and are visible through `copy.copy` of their owner.
+
 ### Free-threaded Python
 
 The module declares that it does not need the GIL, and `cp314t` and `cp315t` wheels are published alongside the `abi3` wheel.
@@ -225,6 +227,8 @@ d = feedparser_rs.parse(feed_data)
 d = feedparser_rs.parse(feed_data, sanitize_html=False)
 ```
 
+RSS declares no type, so text there that only looks like markup (`Vec<Title>`, `if x<y then z=1`) is typed `text/html` and escaped rather than stripped. Relative URLs inside sanitized HTML are resolved against the value's base unless `resolve_relative_uris=False`. Fragment-only references such as `#fn1` stay as written.
+
 **Important:** Values typed `text/plain` are **not** sanitized or escaped. This covers values without markup, Atom text constructs without `type`, and JSON Feed `title`, `description` (the feed subtitle) and `summary`. Escape them before you render them as HTML:
 
 ```python
@@ -294,6 +298,10 @@ Changes in the next release that may need code edits:
 - `d.items` is the mapping method; use `d.entries` or `d["items"]`.
 - Values without markup are typed `text/plain` and returned unescaped. [Escape them](#html-sanitization-and-escaping) before rendering.
 - Unacceptable URL schemes are blanked.
+- Relative Atom `id` values are resolved against the document base, so ids of already seen entries can change once.
+- Relative URLs inside sanitized HTML are resolved unless `resolve_relative_uris=False`.
+- RSS text that only looks like markup is escaped instead of stripped.
+- The pickle format changed: results, feeds and entries pickled by 0.8.0 cannot be loaded.
 
 ## Upgrading to 0.8
 

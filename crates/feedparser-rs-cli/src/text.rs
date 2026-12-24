@@ -86,44 +86,81 @@ const fn is_invisible(c: char) -> bool {
     )
 }
 
-/// Whether the tag `<...>` ends a line: `br`, or the end of a block element.
-fn breaks_line(tag: &str) -> bool {
-    let inner = tag.trim_start_matches('<').trim_end_matches('>');
-    let (closing, inner) = inner
-        .strip_prefix('/')
-        .map_or((false, inner), |rest| (true, rest));
+/// What a tag puts before itself, which `strip_tags` would otherwise lose.
+#[derive(Debug, Clone, Copy)]
+enum Separator {
+    /// A newline, even at the start of a line.
+    Break,
+    /// A newline, unless the text is at the start of a line.
+    Line,
+    /// A space before the next word, unless whitespace comes first.
+    Cell,
+}
+
+/// The separator of the tag `<...>`, opening or closing.
+fn separator(tag: &str) -> Option<Separator> {
+    let inner = tag.strip_prefix('<')?.trim_start_matches('/');
     let name = inner
-        .split(|c: char| c.is_ascii_whitespace() || c == '/')
+        .split(|c: char| c.is_ascii_whitespace() || c == '/' || c == '>')
         .next()
         .unwrap_or_default()
         .to_ascii_lowercase();
-    name == "br"
-        || (closing
-            && matches!(
-                name.as_str(),
-                "p" | "div"
-                    | "li"
-                    | "tr"
-                    | "h1"
-                    | "h2"
-                    | "h3"
-                    | "h4"
-                    | "h5"
-                    | "h6"
-                    | "blockquote"
-                    | "pre"
-            ))
+    match name.as_str() {
+        "br" => Some(Separator::Break),
+        "td" | "th" => Some(Separator::Cell),
+        "blockquote" | "caption" | "dd" | "div" | "dl" | "dt" | "h1" | "h2" | "h3" | "h4"
+        | "h5" | "h6" | "hr" | "li" | "ol" | "p" | "pre" | "table" | "tbody" | "tfoot"
+        | "thead" | "tr" | "ul" => Some(Separator::Line),
+        _ => None,
+    }
 }
 
-/// Adds a newline after every tag that ends a line, which `strip_tags` would otherwise lose.
-fn with_line_breaks(html: &str) -> String {
+/// Where the text written so far ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tail {
+    /// Nothing but whitespace since the last newline.
+    LineStart,
+    Space,
+    Word,
+    /// A word and then a cell tag.
+    Cell,
+}
+
+impl Tail {
+    fn after(self, text: &str) -> Self {
+        text.chars().fold(self, |tail, c| match c {
+            '\n' => Self::LineStart,
+            c if !c.is_whitespace() => Self::Word,
+            _ if tail == Self::LineStart => Self::LineStart,
+            _ => Self::Space,
+        })
+    }
+}
+
+/// Adds newlines and spaces before the tags that separate words. Before, not after, since the
+/// HTML parser drops a newline that follows `<pre>`.
+fn with_separators(html: &str) -> String {
     let mut out = String::with_capacity(html.len());
+    let mut tail = Tail::LineStart;
     for chunk in html.split_inclusive('>') {
-        out.push_str(chunk);
-        let tag = chunk.rfind('<').and_then(|start| chunk.get(start..));
-        if chunk.ends_with('>') && tag.is_some_and(breaks_line) {
-            out.push('\n');
+        let tag_start = chunk.ends_with('>').then(|| chunk.rfind('<')).flatten();
+        let (text, tag) = chunk.split_at(tag_start.unwrap_or(chunk.len()));
+        // Decided at the next word: the source may have its own space after the tag.
+        if tail == Tail::Cell && text.starts_with(|c: char| !c.is_whitespace()) {
+            out.push(' ');
         }
+        out.push_str(text);
+        tail = tail.after(text);
+        match (separator(tag), tail) {
+            (Some(Separator::Break), _)
+            | (Some(Separator::Line), Tail::Space | Tail::Word | Tail::Cell) => {
+                out.push('\n');
+                tail = Tail::LineStart;
+            }
+            (Some(Separator::Cell), Tail::Word) => tail = Tail::Cell,
+            _ => {}
+        }
+        out.push_str(tag);
     }
     out
 }
@@ -153,7 +190,7 @@ fn collapse_blank_lines(text: &str) -> String {
 pub fn plain_text(value: &str, markup: Markup) -> String {
     let text = match markup {
         Markup::Plain => value.to_string(),
-        Markup::Html => decode_entities(&strip_tags(&with_line_breaks(value))),
+        Markup::Html => decode_entities(&strip_tags(&with_separators(value))),
     };
     collapse_blank_lines(&clean(&text))
 }
@@ -190,6 +227,26 @@ mod tests {
             plain_text("<ul>\n<li>x</li>\n\n\n<li>y</li>\n</ul>", Markup::Html),
             "x\n\ny"
         );
+    }
+
+    #[test]
+    fn words_are_separated_at_block_starts_and_cells() {
+        for (html, text) in [
+            ("a<p>b</p>c", "a\nb\nc"),
+            ("a\n<p>b", "a\nb"),
+            ("a <p>b", "a\nb"),
+            ("<p>a</p> \n<p>b</p>", "a\n\nb"),
+            ("a<hr/>b<DIV class='x'>c", "a\nb\nc"),
+            ("a<pre>b</pre>", "a\nb"),
+            ("<tr><td>a</td><td></td><td>b</td></tr>", "a b"),
+            ("<tr><th>a </th><td>b</td></tr>", "a b"),
+            ("<tr><td>a</td> <td>b</td></tr>", "a b"),
+            ("<tr><td>a</td><td> b</td></tr>", "a b"),
+            ("<td>a</td><td><b>b</b></td>c", "a b c"),
+            ("x<br><br>y", "x\n\ny"),
+        ] {
+            assert_eq!(plain_text(html, Markup::Html), text, "{html:?}");
+        }
     }
 
     #[test]

@@ -402,9 +402,11 @@ fn scrub_source(source: &mut Source) {
         updated_str: _,
         rights: _,
         guidislink: _,
+        base,
     } = source;
     optional(href);
     optional(link);
+    optional(base);
     each(links, scrub_link);
 }
 

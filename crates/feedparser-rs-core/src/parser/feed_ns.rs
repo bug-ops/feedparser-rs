@@ -114,12 +114,12 @@ fn parse_atom_element(
         "id" if !form.is_empty() => {
             let id = read_text(xml.reader, xml.buf, xml.limits);
             if !id.is_empty() {
-                feed.feed.id = Some(id);
+                feed.feed.id = Some(base.resolve_reference_or_keep(id));
             }
         }
         "author" if !form.is_empty() => {
             let mut depth = depth;
-            let person = parse_person(xml.reader, xml.buf, xml.limits, &mut depth)?;
+            let person = parse_person(xml.reader, xml.buf, xml.limits, &mut depth, base)?;
             if !is_blank_person(&person) {
                 if feed.feed.author.is_none() {
                     feed.feed.set_author(person.clone());

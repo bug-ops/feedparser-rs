@@ -19,7 +19,7 @@ use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
-use std::sync::LazyLock;
+use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
 /// Serializer steps allowed per input byte.
 const COST_PER_INPUT_BYTE: u64 = 256;
@@ -72,6 +72,44 @@ impl Cost {
 
     const fn exceeds(self, budget: Self) -> bool {
         self.rescans > budget.rescans || self.markup > budget.markup
+    }
+}
+
+/// What is left of the allowance for the URLs written into one value in place of its relative
+/// references, which the pre-flight does not see. `None` once a URL did not fit: resolving
+/// further ones would cost time for nothing.
+pub(super) struct UrlBudget(Mutex<Option<Cost>>);
+
+impl UrlBudget {
+    /// The budget of `input`, without the floor that short fragments get for their markup:
+    /// every URL under it grows with the base, not with the input.
+    pub(super) const fn new(input: &str) -> Self {
+        let len = input.len() as u64;
+        Self(Mutex::new(Some(Cost {
+            rescans: COST_PER_INPUT_BYTE.saturating_mul(len),
+            markup: MARKUP_PER_INPUT_BYTE.saturating_mul(len),
+        })))
+    }
+
+    /// Whether a URL has been refused, so that no further one will be admitted.
+    pub(super) fn is_spent(&self) -> bool {
+        self.left().is_none()
+    }
+
+    /// Charges `url` to the budget, unless it does not fit.
+    pub(super) fn admits(&self, url: &str) -> bool {
+        let mut left = self.left();
+        *left = left.and_then(|left| {
+            Some(Cost {
+                rescans: left.rescans.checked_sub(rescan_cost(url))?,
+                markup: left.markup.checked_sub(serialized_len(url))?,
+            })
+        });
+        left.is_some()
+    }
+
+    fn left(&self) -> MutexGuard<'_, Option<Cost>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -766,6 +804,16 @@ impl TreeSink for CostSink {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_url_budget_stays_spent_after_the_first_refusal() {
+        let budget = UrlBudget::new("0123456789");
+        assert!(budget.admits("http://example.com/"));
+        assert!(!budget.is_spent());
+        assert!(!budget.admits(&"a".repeat(1_000)));
+        assert!(budget.is_spent());
+        assert!(!budget.admits("a"));
+    }
     use markup5ever_rcdom::{Handle as DomHandle, NodeData, RcDom};
     use proptest::prelude::*;
 

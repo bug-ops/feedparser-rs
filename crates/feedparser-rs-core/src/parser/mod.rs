@@ -13,7 +13,11 @@ pub mod rss10;
 use crate::{
     error::{FeedError, Result},
     types::{FeedVersion, ParsedFeed},
-    util::{base_url::BaseUrlContext, encoding::decode_document},
+    util::{
+        base_url::BaseUrlContext,
+        encoding::decode_document,
+        sanitize::{UrlResolution, sanitize_parsed_feed},
+    },
 };
 
 pub use common::{Prose, attribute_value, guessed_construct, push_tag};
@@ -204,7 +208,12 @@ fn finish(
     crate::util::url_scheme::scrub_feed_urls(&mut feed);
 
     if options.sanitize_html {
-        crate::util::sanitize::sanitize_feed(&mut feed, &options.limits);
+        let urls = if options.resolve_relative_uris {
+            UrlResolution::Resolve
+        } else {
+            UrlResolution::Keep
+        };
+        sanitize_parsed_feed(&mut feed, &options.limits, urls);
     }
 
     feed
@@ -274,6 +283,22 @@ fn parse_detected(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn json_feed_html_resolves_against_the_document_base() -> Result<()> {
+        let json = br#"{"version":"https://jsonfeed.org/version/1.1","title":"t",
+            "items":[{"id":"1","content_html":"<a href=\"p\">a</a>"}]}"#;
+        let base = BaseUrlContext::with_base("http://example.com/d/feed.json");
+
+        let feed = parse_with_base(json, None, &crate::ParseOptions::default(), &base)?;
+
+        let content = &feed.entries[0].content[0].value;
+        assert!(
+            content.contains("href=\"http://example.com/d/p\""),
+            "{content}"
+        );
+        Ok(())
+    }
 
     #[test]
     fn test_parse_returns_ok_bozo_for_garbage() {
