@@ -264,7 +264,7 @@ not a clean checkout, and no CI or release run of this change existed yet.
 - The label step for major updates uses a label that does not exist, as do labels in
   `dependabot.yml` (#808).
 - The `run` script of `ci-success` expands `${{ needs.*.result }}` directly, against FR-013; the
-  values are GitHub's fixed result names, not contributor input.
+  values are GitHub's fixed result names, not contributor input (#818).
 - Contributor instructions name `cargo make` tasks that no longer exist (#810).
 - Coverage, benchmarks and helper targets of the former `Makefile.toml` without a task are run with
   cargo directly.

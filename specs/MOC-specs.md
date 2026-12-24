@@ -12,12 +12,9 @@ status: moc
 
 > [!abstract]
 > Index of the `feedparser-rs` specifications. They describe the behaviour of the code at
-> release v0.8.0 (branch `release/v0.8.0`, changes since v0.7.2 up to #676) with the
-> `harden-decoding-and-lints`, `feed-correctness-and-limits`, `feed-text-and-language-fixes`,
-> `text-limits-and-release-ci`, `values-limits-ci`, `parity-fetch-errors-and-packaging`, `npm-glibc-floor-and-parser-fixes` `rss10-bozo-itunes-parity`, `parser-recovery-json-bindings`, `parser-recovery-json-python`,
-`plain-text-parity`, `parser-parity-ci-mise`, `backlog-batch`, `ssrf-proofs-cli-links`,
-`unclosed-text-urls-batch`, `lookalike-text-batch`, `link-host-checks`, `parser-sanitizer-batch` and `open-issue-batch` (unreleased) changes applied. Where a spec and the code disagree,
-the code wins and the discrepancy is recorded in the spec.
+> release v0.9.0 (2026-12-25, branch `release/v0.9.0`, changes since v0.8.0 up to #819). Every
+> delta under `specs/<capability>/changes/archive/` is merged into its `spec.md`. Where a spec and
+> the code disagree, the code wins and the discrepancy is recorded in the spec.
 
 ## Foundation
 
@@ -29,14 +26,14 @@ the code wins and the discrepancy is recorded in the spec.
 |------------|------|------|-------|-------------|
 | Entry points, format detection, RSS/Atom parsing, bozo | [[core-parsing/spec\|spec]] | [[core-parsing/plan\|plan]] | [[core-parsing/tasks\|tasks]] | #814, #815 |
 | JSON Feed and extension objects | [[json-feed/spec\|spec]] | [[json-feed/plan\|plan]] | [[json-feed/tasks\|tasks]] | none |
-| XML namespace extensions | [[namespaces/spec\|spec]] | [[namespaces/plan\|plan]] | [[namespaces/tasks\|tasks]] | none |
+| XML namespace extensions | [[namespaces/spec\|spec]] | [[namespaces/plan\|plan]] | [[namespaces/tasks\|tasks]] | #817 |
 | iTunes and Podcast 2.0 | [[podcast/spec\|spec]] | [[podcast/plan\|plan]] | [[podcast/tasks\|tasks]] | none |
 | Encoding, dates, text and URL resolution | [[text-processing/spec\|spec]] | [[text-processing/plan\|plan]] | [[text-processing/tasks\|tasks]] | #812 |
 | HTML sanitization, parser limits, URL safety | [[safety/spec\|spec]] | [[safety/plan\|plan]] | [[safety/tasks\|tasks]] | #721, #809, #811, #813, #816 |
 | HTTP fetching | [[http-fetching/spec\|spec]] | [[http-fetching/plan\|plan]] | [[http-fetching/tasks\|tasks]] | #692 |
 | Python bindings | [[python-bindings/spec\|spec]] | [[python-bindings/plan\|plan]] | [[python-bindings/tasks\|tasks]] | none |
 | Node.js bindings | [[node-bindings/spec\|spec]] | [[node-bindings/plan\|plan]] | [[node-bindings/tasks\|tasks]] | none |
-| CI and developer tooling | [[ci-tooling/spec\|spec]] | [[ci-tooling/plan\|plan]] | [[ci-tooling/tasks\|tasks]] | #771, #808, #810 |
+| CI and developer tooling | [[ci-tooling/spec\|spec]] | [[ci-tooling/plan\|plan]] | [[ci-tooling/tasks\|tasks]] | #771, #808, #810, #818 |
 | Command line tool `fprs` and agent skill | [[cli/spec\|spec]] | [[cli/plan\|plan]] | [[cli/tasks\|tasks]] | #809 |
 
 Project-wide open issues: #692 (post-quantum risk).

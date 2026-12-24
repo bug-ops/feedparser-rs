@@ -2,7 +2,7 @@
 
 [![npm](https://img.shields.io/npm/v/feedparser-rs)](https://www.npmjs.com/package/feedparser-rs)
 [![Node](https://img.shields.io/node/v/feedparser-rs)](https://www.npmjs.com/package/feedparser-rs)
-[![License](https://img.shields.io/npm/l/feedparser-rs)](LICENSE)
+[![License](https://img.shields.io/npm/l/feedparser-rs)](https://github.com/bug-ops/feedparser-rs/blob/main/LICENSE-MIT)
 
 High-performance RSS/Atom/JSON Feed parser for Node.js, written in Rust.
 
@@ -384,12 +384,17 @@ if (entry.publishedParsed) {
 }
 ```
 
-## Upgrading to 0.8
+## Upgrading to 0.9
 
-- `ParseOptions.limits` replaces `maxSize`. Passing `maxSize` now throws `InvalidArg`.
-- `parseUrl` and `parseUrlWithOptions` return Promises that reject with `FetchError` errors carrying a per-variant `code`, plus `status`, `url`, `limit` and `isTimeout` where they apply.
-- The `Person`, `Link` and `Enclosure` types require `jsonExtensions`.
-- The package ships all five platform binaries; the Linux binaries target glibc 2.17.
+0.9 is a breaking release. Changes that may need code edits:
+
+- Plain values are typed `text/plain` and returned unescaped. [Escape them](#html-sanitization-and-escaping) before rendering.
+- RSS text that only looks like markup is escaped instead of stripped.
+- `javascript:`, `data:` and other unacceptable URL schemes are blanked, and a blanked link or enclosure is not stored.
+- Relative Atom `id` values are resolved against the document base, so ids of already seen entries can change once.
+- Relative URLs inside sanitized HTML are resolved unless `resolveRelativeUris` is `false`.
+- In RSS the last `author` and `link` win, and repeated links and tags are collapsed.
+- Ill-formed XML and a JSON Feed without `version` set `bozo`; some `bozoException` messages changed.
 
 See the [changelog](https://github.com/bug-ops/feedparser-rs/blob/main/CHANGELOG.md) for every change.
 

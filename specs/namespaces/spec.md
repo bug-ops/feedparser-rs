@@ -246,6 +246,8 @@ Unknown elements are skipped without setting `bozo`, within the nesting limit.
 ## 9. Known Discrepancies and Open Items
 
 - A polygon truncated by `max_geo_points` may be left unclosed.
+- A `cc:license` or `creativeCommons:license` with a rejected URL scheme leaves `license` unset but
+  still adds a `rel="license"` link with an empty `href` (#817).
 
 ## See Also
 

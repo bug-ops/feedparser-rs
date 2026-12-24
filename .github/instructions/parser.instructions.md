@@ -43,10 +43,6 @@ Python feedparser handles all these gracefully. We must too.
 
 ### CRITICAL: No function >100 lines
 
-Current technical debt in `parser/rss.rs`:
-- `parse_channel` - 280 lines (needs refactoring)
-- `parse_item` - 328 lines (needs refactoring)
-
 **When writing new parser code:**
 1. Keep functions <50 lines (target)
 2. Never exceed 100 lines (hard limit)
@@ -92,11 +88,7 @@ fn parse_channel_podcast(...) -> Result<bool> { ... }
 
 ### Reader Configuration
 
-```rust
-let mut reader = Reader::from_reader(data);
-reader.config_mut().trim_text(true);
-// DO NOT enable check_end_names - we need tolerance for mismatched tags
-```
+Parsers read through `XmlReader` (`parser/context.rs`); do not create a `quick_xml::Reader` for feed content. It disables `check_end_names` and allows unmatched end tags and dangling `&`, so that malformed feeds are still read.
 
 ### Event Loop Pattern
 
@@ -222,28 +214,7 @@ A new namespace element goes into the dispatch once, so all formats read it alik
 
 ## Text Extraction Pattern
 
-```rust
-fn read_text(reader: &mut Reader<&[u8]>, buf: &mut Vec<u8>, limits: &ParserLimits) -> Result<String> {
-    let mut text = String::with_capacity(TEXT_BUFFER_CAPACITY);
-
-    loop {
-        match reader.read_event_into(buf) {
-            Ok(Event::Text(e)) => {
-                append_bytes(&mut text, e.as_ref(), limits.max_text_length)?;
-            }
-            Ok(Event::CData(e)) => {
-                append_bytes(&mut text, e.as_ref(), limits.max_text_length)?;
-            }
-            Ok(Event::End(_) | Event::Eof) => break,
-            Err(e) => return Err(e.into()),
-            _ => {}
-        }
-        buf.clear();
-    }
-
-    Ok(text)
-}
-```
+Use `parser/common.rs::read_text(reader, buf, limits)`. It applies `max_text_length`, keeps an unresolvable entity as written (the reader marks the feed `bozo`) and returns a `String`. Do not write another text loop.
 
 ## Date Parsing Delegation
 

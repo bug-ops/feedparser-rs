@@ -63,6 +63,7 @@ related:
 - [x] T021: Trigger auto-merge on `pull_request` with `paths-ignore` and drop the wait step (FR-008) (#806)
 - [x] T022: Fail `CI Success` unless `changes` succeeded (FR-016) (#806)
 - [x] T023: Document the core crate without default features in `lint:doc` (FR-017) (#799)
+- [ ] T024: Pass the `needs.*.result` values of `ci-success` through `env` (FR-013) (#818)
 
 ## See Also
 

@@ -16,40 +16,12 @@ The Node.js bindings use **napi-rs** to expose the Rust core parser to JavaScrip
 
 **ALWAYS validate input size BEFORE processing to prevent DoS attacks.**
 
+`parse` delegates to `parse_with_options`, which rejects input over `limits.max_feed_size_bytes` before copying it:
+
 ```rust
 // CORRECT: Validate size before processing
-#[napi]
-pub fn parse(source: Either<Buffer, String>) -> Result<ParsedFeed> {
-    let input_len = match &source {
-        Either::A(buf) => buf.len(),
-        Either::B(s) => s.len(),
-    };
-
-    if input_len > MAX_FEED_SIZE {
-        return Err(Error::from_reason(format!(
-            "Feed size ({} bytes) exceeds maximum allowed ({} bytes)",
-            input_len, MAX_FEED_SIZE
-        )));
-    }
-
-    // Now safe to process
-    let bytes: &[u8] = match &source {
-        Either::A(buf) => buf.as_ref(),
-        Either::B(s) => s.as_bytes(),
-    };
-    // ...
-}
-```
-
-```rust
-// WRONG: No size validation
-#[napi]
-pub fn parse(source: Either<Buffer, String>) -> Result<ParsedFeed> {
-    let bytes: &[u8] = match &source {
-        Either::A(buf) => buf.as_ref(),
-        Either::B(s) => s.as_bytes(),
-    };
-    // ... immediate processing without size check
+if input_len > core_options.limits.max_feed_size_bytes {
+    return Err(Error::new(Status::InvalidArg, "Feed size exceeds maximum allowed"));
 }
 ```
 
@@ -108,40 +80,18 @@ pub struct Link {
 
 ### 4. Date/Time Handling
 
-**Convert DateTime to milliseconds since epoch for JavaScript compatibility:**
+Each date is exposed as the raw feed string plus a `*_parsed` field with milliseconds since the epoch:
 
 ```rust
-// CORRECT: Milliseconds for JavaScript Date compatibility
-pub updated: Option<i64>,
+pub updated: Option<String>,
+pub updated_parsed: Option<f64>,
 
-impl From<CoreFeedMeta> for FeedMeta {
-    fn from(core: CoreFeedMeta) -> Self {
-        Self {
-            updated: core.updated.map(|dt| dt.timestamp_millis()),
-            // ...
-        }
-    }
-}
-```
-
-```rust
-// WRONG: Seconds (JavaScript Date uses milliseconds)
-pub updated: Option<i64>,
-updated: core.updated.map(|dt| dt.timestamp()),
+updated_parsed: core.updated.map(timestamp_millis_f64),
 ```
 
 ### 5. Type Conversions
 
-**Handle potential overflow in u64 to i64 conversions:**
-
-```rust
-// CORRECT: Safe conversion with fallback
-pub length: Option<i64>,
-length: core.length.map(|l| i64::try_from(l).unwrap_or(i64::MAX)),
-
-// WRONG: Unchecked cast
-length: core.length.map(|l| l as i64),
-```
+Convert integers with `TryFrom`, never with `as`. Feed values that the core keeps as raw strings (such as `length`) stay strings.
 
 ### 6. Input Type Handling
 
@@ -285,7 +235,7 @@ pub fn parse_url(
     etag: Option<String>,
     modified: Option<String>,
     user_agent: Option<String>,
-) -> Result<ParsedFeed>
+) -> AsyncTask<ParseUrlTask> // a Promise in JavaScript
 ```
 
 ### Return Types
@@ -314,8 +264,7 @@ For HTTP functions, validate URL schemes:
 Always enforce size limits:
 
 ```rust
-const DEFAULT_MAX_FEED_SIZE: usize = 100 * 1024 * 1024; // 100 MB
-
+// The default cap is `ParserLimits::default().max_feed_size_bytes` (100 MiB)
 #[napi]
 pub fn parse_with_options(
     source: Either<Buffer, String>,
@@ -361,10 +310,10 @@ Verify HTTP functions are only available when the `http` feature is enabled.
 **Fix:** Use `map_err()` with `Error::from_reason()`
 
 ### Issue: Date as seconds instead of milliseconds
-**Fix:** Use `timestamp_millis()` not `timestamp()`
+**Fix:** Use `timestamp_millis_f64`
 
-### Issue: Unsafe i64 cast
-**Fix:** Use `i64::try_from(l).unwrap_or(i64::MAX)`
+### Issue: Unchecked integer cast
+**Fix:** Use `TryFrom`
 
 ### Issue: Missing documentation
 **Fix:** Add `///` documentation with examples
@@ -387,7 +336,7 @@ The Node.js bindings are a thin wrapper around `feedparser-rs-core`. Rules:
 - [ ] All public functions have documentation
 - [ ] No `unwrap()` or `expect()` in public functions
 - [ ] Dates converted to milliseconds
-- [ ] Large number conversions are safe (u64 -> i64)
+- [ ] Integer conversions use `TryFrom`
 - [ ] Reserved keywords use `js_name`
 - [ ] Feature flags properly applied
 - [ ] No unsafe code
