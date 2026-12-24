@@ -70,7 +70,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking**: RSS results serialized before this change load with declared types, so `sanitize_feed` strips lookalikes in them (#778, #794)
 - **Breaking**: `fprs` ids of entries without a source id can change once for values with block elements, relative links or markup lookalikes (#778, #784, #794)
 - The URL scheme pass takes every nested result type apart, so a new field must be classified to compile (#722, #798)
-- **Breaking**: `fprs` also prints `null` for a link with no scheme or no `//` that names such a host, for `{}` or `[]` where a client reads the host, and for a first segment with a colon that is not a valid host and port
+- **Breaking**: `fprs` also prints `null` for a link with no scheme or no `//` that names such a host, for `{}` or `[]` where a client reads the host, and for a first segment with a colon that is not a valid host and port (#800)
 
 ### Fixed
 
@@ -128,9 +128,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Python test dependencies in CI install from the hashed `uv.lock` (#729, #746)
 - Update `ammonia` to 4.2.7 (RUSTSEC-2026-0716) (#767)
 - The sanitizer bounds the markup it generates from a single field; fields over the budget are returned as escaped text (#767)
-- **Breaking**: fields with more than 1024 attributes on a tag, more than 16 `<html>` tags, or open formatting elements weighing over 256 (elements and their attributes, long names counting more) are returned as escaped text
+- **Breaking**: fields with more than 1024 attributes on a tag, more than 16 `<html>` tags, or open formatting elements weighing over 256 (elements and their attributes, long names counting more) are returned as escaped text (#800)
 - Dependabot auto-merge also requires the pull request author and head repository to match (#713, #767)
-- Dependabot auto-merge covers only pull requests whose commits are all signed by Dependabot, pins the head commit, and is turned off when someone else pushes
+- Dependabot auto-merge covers only pull requests whose commits are all signed by Dependabot, pins the head commit, and is turned off when someone else pushes (#800)
 
 ## [0.8.0] - 2026-12-02
 
