@@ -29,8 +29,13 @@ pub type SmallString = CompactString;
 
 /// URL newtype for type-safe URL handling
 ///
-/// Provides a semantic wrapper around string URLs without validation.
-/// Following the bozo pattern, URLs are not validated during parsing.
+/// A semantic wrapper around a URL string. Construction does not validate: [`Url::new`], the
+/// `From` impls and deserialization accept any string with any scheme, so the type alone is no
+/// proof that a value is safe to render.
+///
+/// The `parse*` functions scrub their results before returning them: a URL whose scheme is not
+/// on the allow-list (`javascript:`, `data:` and the like) is blanked. A value that the caller
+/// builds or deserializes is not checked.
 ///
 /// # Examples
 ///
@@ -50,6 +55,8 @@ pub struct Url(String);
 
 impl Url {
     /// Creates a new URL from any type that can be converted to a String
+    ///
+    /// The string is stored unchanged; its scheme is not checked.
     ///
     /// # Examples
     ///
