@@ -1423,6 +1423,7 @@ impl SourceFields {
             updated_str: self.updated_str,
             rights: self.rights,
             guidislink,
+            base: None,
         }
     }
 }

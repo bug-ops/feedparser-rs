@@ -2247,6 +2247,7 @@ fn parse_source(xml: &mut XmlCtx, attrs: &[(Vec<u8>, String)], form: ElementForm
         updated_str: None,
         rights: None,
         guidislink: None,
+        base: None,
     }
 }
 

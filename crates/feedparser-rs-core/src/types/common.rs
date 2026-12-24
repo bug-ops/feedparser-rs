@@ -942,6 +942,16 @@ pub struct Source {
     /// `Some(false)` when `<id>` is present but a `<link>` was also present, or `<id>` is not a URL.
     /// `None` for RSS sources (RSS `<source>` has no `<id>`).
     pub guidislink: Option<bool>,
+    /// Base URL in effect for this source's `title` and `rights`, so that relative
+    /// references inside them can be resolved.
+    ///
+    /// `None` when no base applies.
+    ///
+    /// # Security Warning
+    ///
+    /// This URL comes from untrusted feed input and has NOT been validated for SSRF.
+    /// Applications MUST validate URLs before fetching to prevent SSRF attacks.
+    pub base: Option<String>,
 }
 
 /// Media RSS thumbnail
