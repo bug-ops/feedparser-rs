@@ -409,6 +409,42 @@ fn test_atom_feed_authors_cap() -> Result<()> {
 }
 
 #[test]
+fn test_atom_rejected_author_uri_counts_towards_authors_cap() -> Result<()> {
+    for (length, inherited) in [(16, true), (3000, false)] {
+        let uri = format!("data:{}", "a".repeat(length));
+        let feed = parse_clean(&atom(
+            "",
+            &format!("<author><name>a</name><uri>{uri}</uri></author>{ATOM_ENTRIES}"),
+        ))?;
+        assert_eq!(
+            feed.feed.authors[0].uri.as_deref(),
+            Some(""),
+            "uri {length}"
+        );
+        assert_inheritance(&feed, inherited);
+    }
+    Ok(())
+}
+
+#[test]
+fn test_json_feed_rejected_author_avatar_counts_towards_authors_cap() -> Result<()> {
+    for (length, inherited) in [(16, true), (3000, false)] {
+        let avatar = format!("data:{}", "a".repeat(length));
+        let feed = parse_clean(&json(
+            &format!(r#""authors":[{{"name":"a","avatar":"{avatar}"}}],"#),
+            r#"{"id":"1"},{"id":"2","authors":[{"name":"Own"}]}"#,
+        ))?;
+        assert_eq!(
+            feed.feed.authors[0].avatar.as_deref(),
+            Some(""),
+            "avatar {length}"
+        );
+        assert_inheritance(&feed, inherited);
+    }
+    Ok(())
+}
+
+#[test]
 fn test_atom_large_dc_creator_counts_towards_authors_cap() -> Result<()> {
     let creator = "c".repeat(3000);
     let data = atom(

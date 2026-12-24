@@ -81,7 +81,7 @@ pub fn parse_json_feed_with_base(
     // Before inheritance: a feed author is then resolved once, not once per entry, and the
     // inheritance cap counts the resolved bytes.
     resolve::resolve_urls(&mut feed.feed, &mut feed.entries, base);
-    inherit_feed_defaults(&mut feed.entries, &json, &feed.feed);
+    inherit_feed_defaults(&mut feed.entries, &json, &feed.feed.authors);
 
     // Set last so it overrides the unknown-version message.
     if projected.entries_over_limit {
@@ -116,24 +116,25 @@ fn feed_version(version: &str, feed: &mut ParsedFeed) -> FeedVersion {
 
 /// Applies the feed-level language and authors to entries that carry none. Runs after
 /// all entries are built because `items` may precede `language` and `authors`.
-fn inherit_feed_defaults(entries: &mut [Entry], json: &Value, feed: &FeedMeta) {
+fn inherit_feed_defaults(entries: &mut [Entry], json: &Value, feed_authors: &[Person]) {
     let feed_lang = language_tag(json);
 
     // Over the cap no item inherits: the feed keeps its authors. Extensions are not
     // inherited: `inheritable_author_bytes` does not count them, so copying them into
     // every entry would multiply up to the whole extension budget by the entry count.
-    let inheritable_authors: Vec<Person> =
-        if inheritable_author_bytes(feed, None) <= MAX_INHERITED_AUTHOR_BYTES {
-            feed.authors
-                .iter()
-                .map(|person| Person {
-                    json_extensions: HashMap::new(),
-                    ..person.clone()
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
+    let author_bytes = inheritable_author_bytes(feed_authors, None)
+        + rejected_author_url_bytes(json, feed_authors.len());
+    let inheritable_authors: Vec<Person> = if author_bytes <= MAX_INHERITED_AUTHOR_BYTES {
+        feed_authors
+            .iter()
+            .map(|person| Person {
+                json_extensions: HashMap::new(),
+                ..person.clone()
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
 
     for entry in entries {
         if entry.language.is_none()
@@ -244,7 +245,6 @@ fn parse_feed_metadata(json: &Value, feed: &mut FeedMeta, limits: &ParserLimits)
         &mut feed.authors,
         limits,
     );
-    feed.rejected_author_url_bytes = rejected_author_url_bytes(json, feed.authors.len());
 
     if let Some(language) = json.get("language").and_then(|v| v.as_str())
         && !language.is_empty()

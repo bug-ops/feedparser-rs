@@ -149,10 +149,6 @@ pub struct FeedMeta {
     pub json_extensions: HashMap<String, serde_json::Value>,
     #[cfg_attr(feature = "serde", serde(skip))]
     pub(crate) bases: FieldBases<FeedField>,
-    /// Bytes of the author URLs that the scheme check blanked. They still count against
-    /// the cap on the author data that entries inherit.
-    #[cfg_attr(feature = "serde", serde(skip))]
-    pub(crate) rejected_author_url_bytes: usize,
 }
 
 /// Parsed feed result

@@ -10,8 +10,8 @@ use crate::{
     namespace::georss::{self, GeoLocation, GeoType},
     types::{
         Entry, FeedField, FeedMeta, FeedVersion, Image, ItunesEntryMeta, ItunesFeedMeta,
-        MediaContent, MediaThumbnail, ParsedFeed, PodcastMeta, Tag, TextConstruct, TextType,
-        TypeOrigin, Url,
+        MediaContent, MediaThumbnail, ParsedFeed, Person, PodcastMeta, Tag, TextConstruct,
+        TextType, TypeOrigin, Url,
     },
     util::{
         base_url::BaseUrlContext,
@@ -37,11 +37,9 @@ pub const MAX_LANGUAGE_TAG_LEN: usize = 64;
 /// Largest feed-level author data that entries without authors inherit.
 pub const MAX_INHERITED_AUTHOR_BYTES: usize = 2048;
 
-/// Bytes that copying the feed-level authors into one entry would duplicate. A URL blanked
-/// for its scheme counts as written.
-pub fn inheritable_author_bytes(meta: &FeedMeta, author: Option<&str>) -> usize {
-    let people: usize = meta
-        .authors
+/// Bytes that copying the feed-level authors into one entry would duplicate.
+pub fn inheritable_author_bytes(authors: &[Person], author: Option<&str>) -> usize {
+    let people: usize = authors
         .iter()
         .flat_map(|person| {
             [
@@ -54,7 +52,7 @@ pub fn inheritable_author_bytes(meta: &FeedMeta, author: Option<&str>) -> usize 
         .flatten()
         .map(str::len)
         .sum();
-    people + meta.rejected_author_url_bytes + author.map_or(0, str::len)
+    people + author.map_or(0, str::len)
 }
 
 /// Initialize a `ParsedFeed` with common setup for any format

@@ -47,6 +47,9 @@ struct FeedCtx<'r, 'd, 'p> {
     base: &'p BaseUrlContext,
     /// xml:lang inherited by elements that don't declare their own.
     lang: Option<&'p str>,
+    /// Length of the stored authors' URIs that the scheme check blanked. It still counts
+    /// against the cap on the author data that entries inherit.
+    rejected_author_url_bytes: &'p mut usize,
 }
 
 /// Namespace URIs whose names are core elements of an Atom entry.
@@ -147,6 +150,7 @@ fn parse_atom10_pass<'a>(
     let mut depth: usize = 1;
     let mut base_ctx = base.clone();
     let mut found_feed_element = false;
+    let mut rejected_author_url_bytes = 0;
 
     loop {
         match reader.read_event_into(&mut buf) {
@@ -183,6 +187,7 @@ fn parse_atom10_pass<'a>(
                     &mut depth,
                     &base_ctx,
                     feed_lang.as_deref(),
+                    &mut rejected_author_url_bytes,
                 ) {
                     feed.bozo = true;
                     feed.bozo_exception = Some(e.to_string());
@@ -210,7 +215,7 @@ fn parse_atom10_pass<'a>(
         buf.clear();
     }
 
-    inherit_feed_authors(&mut feed);
+    inherit_feed_authors(&mut feed, rejected_author_url_bytes);
     inherit_feed_base(&mut feed.feed, base_ctx.base());
 
     reader.report_defects(&mut feed);
@@ -220,10 +225,11 @@ fn parse_atom10_pass<'a>(
 
 /// RFC 4287 §4.1.2: entries with no authors inherit feed-level authors, unless that
 /// data exceeds [`MAX_INHERITED_AUTHOR_BYTES`].
-fn inherit_feed_authors(feed: &mut ParsedFeed) {
+fn inherit_feed_authors(feed: &mut ParsedFeed, rejected_url_bytes: usize) {
     let meta = &feed.feed;
     if meta.authors.is_empty()
-        || inheritable_author_bytes(meta, meta.author.as_deref()) > MAX_INHERITED_AUTHOR_BYTES
+        || inheritable_author_bytes(&meta.authors, meta.author.as_deref()) + rejected_url_bytes
+            > MAX_INHERITED_AUTHOR_BYTES
     {
         return;
     }
@@ -304,6 +310,7 @@ fn parse_feed_element(
     depth: &mut usize,
     base_ctx: &BaseUrlContext,
     feed_lang: Option<&str>,
+    rejected_author_url_bytes: &mut usize,
 ) -> Result<()> {
     let mut buf = Vec::with_capacity(EVENT_BUFFER_CAPACITY);
     let mut ctx = FeedCtx {
@@ -314,6 +321,7 @@ fn parse_feed_element(
         },
         base: base_ctx,
         lang: feed_lang,
+        rejected_author_url_bytes,
     };
 
     loop {
@@ -328,6 +336,7 @@ fn parse_feed_element(
                     xml: ctx.xml.reborrow(),
                     base: &base,
                     lang: ctx.lang,
+                    rejected_author_url_bytes: &mut *ctx.rejected_author_url_bytes,
                 };
                 dispatch_feed_tag(&mut child, &element, feed, depth, form);
                 *depth = depth.saturating_sub(1);
@@ -559,7 +568,7 @@ fn parse_feed_person(ctx: &mut FeedCtx, local: &str, feed: &mut ParsedFeed, dept
         .authors
         .try_push_limited(person, ctx.xml.limits.max_authors)
     {
-        feed.feed.rejected_author_url_bytes += rejected_uri_bytes;
+        *ctx.rejected_author_url_bytes += rejected_uri_bytes;
     }
 }
 
@@ -3575,6 +3584,7 @@ mod tests {
                 },
                 base: &base,
                 lang: None,
+                rejected_author_url_bytes: &mut 0,
             };
             let mut feed = ParsedFeed::new();
             assert!(
