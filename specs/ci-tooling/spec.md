@@ -96,9 +96,16 @@ the crates.io, PyPI, npm or GitHub release jobs, which run only for a pushed `v*
 
 ### FR-008
 
-WHEN the auto-merge workflow runs THE SYSTEM SHALL enable auto-merge only if the pull request author
-is `dependabot[bot]`, the head repository is this repository and the triggering actor is
-`dependabot[bot]` (#713).
+WHEN the auto-merge workflow runs for a patch or minor update THE SYSTEM SHALL enable auto-merge only
+if the pull request author is `dependabot[bot]`, the head repository is this repository, the
+triggering actor is `dependabot[bot]` (#713), every commit of the pull request has author
+`dependabot[bot]`, committer `web-flow` and a verified signature, and the last listed commit is the
+head commit of the event. The merge request SHALL be pinned to that head commit
+(`--match-head-commit`). If a commit check fails, or the commits cannot be listed, the job SHALL fail
+without enabling auto-merge.
+
+WHEN an actor other than `dependabot[bot]` pushes to a Dependabot pull request whose head repository
+is this repository THE SYSTEM SHALL disable auto-merge if it is enabled.
 
 **Priority**: must
 
@@ -178,6 +185,8 @@ Tasks: `fmt`, `fmt:{rust,python,node,check}`, `lint:{clippy,doc,python,node}`, `
 | A CI job's task needs a tool not in its `install_args` | The job fails |
 | Windows runner | Each `run` entry is one command without quotes (`cmd /c`) |
 | Release leg fails on a pull request | Release is not part of `ci-success`; the failure does not block the merge gate |
+| A person rebases or amends a Dependabot branch | Auto-merge is not enabled; if it was enabled, it is disabled (FR-008) |
+| The job that disables auto-merge fails or starts late | Best effort: it is not a required check |
 
 ## 7. Success Criteria
 
@@ -205,6 +214,10 @@ not a clean checkout, and no CI or release run of this change existed yet.
 
 ## 9. Known Discrepancies and Open Items
 
+- Some tests outside `tests/common/linear.rs` keep absolute wall-clock bounds (#783).
+- As of 2026-12-24 the auto-merge workflow does not start (`startup_failure`): GitHub's default event
+  policy blocks `pull_request_target`, so FR-008 is not in effect until the trigger is allowed or the
+  workflow is redesigned.
 - Coverage, benchmarks and helper targets of the former `Makefile.toml` without a task are run with
   cargo directly.
 

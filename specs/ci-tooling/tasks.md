@@ -48,6 +48,11 @@ related:
 
 - [x] T016: Measure the remaining absolute time bounds in thread CPU time (FR-012) (#783)
 
+## Auto-merge commit checks
+
+- [x] T017: Check every commit, pin the head commit on merge, disable auto-merge on a push by another actor (FR-008)
+- [ ] T018: Observe both auto-merge jobs running on a Dependabot pull request (FR-008)
+
 ## See Also
 
 - [[MOC-specs]]

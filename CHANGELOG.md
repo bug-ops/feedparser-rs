@@ -130,6 +130,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The sanitizer bounds the markup it generates from a single field; fields over the budget are returned as escaped text (#767)
 - **Breaking**: fields with more than 1024 attributes on a tag, more than 16 `<html>` tags, or open formatting elements weighing over 256 (elements and their attributes, long names counting more) are returned as escaped text
 - Dependabot auto-merge also requires the pull request author and head repository to match (#713, #767)
+- Dependabot auto-merge covers only pull requests whose commits are all signed by Dependabot, pins the head commit, and is turned off when someone else pushes
 
 ## [0.8.0] - 2026-12-02
 
