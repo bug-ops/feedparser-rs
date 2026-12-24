@@ -76,7 +76,7 @@ WHEN `sanitize_html` is false THE SYSTEM SHALL keep values verbatim.
 
 WHEN sanitizing THE SYSTEM SHALL keep only the allow-listed tags (`SAFE_TAGS`) and attributes
 `alt, cite, class, href, id, src, title`, allow URL schemes `http`, `https`, `mailto` in every
-URL attribute, `cite` included (`ammonia` 4.2.6 or newer, #709), and add
+URL attribute, `cite` included (`ammonia` 4.2.7 or newer, #709), and add
 `rel="nofollow noopener noreferrer"` to links.
 
 **Priority**: must
@@ -91,8 +91,8 @@ sanitization, `sanitize_html` and `strip_tags` all apply these guards, the nesti
 The cost is the work of the `html5ever` serializer, which rescans for every `&` and every byte
 0xC2 (U+0080 to U+00BF): it is computed by a pre-flight that builds the same tree `ammonia` builds
 (same parser, `div` context) and only counts. Inputs that cannot exceed the budget skip it. Within
-the budget the output is byte-identical to sanitizing without the guard, so sanitization is linear
-in the input (#684).
+the budgets of this requirement and FR-018 the output is byte-identical to sanitizing without the
+guards (#684).
 
 **Priority**: must
 
@@ -214,8 +214,11 @@ WHEN an XML end tag does not match the innermost open element THE SYSTEM SHALL r
 instead of aborting: `XmlReader` keeps its own stack of open element names (quick-xml end-name
 checks are off), synthesizes end events for the unclosed inner elements, drops an end tag that
 matches no open element, and sets `bozo` ("Mismatched or unmatched end tag"). The stack is capped
-at `max_nesting_depth` names; deeper elements are counted without their names and any end tag
-closes one of them. The enclosing item and later items are kept (#641).
+at `max_nesting_depth` names. Of the deeper elements the outermost 4096 are kept by name, so their
+end tags close their own element and the ones left open inside it are recorded
+([[core-parsing/spec]] FR-023); a stray end tag there is dropped. Elements beyond that are counted
+without names, and an end tag that matches no tracked element closes one of them. The enclosing item
+and later items are kept (#641, #686).
 
 **Priority**: must
 
@@ -268,6 +271,14 @@ A property test in `test_716_plain_text_with_angle_brackets.rs` checks clauses 1
 
 **Priority**: must
 
+### FR-018
+
+WHEN sanitizing a single field THE SYSTEM SHALL keep the generated output and the work spent on it
+proportional to the size of the input. A field over the budget is returned as escaped plain text,
+as in FR-005.
+
+**Priority**: must
+
 ## 4. Non-Functional Requirements
 
 ### NFR-SEC-001
@@ -283,7 +294,8 @@ both. `libfuzzer-sys` has a crate-specific NCSA licence exception.
 
 `cargo-fuzz` targets in `fuzz/` (outside the workspace, pinned nightly) cover `parse_bytes`,
 `parse_with_limits` (strict), `detect_format`, `date_parsing`, `sanitize` and `encoding`
-(decoding with an HTTP hint). `.github/workflows/fuzz.yml` runs each for 60 seconds on pull
+(decoding with an HTTP hint). Every target has committed seeds in `fuzz/seeds/<target>/`; all but
+`date_parsing` also read the two test fixture directories (#711). `.github/workflows/fuzz.yml` runs each for 60 seconds on pull
 requests matching its path filter and for 900 seconds weekly. It is not a required check.
 
 ### NFR-REL-002
@@ -351,9 +363,8 @@ description parses in under 1 second in a release build at default limits.
   (#720).
 - The `html5ever` serializer itself remains quadratic; the guard only bounds it (#721).
 - `Url` accepts any scheme, so the allow-list depends on the post-parse pass (#722).
-- The scrub does not take apart the cloud, podcast chat and location types (#727).
-- The cost oracle differs from `ammonia` on selected options (#728).
-- Parts of the cost guard and of the URL scrub are not pinned by tests (mutation survivors, #740).
+- Mutation survivors accepted in `util/html_cost.rs`: two equivalent fast-path mutants and two in
+  `TreeSink` methods that predate #740; `util/url_scheme.rs` has none.
 - Some plain text is still typed HTML and sanitized ([[text-processing/spec]] section 9, #739).
 - Former draft 002: shipped by #438 as option A (wired). `resolve_relative_uris` was wired too.
   Deviations from the draft: sanitization is one post-parse pass; a nesting guard was added.

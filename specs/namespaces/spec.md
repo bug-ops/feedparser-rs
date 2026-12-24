@@ -163,10 +163,11 @@ format THE SYSTEM SHALL classify it and read it through one shared dispatch
 
 ### FR-013
 
-WHEN a child of `media:group`, `media:content` or `itunes:category` carries a prefix THE SYSTEM
-SHALL resolve it by the declarations in scope, inline ones included (#724). A prefix that the root
-binds to a known vocabulary and an inner element rebinds to an unknown namespace is foreign there
-and SHALL NOT fall back to its conventional meaning.
+WHEN an element at any position (feed, channel, item, entry, source, and children of `media:*` and
+`itunes:category`) is classified THE SYSTEM SHALL resolve its prefix by the declarations in scope,
+inline ones included (#724). If the bound URI is not a known one (unknown, alias, misspelled or
+empty), the conventional prefix applies; a URI of another known vocabulary, or of the feed format
+itself, wins over the prefix. No element is skipped because a prefix was rebound (#741).
 
 **Priority**: should
 
@@ -202,7 +203,7 @@ Unknown elements are skipped without setting `bozo`, within the nesting limit.
 | Scenario | Behaviour |
 |----------|-----------|
 | Invalid coordinates | No location is produced |
-| Conventional prefix rebound to an unknown namespace inside `media:*` or `itunes:category` | Element foreign, not read (FR-013) |
+| Conventional prefix rebound to an unknown namespace, at any position | Conventional meaning, element read (FR-013) |
 | Dublin Core value where a native value exists | Native `title`, summary, language, id are kept |
 | Unresolvable entity inside a geometry | `bozo` |
 | Self-closing text element in an RSS 2.0 item | Same as the empty open/close form ([[core-parsing/spec]] FR-017) |
@@ -223,7 +224,7 @@ Unknown elements are skipped without setting `bozo`, within the nesting limit.
 `test_nested_text_and_empty_values.rs`, `test_696_atom_in_rss.rs`,
 `test_697_rss10_item_elements.rs`, `test_714_namespace_dispatch.rs`,
 `test_723_feed_namespace_dispatch.rs`, `test_724_inline_prefixes_in_nested_elements.rs`,
-`test_726_media_keywords_tags.rs`, `test_cc_license_url.rs`, `test_namespace_coverage_gaps.rs` and
+`test_726_media_keywords_tags.rs`, `test_741_rebound_prefix_positions.rs`, `test_cc_license_url.rs`, `test_namespace_coverage_gaps.rs` and
 `test_nested_inline_prefix_end_tags.rs` pass.
 
 ## 8. Agent Boundaries
@@ -242,8 +243,6 @@ Unknown elements are skipped without setting `bozo`, within the nesting limit.
 ## 9. Known Discrepancies and Open Items
 
 - A polygon truncated by `max_geo_points` may be left unclosed.
-- A conventional prefix rebound to an unknown namespace is honoured on a direct child of a feed or
-  item but not inside `media:group` (#741).
 
 ## See Also
 

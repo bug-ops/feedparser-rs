@@ -46,9 +46,9 @@ jobs:
           - parse_with_limits
           - sanitize
         include:
-          - seeds: tests/fixtures crates/feedparser-rs-core/tests/fixtures
+          - fixtures: tests/fixtures crates/feedparser-rs-core/tests/fixtures
           - target: date_parsing
-            seeds: fuzz/seeds/date_parsing
+            fixtures: ''
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -78,14 +78,14 @@ jobs:
       - name: Run fuzz target
         env:
           TARGET: ${{ matrix.target }}
-          SEEDS: ${{ matrix.seeds }}
+          FIXTURES: ${{ matrix.fixtures }}
           MAX_TOTAL_TIME: ${{ github.event_name == 'pull_request' && 60 || 900 }}
         run: |
           mkdir -p "fuzz/corpus/$TARGET"
-          # SEEDS is a space-separated list of read-only corpus directories
-          read -ra seeds <<<"$SEEDS"
+          # FIXTURES is a space-separated list of additional read-only corpus directories
+          read -ra fixtures <<<"$FIXTURES"
           # The prebuilt cargo-fuzz is a musl binary and would default to musl, which ASan rejects
-          cargo +"$FUZZ_TOOLCHAIN" fuzz run --target x86_64-unknown-linux-gnu "$TARGET" "fuzz/corpus/$TARGET" "${seeds[@]}" -- -max_total_time="$MAX_TOTAL_TIME"
+          cargo +"$FUZZ_TOOLCHAIN" fuzz run --target x86_64-unknown-linux-gnu "$TARGET" "fuzz/corpus/$TARGET" "fuzz/seeds/$TARGET" "${fixtures[@]}" -- -max_total_time="$MAX_TOTAL_TIME"
 
       - name: Upload crash reproducers
         if: failure()

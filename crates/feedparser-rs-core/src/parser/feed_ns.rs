@@ -175,15 +175,7 @@ fn parse_itunes(
     } else {
         Vec::new()
     };
-    parse_feed_itunes(
-        xml,
-        local,
-        &attrs,
-        &feed.namespaces,
-        &mut feed.feed,
-        depth,
-        form,
-    )
+    parse_feed_itunes(xml, local, &attrs, &mut feed.feed, depth, form)
 }
 
 fn parse_podcast(

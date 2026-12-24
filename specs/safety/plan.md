@@ -22,14 +22,14 @@ related:
 - `util/url_scheme.rs`: URL scheme scrub, run on every result before sanitization (#683).
 - `util/ssrf.rs`: URL, IP and domain rules, shared by `util/base_url.rs`, `http/validation.rs`
   and `http/resolver.rs`.
-- `fuzz/`: standalone crate depending on the core crate without default features; date seeds in
-  `fuzz/seeds/`, shared fixtures as extra corpus.
+- `fuzz/`: standalone crate depending on the core crate without default features; per-target seeds in
+  `fuzz/seeds/<target>/`, shared fixtures as extra corpus.
 
 | Decision | Choice | Rationale |
 |----------|--------|-----------|
 | Nesting guard | Linear pre-scan mirroring HTML auto-closing | Avoid expensive tree building on hostile markup |
 | Serialization cost | Exact count on the tree `html5ever` builds | A hand-written model of the tree builder was not provably an upper bound |
-| URL scrub | One post-parse pass taking every result type apart without `..` | A new field does not compile until classified (exceptions: #727) |
+| URL scrub | One post-parse pass taking every result type apart without `..` | A new field does not compile until classified |
 
 ## 2. Contracts
 
@@ -37,7 +37,7 @@ related:
 |------|---------------|----------------|---------------------|
 | `util::sanitize::sanitize_html(s)` | none | Allow-listed HTML; escaped text, no tag, when a FR-005 guard trips | none |
 | `util::url_scheme::scrub_feed_urls(feed)` (crate-private) | none | Unacceptable URL fields emptied (FR-009) | none |
-| `util::html_cost::within_serializer_budget(input)` (crate-private) | Nesting guard passed | `false` exactly when the serialization cost exceeds the budget | none |
+| `util::html_cost::within_serializer_budget(input)` (crate-private) | Nesting guard passed | `false` when the field is over a budget of FR-005 or FR-018 | none |
 | `util::sanitize::sanitize_feed(feed, limits)` | none | FR-001 fields sanitized in place | Calling twice is not specified |
 | `decode_entities`, `strip_tags` | none | Entities decoded; all tags removed (`strip_tags` applies the FR-005 guards) | none |
 | `util::is_safe_url(url)` | none | `true` only if SSRF validation passes; no DNS lookup | none |

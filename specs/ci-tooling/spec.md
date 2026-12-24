@@ -94,6 +94,22 @@ the crates.io, PyPI, npm or GitHub release jobs, which run only for a pushed `v*
 
 **Priority**: must
 
+### FR-008
+
+WHEN the auto-merge workflow runs THE SYSTEM SHALL enable auto-merge only if the pull request author
+is `dependabot[bot]`, the head repository is this repository and the triggering actor is
+`dependabot[bot]` (#713).
+
+**Priority**: must
+
+### FR-009
+
+The repository SHALL ignore build and coverage task outputs and secret-shaped files (#743); the
+binding READMEs SHALL describe development through the mise tasks (#744); `lint:node` SHALL report
+no warning, with `biome.json` matching the locked biome version (#745).
+
+**Priority**: should
+
 ## 4. Non-Functional Requirements
 
 ### NFR-SEC-001
@@ -142,9 +158,7 @@ not a clean checkout, and no CI or release run of this change existed yet.
 
 ## 9. Known Discrepancies and Open Items
 
-- `.gitignore` misses build, coverage and secret-shaped files (#743).
-- Binding READMEs describe npm and unlocked pip for development (#744).
-- `lint:node` reports a biome warning and configuration drift (#745).
+- `ci.yml` expands an expression inside a `run` script (#765).
 - Coverage, benchmarks and helper targets of the former `Makefile.toml` without a task are run with
   cargo directly.
 

@@ -42,6 +42,10 @@ related:
 - [x] T017: Resolve inline prefixes inside `media:*` and `itunes:category` (FR-013) (#724)
 - [x] T018: `media:keywords` as feed tags (FR-014) (#726)
 
+## Backlog batch
+
+- [x] T019: One rebound-prefix rule at every position (FR-013) (#741)
+
 ## See Also
 
 - [[MOC-specs]]

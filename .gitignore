@@ -15,3 +15,16 @@ node_modules/
 package-lock.json
 .local/
 dhat-heap.json
+
+# Build and coverage task outputs
+crates/feedparser-rs-py/dist/
+.coverage
+coverage.xml
+lcov.info
+crates/feedparser-rs-node/coverage/
+
+# Secrets
+.env
+*.key
+*.pem
+secrets/

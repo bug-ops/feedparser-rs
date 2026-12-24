@@ -4,8 +4,9 @@ use pyo3::exceptions::{PyAttributeError, PyKeyError};
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyIterator};
 
-use crate::pickle::{ReducedState, decode, encode, restorer};
+use crate::pickle::{decode, encode, restorer};
 
+use super::cached::{Cached, PeopleAndLinks, PeopleAndLinksState, TextDetails};
 use super::common::dict_get;
 use super::common::{
     PyContent, PyEnclosure, PyImage, PyLink, PyPerson, PySource, PyTag, PyTextConstruct,
@@ -26,13 +27,27 @@ use super::thread::PyInReplyTo;
 pub struct PyEntry {
     inner: CoreEntry,
     json_extensions: Py<PyDict>,
+    details: TextDetails,
+    people: PeopleAndLinks,
+    enclosures: Cached<Vec<Py<PyEnclosure>>>,
 }
+
+/// Arguments of `_restore_entry`.
+type ReduceArgs = (
+    Vec<u8>,
+    Py<PyDict>,
+    PeopleAndLinksState,
+    Option<Vec<Py<PyEnclosure>>>,
+);
 
 impl Clone for PyEntry {
     fn clone(&self) -> Self {
         Python::attach(|py| Self {
             inner: self.inner.clone(),
             json_extensions: self.json_extensions.clone_ref(py),
+            details: self.details.clone(),
+            people: self.people.clone(),
+            enclosures: self.enclosures.clone(),
         })
     }
 }
@@ -48,6 +63,9 @@ impl PyEntry {
         Ok(Self {
             inner: core,
             json_extensions,
+            details: TextDetails::default(),
+            people: PeopleAndLinks::default(),
+            enclosures: Cached::new(),
         })
     }
 
@@ -69,13 +87,13 @@ impl PyEntry {
         match key {
             K::Id => self.id().into_py_any(py),
             K::Title => self.title().into_py_any(py),
-            K::TitleDetail => self.title_detail().into_py_any(py),
+            K::TitleDetail => self.title_detail(py)?.into_py_any(py),
             K::Subtitle => self.subtitle().into_py_any(py),
-            K::SubtitleDetail => self.subtitle_detail().into_py_any(py),
+            K::SubtitleDetail => self.subtitle_detail(py)?.into_py_any(py),
             K::Link => self.link().into_py_any(py),
-            K::Links => self.links().into_py_any(py),
+            K::Links => self.links(py)?.into_py_any(py),
             K::Summary => self.summary().into_py_any(py),
-            K::SummaryDetail => self.summary_detail().into_py_any(py),
+            K::SummaryDetail => self.summary_detail(py)?.into_py_any(py),
             K::Content => self.content().into_py_any(py),
             K::Published => self.published().into_py_any(py),
             K::PublishedParsed => self.published_parsed(py)?.into_py_any(py),
@@ -86,13 +104,13 @@ impl PyEntry {
             K::Expired => self.expired().into_py_any(py),
             K::ExpiredParsed => self.expired_parsed(py)?.into_py_any(py),
             K::Author => self.author().into_py_any(py),
-            K::AuthorDetail => self.author_detail().into_py_any(py),
-            K::Authors => self.authors().into_py_any(py),
-            K::Contributors => self.contributors().into_py_any(py),
+            K::AuthorDetail => self.author_detail(py)?.into_py_any(py),
+            K::Authors => self.authors(py)?.into_py_any(py),
+            K::Contributors => self.contributors(py)?.into_py_any(py),
             K::Publisher => self.publisher().into_py_any(py),
-            K::PublisherDetail => self.publisher_detail().into_py_any(py),
+            K::PublisherDetail => self.publisher_detail(py)?.into_py_any(py),
             K::Tags => self.tags().into_py_any(py),
-            K::Enclosures => self.enclosures().into_py_any(py),
+            K::Enclosures => self.enclosures(py)?.into_py_any(py),
             K::Comments => self.comments().into_py_any(py),
             K::Source => self.source().into_py_any(py),
             K::Itunes => self.itunes().into_py_any(py),
@@ -108,7 +126,7 @@ impl PyEntry {
             K::SlashHitParade => self.slash_hit_parade().into_py_any(py),
             K::WfwCommentRss => self.wfw_commentrss().into_py_any(py),
             K::Rights | K::Copyright => self.rights().into_py_any(py),
-            K::RightsDetail | K::CopyrightDetail => self.rights_detail().into_py_any(py),
+            K::RightsDetail | K::CopyrightDetail => self.rights_detail(py)?.into_py_any(py),
             K::DcRights => self.dc_rights().into_py_any(py),
             K::DcSubject => self.dc_subject().into_py_any(py),
             K::MediaThumbnail => self.media_thumbnail().into_py_any(py),
@@ -175,11 +193,12 @@ impl PyEntry {
     }
 
     #[getter]
-    fn title_detail(&self) -> Option<PyTextConstruct> {
-        self.inner
-            .title_detail
-            .as_ref()
-            .map(|tc| PyTextConstruct::from_core(tc.clone()))
+    fn title_detail(&self, py: Python<'_>) -> PyResult<Option<Py<PyTextConstruct>>> {
+        self.details.title.optional(
+            py,
+            self.inner.title_detail.as_ref(),
+            PyTextConstruct::from_core,
+        )
     }
 
     #[getter]
@@ -188,12 +207,10 @@ impl PyEntry {
     }
 
     #[getter]
-    fn links(&self) -> Vec<PyLink> {
-        self.inner
+    fn links(&self, py: Python<'_>) -> PyResult<Vec<Py<PyLink>>> {
+        self.people
             .links
-            .iter()
-            .map(|l| PyLink::from_core(l.clone()))
-            .collect()
+            .list(py, &self.inner.links, PyLink::from_core)
     }
 
     #[getter]
@@ -202,11 +219,12 @@ impl PyEntry {
     }
 
     #[getter]
-    fn subtitle_detail(&self) -> Option<PyTextConstruct> {
-        self.inner
-            .subtitle_detail
-            .as_ref()
-            .map(|tc| PyTextConstruct::from_core(tc.clone()))
+    fn subtitle_detail(&self, py: Python<'_>) -> PyResult<Option<Py<PyTextConstruct>>> {
+        self.details.subtitle.optional(
+            py,
+            self.inner.subtitle_detail.as_ref(),
+            PyTextConstruct::from_core,
+        )
     }
 
     #[getter]
@@ -215,11 +233,12 @@ impl PyEntry {
     }
 
     #[getter]
-    fn summary_detail(&self) -> Option<PyTextConstruct> {
-        self.inner
-            .summary_detail
-            .as_ref()
-            .map(|tc| PyTextConstruct::from_core(tc.clone()))
+    fn summary_detail(&self, py: Python<'_>) -> PyResult<Option<Py<PyTextConstruct>>> {
+        self.details.summary.optional(
+            py,
+            self.inner.summary_detail.as_ref(),
+            PyTextConstruct::from_core,
+        )
     }
 
     #[getter]
@@ -277,29 +296,26 @@ impl PyEntry {
     }
 
     #[getter]
-    fn author_detail(&self) -> Option<PyPerson> {
-        self.inner
-            .author_detail
-            .as_ref()
-            .map(|p| PyPerson::from_core(p.clone()))
+    fn author_detail(&self, py: Python<'_>) -> PyResult<Option<Py<PyPerson>>> {
+        self.people.author_detail.optional(
+            py,
+            self.inner.author_detail.as_ref(),
+            PyPerson::from_core,
+        )
     }
 
     #[getter]
-    fn authors(&self) -> Vec<PyPerson> {
-        self.inner
+    fn authors(&self, py: Python<'_>) -> PyResult<Vec<Py<PyPerson>>> {
+        self.people
             .authors
-            .iter()
-            .map(|p| PyPerson::from_core(p.clone()))
-            .collect()
+            .list(py, &self.inner.authors, PyPerson::from_core)
     }
 
     #[getter]
-    fn contributors(&self) -> Vec<PyPerson> {
-        self.inner
+    fn contributors(&self, py: Python<'_>) -> PyResult<Vec<Py<PyPerson>>> {
+        self.people
             .contributors
-            .iter()
-            .map(|p| PyPerson::from_core(p.clone()))
-            .collect()
+            .list(py, &self.inner.contributors, PyPerson::from_core)
     }
 
     #[getter]
@@ -308,11 +324,12 @@ impl PyEntry {
     }
 
     #[getter]
-    fn publisher_detail(&self) -> Option<PyPerson> {
-        self.inner
-            .publisher_detail
-            .as_ref()
-            .map(|p| PyPerson::from_core(p.clone()))
+    fn publisher_detail(&self, py: Python<'_>) -> PyResult<Option<Py<PyPerson>>> {
+        self.people.publisher_detail.optional(
+            py,
+            self.inner.publisher_detail.as_ref(),
+            PyPerson::from_core,
+        )
     }
 
     #[getter]
@@ -325,12 +342,9 @@ impl PyEntry {
     }
 
     #[getter]
-    fn enclosures(&self) -> Vec<PyEnclosure> {
-        self.inner
-            .enclosures
-            .iter()
-            .map(|e| PyEnclosure::from_core(e.clone()))
-            .collect()
+    fn enclosures(&self, py: Python<'_>) -> PyResult<Vec<Py<PyEnclosure>>> {
+        self.enclosures
+            .list(py, &self.inner.enclosures, PyEnclosure::from_core)
     }
 
     #[getter]
@@ -472,11 +486,12 @@ impl PyEntry {
     }
 
     #[getter]
-    fn rights_detail(&self) -> Option<PyTextConstruct> {
-        self.inner
-            .rights_detail
-            .as_ref()
-            .map(|tc| PyTextConstruct::from_core(tc.clone()))
+    fn rights_detail(&self, py: Python<'_>) -> PyResult<Option<Py<PyTextConstruct>>> {
+        self.details.rights.optional(
+            py,
+            self.inner.rights_detail.as_ref(),
+            PyTextConstruct::from_core,
+        )
     }
 
     #[getter]
@@ -613,10 +628,15 @@ impl PyEntry {
         Ok(self.field_names(py)?.len())
     }
 
-    fn __reduce__(&self, py: Python<'_>) -> PyResult<(Py<PyAny>, ReducedState)> {
+    fn __reduce__(&self, py: Python<'_>) -> PyResult<(Py<PyAny>, ReduceArgs)> {
         Ok((
             restorer(py, "_restore_entry")?,
-            (encode(&self.inner)?, self.json_extensions.clone_ref(py)),
+            (
+                encode(&self.inner)?,
+                self.json_extensions.clone_ref(py),
+                self.people.state(py),
+                self.enclosures.materialized(py),
+            ),
         ))
     }
 
@@ -678,10 +698,19 @@ impl DictLike for PyEntry {
 /// Rebuilds an object from the state written by its `__reduce__`.
 #[pyfunction]
 #[pyo3(name = "_restore_entry")]
-pub fn restore_entry(state: &[u8], json_extensions: Py<PyDict>) -> PyResult<PyEntry> {
+pub fn restore_entry(
+    py: Python<'_>,
+    state: &[u8],
+    json_extensions: Py<PyDict>,
+    people: PeopleAndLinksState,
+    enclosures: Option<Vec<Py<PyEnclosure>>>,
+) -> PyResult<PyEntry> {
     Ok(PyEntry {
         inner: decode(state)?,
         json_extensions,
+        details: TextDetails::default(),
+        people: PeopleAndLinks::restored(py, people),
+        enclosures: Cached::restored(py, enclosures),
     })
 }
 

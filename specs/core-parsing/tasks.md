@@ -92,6 +92,11 @@ related:
 
 (none)
 
+## Backlog batch
+
+- [x] T061: Recover left-open items past the nesting depth limit, within 4096 recorded elements (FR-023) (#686)
+- [x] T062: Vectorized XML character and CDATA-end checks (NFR-PERF-003) (#747)
+
 ## See Also
 
 - [[MOC-specs]]

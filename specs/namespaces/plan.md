@@ -18,7 +18,7 @@ related:
 On item and entry children the format parsers claim their core elements and hand the rest to
 `dispatch_item_namespace` (`parser/item_ns.rs`). Feed and channel children go to
 `dispatch_feed_namespace` (`parser/feed_ns.rs`). Both are exhaustive over `ElementNamespace`, built
-by `classify` (`classify_nested` inside `media:*` and `itunes:category`), and delegate to a handler
+by `classify` (one rule at every position, `media:*` and `itunes:category` children included), and delegate to a handler
 module in `namespace/`: `cc`, `content`, `dublin_core`, `georss`, `media_rss`,
 `slash`, `syndication`, `threading`. iTunes and Media RSS element handling for RSS 2.0 and Atom is
 shared in `parser/itunes.rs` and `parser/media.rs`.

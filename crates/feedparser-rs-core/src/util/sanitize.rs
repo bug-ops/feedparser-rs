@@ -64,6 +64,9 @@ const SAFE_TAGS: &[&str] = &[
     "img",
 ];
 
+/// `rel` that sanitizing sets on every link.
+pub(super) const LINK_REL: &str = "nofollow noopener noreferrer";
+
 /// Shared, built-once sanitizer configuration.
 ///
 /// Built lazily on first use (ammonia uses this same `LazyLock<Builder<'static>>`
@@ -84,7 +87,7 @@ static SAFE_HTML_BUILDER: LazyLock<Builder<'static>> = LazyLock::new(|| {
     builder
         .tags(safe_tags)
         .generic_attributes(safe_attrs)
-        .link_rel(Some("nofollow noopener noreferrer"))
+        .link_rel(Some(LINK_REL))
         .url_schemes(safe_url_schemes);
     builder
 });
@@ -101,9 +104,10 @@ static TEXT_ONLY_BUILDER: LazyLock<Builder<'static>> = LazyLock::new(|| {
 /// This function uses ammonia to clean HTML content, allowing only safe tags
 /// and attributes. It's designed to match feedparser's sanitization behavior.
 ///
-/// Input that is nested deeper than [`ParserLimits::max_html_nesting_depth`] or whose
-/// serialization would take quadratic time is not parsed as markup: it is returned as
-/// escaped text, with its character references decoded once.
+/// Input that is nested deeper than [`ParserLimits::max_html_nesting_depth`], that leaves too
+/// many formatting elements open, or whose sanitized form would not stay proportional to it in
+/// size and time is not parsed as markup: it is returned as escaped text, with its character
+/// references decoded once.
 ///
 /// # Arguments
 ///
@@ -162,7 +166,7 @@ pub fn strip_tags(input: &str) -> String {
 
 /// Elements that switch the tokenizer out of the data state or enter SVG/MathML, so their
 /// opener is markup whether or not it is closed.
-const ACTIVE_ELEMENTS: &[&str] = &[
+pub(super) const ACTIVE_ELEMENTS: &[&str] = &[
     "frameset",
     "iframe",
     "math",
@@ -515,8 +519,8 @@ const SCOPE_BARRIERS: &[&str] = &[
 /// times unclosed sanitize in ~200ms (linear), while `<div>`/`<section>` at
 /// the same scale take 30+ seconds (quadratic). Excluded from the depth
 /// count for the same reason void elements are: they are not the hazard this
-/// guard exists to catch (#438).
-const FORMATTING_ELEMENTS: &[&str] = &[
+/// guard exists to catch (#438). The pre-flight in `html_cost` holds them to limits of its own.
+pub(super) const FORMATTING_ELEMENTS: &[&str] = &[
     "a", "b", "big", "code", "em", "font", "i", "nobr", "s", "small", "strike", "strong", "tt", "u",
 ];
 
@@ -540,7 +544,7 @@ fn tag_name(inner: &[u8]) -> &[u8] {
     &inner[..end]
 }
 
-fn contains_name_ci(names: &[&str], name: &[u8]) -> bool {
+pub(super) fn contains_name_ci(names: &[&str], name: &[u8]) -> bool {
     names
         .iter()
         .any(|n| name.eq_ignore_ascii_case(n.as_bytes()))

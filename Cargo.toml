@@ -18,7 +18,7 @@ keywords = ["rss", "atom", "feed", "parser", "feedparser"]
 categories = ["parsing", "web-programming"]
 
 [workspace.dependencies]
-ammonia = "4.2.6"
+ammonia = "4.2.7"
 compact_str = { version = "0.10", features = ["serde"] }
 criterion = "0.8"
 encoding_rs = "0.8"

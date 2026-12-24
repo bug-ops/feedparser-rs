@@ -236,15 +236,15 @@ cargo install cargo-fuzz --version 0.13.2
 | `sanitize` | HTML sanitization |
 | `encoding` | Decoding with an HTTP hint; input is a `Content-Type` line, a newline, then the body |
 
-Run a target from the repository root. The first directory receives the generated corpus; the others are read-only seeds:
+Each target has committed seeds in `fuzz/seeds/<target>/`. Run a target from the repository root. The first directory receives the generated corpus; the others are read-only seeds:
 
 ```bash
 mkdir -p fuzz/corpus/parse_bytes
 cargo +nightly-2026-11-12 fuzz run parse_bytes fuzz/corpus/parse_bytes \
-    tests/fixtures crates/feedparser-rs-core/tests/fixtures -- -max_total_time=60
+    fuzz/seeds/parse_bytes tests/fixtures crates/feedparser-rs-core/tests/fixtures -- -max_total_time=60
 ```
 
-`date_parsing` uses its own seeds:
+All targets except `date_parsing` also read the two test fixture directories. `date_parsing` uses only its own seeds:
 
 ```bash
 mkdir -p fuzz/corpus/date_parsing

@@ -1,6 +1,7 @@
 //! Multi-format date parsing for RSS and Atom feeds
 
 use std::borrow::Cow;
+use std::str::FromStr;
 
 use jiff::{
     Timestamp,
@@ -59,6 +60,54 @@ fn broken_down_to_utc_timestamp(tm: &BrokenDownTime) -> Option<Timestamp> {
     tm.offset().unwrap_or(Offset::UTC).to_timestamp(dt).ok()
 }
 
+fn utc_midnight(date: Date) -> Option<Timestamp> {
+    Offset::UTC.to_timestamp(date.at(0, 0, 0, 0)).ok()
+}
+
+/// Parses a field made of ASCII digits only, so that signs are rejected.
+fn digits<T: FromStr>(field: &str) -> Option<T> {
+    field
+        .bytes()
+        .all(|b| b.is_ascii_digit())
+        .then_some(field)?
+        .parse()
+        .ok()
+}
+
+/// Parses the ISO 8601 basic calendar date `YYYYMMDD` and ordinal date `YYYY-DDD`.
+// ASSUMPTION: the week date `YYYY-Www-D` stays unparsed, since the reference misreads it (#705).
+fn parse_compact_date(input: &str) -> Option<Timestamp> {
+    let (year, rest) = input.split_at_checked(4)?;
+    let year = digits::<i16>(year).filter(|year| *year >= 1000)?;
+    if rest.len() != 4 {
+        return None;
+    }
+    let date = if let Some(day) = rest.strip_prefix('-') {
+        Date::new(year, 1, 1)
+            .ok()?
+            .with()
+            .day_of_year(digits(day)?)
+            .build()
+    } else {
+        let (month, day) = rest.split_at_checked(2)?;
+        Date::new(year, digits(month)?, digits(day)?)
+    };
+    utc_midnight(date.ok()?)
+}
+
+/// Rewrites the month abbreviation `Sept`, which no format reads, to `Sep`.
+fn abbreviate_sept(input: &str) -> Cow<'_, str> {
+    let sept = input
+        .split(|c: char| !c.is_alphabetic())
+        .find(|word| word.eq_ignore_ascii_case("sept"))
+        .and_then(|word| input.substr_range(word));
+    sept.map_or(Cow::Borrowed(input), |word| {
+        let mut abbreviated = input.to_owned();
+        abbreviated.remove(word.start + 3);
+        Cow::Owned(abbreviated)
+    })
+}
+
 /// Parse ASCTIME format: `Www Mmm [D]D HH:MM:SS YYYY` where DD may have a leading space.
 ///
 /// Example: `Mon Jan  6 12:30:00 2025` or `Mon Jan 16 12:30:00 2025`
@@ -87,7 +136,11 @@ fn parse_asctime(s: &str) -> Option<Timestamp> {
 /// This function attempts to parse dates in the following order:
 /// 1. RFC 3339 (Atom standard: 2024-12-14T10:30:00Z)
 /// 2. RFC 2822 (RSS standard: Sat, 14 Dec 2024 10:30:00 +0000)
-/// 3. Common format strings (ISO 8601 variants, US/EU formats)
+/// 3. Year, year-month, ISO 8601 basic (`YYYYMMDD`) and ordinal (`YYYY-DDD`) dates
+/// 4. ASCTIME
+/// 5. Common format strings (ISO 8601 variants, US/EU formats)
+///
+/// The month abbreviation `Sept` is read as `Sep`. ISO 8601 week dates are not parsed.
 ///
 /// # Arguments
 ///
@@ -129,6 +182,7 @@ pub fn parse_date(input: &str) -> Option<Timestamp> {
     }
 
     let input = &*compact_offset(input);
+    let input = &*abbreviate_sept(input);
 
     // Try RFC 2822 (RSS pubDate format) with relaxed weekday validation (#143)
     if let Ok(ts) = RFC2822_PARSER.parse_timestamp(input) {
@@ -140,7 +194,7 @@ pub fn parse_date(input: &str) -> Option<Timestamp> {
         && (1000..=9999).contains(&year)
         && let Ok(date) = Date::new(year, 1, 1)
     {
-        return Offset::UTC.to_timestamp(date.at(0, 0, 0, 0)).ok();
+        return utc_midnight(date);
     }
 
     // Special handling for year-month format (e.g., "2024-12")
@@ -153,7 +207,11 @@ pub fn parse_date(input: &str) -> Option<Timestamp> {
         && (1..=12).contains(&month)
         && let Ok(date) = Date::new(year, month, 1)
     {
-        return Offset::UTC.to_timestamp(date.at(0, 0, 0, 0)).ok();
+        return utc_midnight(date);
+    }
+
+    if let Some(ts) = parse_compact_date(input) {
+        return Some(ts);
     }
 
     // Try ASCTIME format: "Mon Jan  6 12:30:00 2025"
@@ -513,6 +571,55 @@ mod tests {
     fn test_non_ascii_year_month_guard_and_over9_fractional() {
         assert_eq!(parse_date("abcä-1"), None);
         assert_eq!(parse_date("2024-12-14T10:30:00.1234567890Z"), None);
+    }
+
+    #[test]
+    fn test_compact_offset_rewrites_digit_offsets_only() {
+        assert_eq!(compact_offset("10:00 +02:30"), "10:00 +0230");
+        assert_eq!(compact_offset("10:00 +ab:cd"), "10:00 +ab:cd");
+    }
+
+    #[test]
+    fn test_asctime_needs_an_alphabetic_weekday_and_a_space() {
+        assert_eq!(parse_date("123 Jan 16 12:30:00 2025"), None);
+        assert_eq!(parse_date("MonXJan 16 12:30:00 2025"), None);
+    }
+
+    #[test]
+    fn test_basic_ordinal_and_sept_forms() {
+        let expected = parse_date("2021-09-06");
+        assert!(expected.is_some());
+        for input in [
+            "20210906",
+            "2021-249",
+            "06 Sept 2021",
+            "6-SEPT-2021",
+            "Sept 6, 2021",
+            "Mon, 06 Sept 2021 00:00:00 GMT",
+        ] {
+            assert_eq!(parse_date(input), expected, "{input}");
+        }
+        assert_eq!(parse_date("2020-366"), parse_date("2020-12-31"));
+    }
+
+    #[test]
+    fn test_rejected_compact_and_week_forms() {
+        for input in [
+            "20211306",
+            "20210931",
+            "09990906",
+            "2021090",
+            "202109061",
+            "+0210906",
+            "2021+906",
+            "2021-000",
+            "2021-366",
+            "2021-+49",
+            "2021-W36-1",
+            "06 Septa 2021",
+        ] {
+            assert_eq!(parse_date(input), None, "{input}");
+        }
     }
 
     #[test]

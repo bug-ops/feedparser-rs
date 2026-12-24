@@ -373,7 +373,10 @@ WHEN the first pass resynchronised, or the input ended with an item still open b
 (a damaged feed that is also truncated, #685), THE SYSTEM SHALL run a second pass that implies end tags before the
 format's item or entry start tag (`item` for RSS 2.0 and RSS 1.0, `entry` for Atom) and SHALL take its
 result only when it has strictly more entries (#668, #669, #670). The first pass records which
-elements it closed because they were left open (at most 4096). In the second pass:
+elements it closed because they were left open (at most 4096), elements nested beyond
+`max_nesting_depth` included ([[safety/spec]] FR-013, #686). The record is bounded by that count, not
+by the depth limit: when every item leaves one element open, about 2047 items are recovered. In the
+second pass:
 
 - An item that is open innermost, with no other item open above the container, is closed as the
   direct predecessor of the new item.
@@ -558,6 +561,11 @@ Known limitation: the JSON Feed peak for 9000 entries meets its target (60.0 MB 
 RSS peaks at 61.3 MB (40.6 MB before #574) and Atom at 49.1 MB; a smaller divisor breaks the
 heap-proportionality tests.
 
+### NFR-PERF-003
+
+The per-text-event well-formedness checks (disallowed XML characters and `]]>`) SHALL be written so
+that they vectorize, with the same results as a character-by-character scan (#747).
+
 ## 5. Data Model
 
 | Entity | Description | Key attributes |
@@ -604,7 +612,7 @@ Dates are `jiff::Timestamp` (UTC).
 |----|--------|--------|
 | SC-001 | Workspace tests and doctests | pass |
 | SC-002 | Well-formed fixtures in `tests/fixtures/` | `bozo=false` |
-| SC-003 | `test_acceptance_detection_decoding.rs`, `test_self_closing_elements.rs`, `test_channel_image_and_keywords.rs`, `test_acceptance_inheritance_bounds.rs`, `test_entity_lang_empty_elements.rs`, `test_nested_text_and_empty_values.rs`, `test_empty_elements_and_xhtml_wrapper.rs`, `test_639_empty_elements.rs`, `test_641_mismatched_end_tags.rs`, `test_642_rss10_channel_qnames.rs`, `test_662_bare_ampersand.rs`, `test_663_resync_recovery.rs`, `test_609_entity_reason.rs`, `test_621_prose_markup.rs`, `test_668_unclosed_in_item.rs`, `test_669_broken_markup_split.rs`, `test_670_rss10_item_names.rs`, `test_671_partial_item.rs`, `test_673_bare_ampersand_attribute.rs`, `test_680_atom_attribute_unescape.rs`, `test_682_atom_attributes.rs`, `test_recovery_edges.rs`, `test_recovery_review.rs`, `test_685_truncated_recovery.rs`, `test_687_local_item_prefix.rs`, `test_696_atom_in_rss.rs`, `test_698_rss_authors.rs`, `test_700_damaged_prolog.rs`, `test_700_701_scan_linear.rs`, `test_701_well_formedness.rs`, `test_702_items_after_container.rs`, `test_702_stray_container_end.rs`, `test_703_guid_link.rs`, `test_717_prefixed_atom.rs`, `test_718_rss_root_items.rs`, `test_719_resync_past_unclosed_elements.rs`, `test_channelless_rss_and_misspelled_atom.rs` | pass |
+| SC-003 | `test_acceptance_detection_decoding.rs`, `test_self_closing_elements.rs`, `test_channel_image_and_keywords.rs`, `test_acceptance_inheritance_bounds.rs`, `test_entity_lang_empty_elements.rs`, `test_nested_text_and_empty_values.rs`, `test_empty_elements_and_xhtml_wrapper.rs`, `test_639_empty_elements.rs`, `test_641_mismatched_end_tags.rs`, `test_642_rss10_channel_qnames.rs`, `test_662_bare_ampersand.rs`, `test_663_resync_recovery.rs`, `test_609_entity_reason.rs`, `test_621_prose_markup.rs`, `test_668_unclosed_in_item.rs`, `test_669_broken_markup_split.rs`, `test_670_rss10_item_names.rs`, `test_671_partial_item.rs`, `test_673_bare_ampersand_attribute.rs`, `test_680_atom_attribute_unescape.rs`, `test_682_atom_attributes.rs`, `test_recovery_edges.rs`, `test_recovery_review.rs`, `test_685_truncated_recovery.rs`, `test_687_local_item_prefix.rs`, `test_696_atom_in_rss.rs`, `test_698_rss_authors.rs`, `test_700_damaged_prolog.rs`, `test_700_701_scan_linear.rs`, `test_701_well_formedness.rs`, `test_702_items_after_container.rs`, `test_702_stray_container_end.rs`, `test_703_guid_link.rs`, `test_717_prefixed_atom.rs`, `test_718_rss_root_items.rs`, `test_719_resync_past_unclosed_elements.rs`, `test_channelless_rss_and_misspelled_atom.rs`, `test_686_recovery_past_depth_limit.rs` | pass |
 
 ## 8. Agent Boundaries
 
@@ -620,7 +628,9 @@ Dates are `jiff::Timestamp` (UTC).
 ## 9. Known Discrepancies and Open Items
 
 - Empty elements outside the FR-019 list may still overwrite values or block fallbacks.
-- Recovery stops at about half of `max_nesting_depth` items when every item leaves an element open (#686).
+- Past 4096 recorded left-open elements recovery stops, and a closed item beyond the depth limit can
+  again cost earlier ones; `bozo` is set (#763).
+- An unclosed element past the nesting limit inside one item can hide all later items (#762).
 
 ## See Also
 

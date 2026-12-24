@@ -426,18 +426,21 @@ Minimum Node.js version: 18 (per `package.json` `engines`). CI tests run on Node
 
 ## Development
 
+The tasks use [mise](https://mise.jdx.dev) for the locked Node.js and pnpm versions and need a Rust toolchain from [rustup](https://rustup.rs). See the [Contributing Guide](../../CONTRIBUTING.md) for setup.
+
 ```bash
-# Install dependencies
-npm install
+# Install the locked tools
+mise trust
+mise install --locked
 
-# Build native module
-npm run build
+# Install locked dependencies and build the native module
+mise run build:node
 
-# Run tests
-npm test
+# Build and run tests
+mise run test:node
 
-# Run tests with coverage
-npm run test:coverage
+# Build and run tests with coverage
+mise run coverage:node
 ```
 
 ## License

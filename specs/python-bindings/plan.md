@@ -18,7 +18,8 @@ related:
 PyO3 `cdylib` built with maturin; native module `feedparser_rs._feedparser_rs` re-exported by
 `python/feedparser_rs/__init__.py`. `src/lib.rs` functions, `src/limits.rs`, `src/error.rs`,
 `src/types/`
-(`keys.rs`: macro-generated `EntryKey` and `FeedKey`, the single list for name parsing and
+(`cached.rs`: child objects built once per parent;
+`keys.rs`: macro-generated `EntryKey` and `FeedKey`, the single list for name parsing and
 `keys()`; `dict.rs`: the `DictLike` mapping protocol). `src/source.rs` reads file-like objects and
 `src/pickle.rs` restores pickled results from the core `serde` form.
 

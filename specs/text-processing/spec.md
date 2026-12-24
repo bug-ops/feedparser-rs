@@ -63,8 +63,10 @@ using the chosen encoding (UTF-8 if the label was contradicted), and `bozo` is t
 ### FR-003
 
 WHEN `parse_date` receives a string THE SYSTEM SHALL try, in order: RFC 3339; RFC 2822 with
-relaxed weekday; year only; year-month; asctime; the format list in `util/date.rs` (ISO, W3C,
-RFC 822, US and European forms). A numeric offset written with a colon after a space
+relaxed weekday; year only; year-month; ISO 8601 basic (`YYYYMMDD`) and ordinal (`YYYY-DDD`) dates
+with a year of 1000 or later; asctime; the format list in `util/date.rs` (ISO, W3C,
+RFC 822, US and European forms). The month abbreviation `Sept` is read as `Sep` (#705). ISO 8601
+week dates are not parsed. A numeric offset written with a colon after a space
 (`12:00:00 +03:00`) is accepted (#699). Values without an offset are treated as UTC. Failure yields no
 value, never an error.
 
@@ -238,7 +240,7 @@ workspace-wide.
 - Known residuals of FR-012, typed `text/html` and so losing the bracketed text: closed active names
   (`Vec<Title>`), closed hyphenated names (`Map<K-V>`), unclosed active or absorbing names
   (`x<title`, `i<input`), an `=` before the next `>` (`x<y then z=1`), `I </3 it` (#739).
-- Basic ISO 8601, ordinal, week and `Sept` date forms are not parsed (#705).
+- ISO 8601 week dates (`YYYY-Www-D`) are not parsed; Python feedparser misreads them (assumption, #705).
 
 ## See Also
 

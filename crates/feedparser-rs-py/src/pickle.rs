@@ -8,9 +8,6 @@ use pyo3::types::{PyDict, PyModule};
 
 use crate::types::{common, geo, media, podcast, syndication, thread};
 
-/// Arguments of `Entry` and `FeedMeta` restore functions: core state and `json_extensions`.
-pub type ReducedState = (Vec<u8>, Py<PyDict>);
-
 /// Restorer, then its arguments: class kind, encoded core value and, if it was built,
 /// the `json_extensions` dict.
 pub type ReducedNested = (Py<PyAny>, (String, Vec<u8>, Option<Py<PyDict>>));

@@ -1,3 +1,4 @@
+pub mod cached;
 pub mod common;
 pub mod compat;
 pub mod datetime;

@@ -7,8 +7,6 @@
 //! - Items have `rdf:about` attributes for identification
 //! - Supports Dublin Core and other RDF vocabularies
 
-use std::collections::HashMap;
-
 use crate::{
     ParseOptions, ParserLimits,
     error::{FeedError, Result},
@@ -373,7 +371,6 @@ fn parse_rdf_item(
         item_id,
         effective_item_lang,
         &item_base_ctx,
-        &feed.namespaces,
         form,
     ) {
         Ok((mut entry, bozo_reason)) => {
@@ -412,8 +409,7 @@ fn parse_channel(
                 let element = e.to_owned();
                 let name = element.name();
                 let qname = name.as_ref();
-                let namespace =
-                    classify(qname, ITEM_NAMESPACES, |prefix| reader.namespace_of(prefix));
+                let namespace = classify(qname, ITEM_NAMESPACES, reader);
 
                 match core_name(qname, &namespace) {
                     core if !form.is_empty()
@@ -538,7 +534,6 @@ fn parse_item(
     item_id: Option<String>,
     lang: Option<&str>,
     base_ctx: &BaseUrlContext,
-    namespaces: &HashMap<String, String>,
     form: ElementForm,
 ) -> Result<(Entry, Option<&'static str>)> {
     let mut entry = Entry::with_capacity();
@@ -549,7 +544,6 @@ fn parse_item(
         xml: xml.reborrow(),
         base: base_ctx,
         lang,
-        namespaces,
         bozo_reason: None,
     };
 
@@ -600,9 +594,7 @@ fn parse_item_child(
 ) -> Result<()> {
     let name = element.name();
     let qname = name.as_ref();
-    let namespace = classify(qname, ITEM_NAMESPACES, |prefix| {
-        ctx.xml.reader.namespace_of(prefix)
-    });
+    let namespace = classify(qname, ITEM_NAMESPACES, ctx.xml.reader);
     match core_name(qname, &namespace) {
         core @ ("title" | "link" | "description") if !form.is_empty() => {
             parse_rss10_item_standard(ctx, item, core, entry);

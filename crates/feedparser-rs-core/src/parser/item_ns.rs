@@ -4,8 +4,6 @@
 //! Each parser claims the core elements of its format and hands every other element
 //! to [`dispatch_item_namespace`], so namespace support cannot drift between formats.
 
-use std::collections::HashMap;
-
 use quick_xml::events::BytesStart;
 
 use super::{
@@ -99,12 +97,15 @@ fn is_valid_local_name(local: &str) -> bool {
             .all(|c| c.is_alphanumeric() || c == '-' || c == '_')
 }
 
-/// Classifies an element name. `own` lists the namespace URIs of the feed format, and
-/// `namespace_of` resolves a prefix (`None` for the default namespace) in scope.
-pub(super) fn classify<'a, 'u>(
+/// Classifies an element name by the declarations in scope. `own` lists the namespace
+/// URIs of the feed format.
+///
+/// A prefix bound to an unknown namespace keeps its conventional meaning wherever it
+/// appears: feeds misspell vocabulary URIs, and Python feedparser reads them too.
+pub(super) fn classify<'a>(
     qname: &'a str,
     own: &[&str],
-    namespace_of: impl Fn(Option<&str>) -> Option<&'u str>,
+    reader: &XmlReader<'_>,
 ) -> ElementNamespace<'a> {
     let (prefix, local) = match qname.split_once(':') {
         Some((prefix, local)) => (Some(prefix), local),
@@ -113,7 +114,7 @@ pub(super) fn classify<'a, 'u>(
     if !is_valid_local_name(local) {
         return ElementNamespace::Unknown;
     }
-    let uri = namespace_of(prefix).filter(|uri| !uri.is_empty());
+    let uri = reader.namespace_of(prefix).filter(|uri| !uri.is_empty());
     if uri.is_some_and(|uri| own.iter().any(|known| same_namespace(uri, known))) {
         return ElementNamespace::Unprefixed(local);
     }
@@ -124,28 +125,6 @@ pub(super) fn classify<'a, 'u>(
         None => known,
     };
     variant.map_or(ElementNamespace::Unknown, |variant| variant(local))
-}
-
-/// Classifies a child of `media:*` or `itunes:category`, resolving prefixes in scope.
-///
-/// A prefix that the root binds to a vocabulary and an inner element rebinds to an
-/// unknown namespace is foreign here, not the conventional prefix.
-pub(super) fn classify_nested<'a>(
-    qname: &'a str,
-    reader: &XmlReader<'_>,
-    root: &HashMap<String, String>,
-) -> ElementNamespace<'a> {
-    let rebound = qname.split_once(':').is_some_and(|(prefix, _)| {
-        root.get(prefix)
-            .is_some_and(|uri| variant_by_uri(uri).is_some())
-            && reader
-                .namespace_of(Some(prefix))
-                .is_some_and(|uri| variant_by_uri(uri).is_none())
-    });
-    if rebound {
-        return ElementNamespace::Unknown;
-    }
-    classify(qname, &[], |prefix| reader.namespace_of(prefix))
 }
 
 /// The name a format compares with its core elements: a name without a prefix, or the
@@ -495,13 +474,16 @@ fn parse_unprefixed(
 mod tests {
     use super::*;
 
-    fn resolve<'u>(qname: &'u str, bound: &[(&str, &'u str)]) -> ElementNamespace<'u> {
-        classify(qname, &[], |prefix| {
-            bound
-                .iter()
-                .find(|(p, _)| Some(*p) == prefix)
-                .map(|(_, uri)| *uri)
-        })
+    fn resolve<'a>(qname: &'a str, bound: &[(&str, &str)]) -> ElementNamespace<'a> {
+        let mut root = String::from("<r");
+        for (prefix, uri) in bound {
+            root.extend([" xmlns:", prefix, "=\"", uri, "\""]);
+        }
+        root.push('>');
+        let mut reader = XmlReader::new(root.as_bytes());
+        let mut buf = Vec::new();
+        reader.read_event_into(&mut buf);
+        classify(qname, &[], &reader)
     }
 
     #[test]

@@ -106,7 +106,7 @@ describe('syndication', () => {
 
     const feed = parse(xml);
     // Should not crash, syndication should be undefined or updatePeriod undefined
-    assert.ok(!feed.feed.syndication || !feed.feed.syndication.updatePeriod);
+    assert.ok(!feed.feed.syndication?.updatePeriod);
   });
 
   it('should handle case-insensitive updatePeriod', () => {
