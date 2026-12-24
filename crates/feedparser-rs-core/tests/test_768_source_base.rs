@@ -11,7 +11,8 @@ fn atom(feed_attributes: &str, source_attributes: &str) -> String {
 
 fn source_base(xml: &str) -> Result<Option<String>> {
     let feed = parse(xml.as_bytes())?;
-    Ok(feed.entries[0].source.as_ref().and_then(|s| s.base.clone()))
+    let source = feed.entries[0].source.as_ref();
+    Ok(source.and_then(|s| s.base.as_deref().map(String::from)))
 }
 
 #[test]

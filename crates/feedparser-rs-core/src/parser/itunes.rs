@@ -459,7 +459,11 @@ impl Promotable {
         Self {
             subtitle: non_blank(subtitle),
             summary: non_blank(summary),
-            image: non_blank(image.map(Url::as_str)),
+            // A blank href is never stored, so an empty one was rejected and is promoted.
+            image: image
+                .map(Url::as_str)
+                .filter(|url| url.is_empty() || !url.trim().is_empty())
+                .map(str::to_owned),
         }
     }
 }

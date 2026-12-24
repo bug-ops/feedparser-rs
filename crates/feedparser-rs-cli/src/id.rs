@@ -126,7 +126,7 @@ mod tests {
     fn entry(id: Option<&str>, link: Option<&str>, title: Option<&str>) -> Entry {
         let mut entry = Entry::default();
         entry.id = id.map(Into::into);
-        entry.link = link.map(String::from);
+        entry.link = link.map(Into::into);
         entry.title = title.map(String::from);
         entry
     }

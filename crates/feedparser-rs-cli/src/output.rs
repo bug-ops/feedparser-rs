@@ -448,7 +448,7 @@ mod tests {
             let mut entry = Entry::default();
             entry.id = Some(n.to_string().into());
             entry.title = Some(value.to_string());
-            entry.link = Some(format!("https://example.com/{}", "a".repeat(2000)));
+            entry.link = Some(format!("https://example.com/{}", "a".repeat(2000)).into());
             feed.entries.push(entry);
         }
         feed
@@ -796,9 +796,9 @@ mod tests {
         let mut feed = feed_with(1, "t");
         let hostile = r"http://example.com\@127.0.0.1/";
         let safe = "http://example.com/@127.0.0.1/";
-        feed.feed.link = Some(hostile.to_string());
+        feed.feed.link = Some(hostile.into());
         feed.href = Some("http://127.0.0.1\u{200e}/".to_string());
-        feed.entries[0].link = Some(hostile.to_string());
+        feed.entries[0].link = Some(hostile.into());
         let id = entry_ids(&feed.entries)[0].to_string();
 
         let doc = document(&fetch(&feed, 1).unwrap());

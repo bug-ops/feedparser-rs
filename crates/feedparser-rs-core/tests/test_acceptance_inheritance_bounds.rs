@@ -285,7 +285,10 @@ fn entry_link(feed_attributes: &str, xml_base: &str) -> Result<Option<String>> {
         feed_attributes,
         &format!(r#"<entry xml:base="{xml_base}"><link href="x"/></entry>"#),
     );
-    Ok(parse_clean(&data)?.entries[0].link.clone())
+    Ok(parse_clean(&data)?.entries[0]
+        .link
+        .as_deref()
+        .map(String::from))
 }
 
 #[test]

@@ -1,6 +1,7 @@
 use super::generics::{FromAttributes, ParseFrom};
 use crate::parser::attribute_value;
 use crate::util::date::parse_date;
+use crate::util::url_scheme::is_unacceptable;
 use compact_str::CompactString;
 use jiff::Timestamp;
 use serde_json::Value;
@@ -29,14 +30,12 @@ pub type SmallString = CompactString;
 
 /// URL newtype for type-safe URL handling
 ///
-/// A semantic wrapper around a URL string. Construction does not validate: [`Url::new`], the
-/// `From` impls and deserialization accept any string with any scheme, so the type alone is no
-/// proof that a value is safe to render.
+/// A string whose scheme, if it has one, is on the allow-list. [`Url::new`], the `From` impls
+/// and deserialization store any other value (`javascript:`, `data:` and the like) as the empty
+/// string, so no `Url` holds a script URL, whether a parser or the caller built it.
 ///
-/// [`parse`](crate::parse), its variants (`parse_with_*`, `parse_str_with_options`) and the
-/// `parse_url*` functions scrub their results before returning them: a URL whose scheme is not
-/// on the allow-list (`javascript:`, `data:` and the like) is blanked. A value that the caller
-/// builds or deserializes is not checked.
+/// Only the scheme is checked. The value may be relative, malformed or point at a private
+/// address, so it is no proof against SSRF: validate a URL before fetching it.
 ///
 /// # Examples
 ///
@@ -50,14 +49,24 @@ pub type SmallString = CompactString;
 /// let len: usize = url.len();
 /// assert_eq!(len, 19);
 /// ```
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default, serde::Serialize)]
 #[serde(transparent)]
 pub struct Url(String);
+
+impl<'de> serde::Deserialize<'de> for Url {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        <String as serde::Deserialize>::deserialize(deserializer).map(Self::new)
+    }
+}
 
 impl Url {
     /// Creates a new URL from any type that can be converted to a String
     ///
-    /// The string is stored unchanged; its scheme is not checked.
+    /// A string with a scheme that is not on the allow-list is stored as the empty string;
+    /// any other string is stored unchanged.
     ///
     /// # Examples
     ///
@@ -67,10 +76,18 @@ impl Url {
     /// let url1 = Url::new("https://example.com");
     /// let url2 = Url::new(String::from("https://example.com"));
     /// assert_eq!(url1, url2);
+    ///
+    /// assert_eq!(Url::new("javascript:alert(1)").as_str(), "");
     /// ```
     #[inline]
     pub fn new(s: impl Into<String>) -> Self {
-        Self(s.into())
+        Self::accepted(s).unwrap_or_default()
+    }
+
+    /// [`Self::new`] for a caller that must tell a rejected value from an empty one.
+    pub(crate) fn accepted(s: impl Into<String>) -> Option<Self> {
+        let s = s.into();
+        (!is_unacceptable(&s)).then_some(Self(s))
     }
 
     /// Returns the URL as a string slice
@@ -117,14 +134,14 @@ impl Deref for Url {
 impl From<String> for Url {
     #[inline]
     fn from(s: String) -> Self {
-        Self(s)
+        Self::new(s)
     }
 }
 
 impl From<&str> for Url {
     #[inline]
     fn from(s: &str) -> Self {
-        Self(s.to_string())
+        Self::new(s)
     }
 }
 
@@ -560,9 +577,9 @@ pub struct Person {
     /// Person's email address
     pub email: Option<Email>,
     /// Person's URI/website
-    pub uri: Option<String>,
+    pub uri: Option<Url>,
     /// Person's avatar image URL (JSON Feed only)
-    pub avatar: Option<String>,
+    pub avatar: Option<Url>,
     /// Custom JSON Feed `_`-prefixed members of this author.
     ///
     /// Captured under the same caps as [`super::entry::Entry::json_extensions`];
@@ -662,7 +679,7 @@ pub struct TextInput {
     /// The name of the text object in the text input area
     pub name: Option<String>,
     /// The URL of the CGI script that processes text input requests
-    pub link: Option<String>,
+    pub link: Option<Url>,
 }
 
 /// Image metadata
@@ -675,7 +692,7 @@ pub struct Image {
     /// Image title
     pub title: Option<String>,
     /// Link associated with the image
-    pub link: Option<String>,
+    pub link: Option<Url>,
     /// Image width in pixels
     pub width: Option<u32>,
     /// Image height in pixels
@@ -762,9 +779,9 @@ pub struct Content {
     /// Content language (stored inline for lang codes ≤24 bytes)
     pub language: Option<SmallString>,
     /// Base URL for relative links
-    pub base: Option<String>,
+    pub base: Option<Url>,
     /// Out-of-line content URL (Atom `<content src="...">`, RFC 4287 §4.1.3.2)
-    pub src: Option<String>,
+    pub src: Option<Url>,
 }
 
 impl Content {
@@ -863,7 +880,7 @@ pub struct TextConstruct {
     /// Content language (stored inline for lang codes ≤24 bytes)
     pub language: Option<SmallString>,
     /// Base URL for relative links
-    pub base: Option<String>,
+    pub base: Option<Url>,
     // Serialized, so that sanitizing a stored feed later still keeps lookalike text.
     #[cfg_attr(feature = "serde", serde(default))]
     pub(crate) origin: TypeOrigin,
@@ -911,7 +928,7 @@ pub struct Generator {
     /// Generator name (text content of the `<generator>` element)
     pub name: String,
     /// Generator URI (href attribute)
-    pub href: Option<String>,
+    pub href: Option<Url>,
     /// Generator version (stored inline for versions ≤24 bytes)
     pub version: Option<SmallString>,
 }
@@ -945,9 +962,9 @@ pub struct Source {
     /// Source title
     pub title: Option<String>,
     /// Primary source URL for RSS `<source url="...">` (RSS-only field)
-    pub href: Option<String>,
+    pub href: Option<Url>,
     /// Primary source URL for Atom `<source><link href="..."/>` (Atom-only field)
-    pub link: Option<String>,
+    pub link: Option<Url>,
     /// Source author (flat string, Atom `<source><author>`)
     pub author: Option<String>,
     /// Source unique identifier
@@ -975,7 +992,7 @@ pub struct Source {
     ///
     /// This URL comes from untrusted feed input and has NOT been validated for SSRF.
     /// Applications MUST validate URLs before fetching to prevent SSRF attacks.
-    pub base: Option<String>,
+    pub base: Option<Url>,
 }
 
 /// Media RSS thumbnail
@@ -1157,8 +1174,9 @@ impl FromAttributes for Link {
                 _ => Some(MimeType::new("text/html")),
             });
 
-        href.map(|href| Self {
-            href: Url::new(href),
+        // A rejected href is no link: a parser would resolve its blank form to the base.
+        href.and_then(Url::accepted).map(|href| Self {
+            href,
             rel: rel_str,
             link_type: resolved_type,
             title,
@@ -1351,8 +1369,8 @@ impl ParseFrom<&Value> for Person {
                 .and_then(Value::as_str)
                 .map(std::convert::Into::into),
             email: None, // JSON Feed doesn't have email field
-            uri: obj.get("url").and_then(Value::as_str).map(String::from),
-            avatar: obj.get("avatar").and_then(Value::as_str).map(String::from),
+            uri: obj.get("url").and_then(Value::as_str).map(Url::new),
+            avatar: obj.get("avatar").and_then(Value::as_str).map(Url::new),
             ..Self::default()
         })
     }
@@ -1404,7 +1422,7 @@ pub struct MediaCredit {
 #[non_exhaustive]
 pub struct MediaCopyright {
     /// Copyright URL
-    pub url: Option<String>,
+    pub url: Option<Url>,
 }
 
 #[cfg(test)]

@@ -159,7 +159,7 @@ impl RssItem {
                 .links
                 .retain(|l| l.rel.as_deref() != Some("alternate") || l.href != provisional);
         }
-        entry.link = Some(link.href.to_string());
+        entry.link = Some(link.href.clone());
         self.has_explicit_link = true;
         let known = entry
             .links
@@ -467,7 +467,7 @@ fn parse_unprefixed(
     }
     let text = read_item_text(&mut ctx.xml, form);
     if !text.is_empty() {
-        entry.license = Some(text);
+        entry.license = Some(text.into());
     }
     Ok(true)
 }

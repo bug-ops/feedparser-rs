@@ -615,7 +615,7 @@ impl From<CoreFeedMeta> for FeedMeta {
         Self {
             title: core.title,
             title_detail: core.title_detail.map(TextConstruct::from),
-            link: core.link,
+            link: core.link.map(core::Url::into_inner),
             links: core.links.into_iter().map(Link::from).collect(),
             subtitle: core.subtitle,
             subtitle_detail: core.subtitle_detail.map(TextConstruct::from),
@@ -637,13 +637,13 @@ impl From<CoreFeedMeta> for FeedMeta {
             generator: core.generator,
             generator_detail: core.generator_detail.map(Generator::from),
             image: core.image.map(Image::from),
-            icon: core.icon,
-            logo: core.logo,
+            icon: core.icon.map(core::Url::into_inner),
+            logo: core.logo.map(core::Url::into_inner),
             tags: core.tags.into_iter().map(Tag::from).collect(),
             id: core.id,
             ttl: core.ttl,
-            docs: core.docs,
-            license: core.license,
+            docs: core.docs.map(core::Url::into_inner),
+            license: core.license.map(core::Url::into_inner),
             syndication: core.syndication.map(|b| SyndicationMeta::from(*b)),
             dc_creator: core.dc_creator.map(|s| s.to_string()),
             dc_publisher: core.dc_publisher.map(|s| s.to_string()),
@@ -653,7 +653,7 @@ impl From<CoreFeedMeta> for FeedMeta {
             geo_long: core.geo_long,
             itunes: core.itunes.map(|b| ItunesFeedMeta::from(*b)),
             podcast: core.podcast.map(|b| PodcastMeta::from(*b)),
-            next_url: core.next_url,
+            next_url: core.next_url.map(core::Url::into_inner),
             media_thumbnail: core
                 .media_thumbnail
                 .into_iter()
@@ -693,7 +693,7 @@ impl From<CoreTextInput> for TextInput {
             title: core.title,
             description: core.description,
             name: core.name,
-            link: core.link,
+            link: core.link.map(core::Url::into_inner),
         }
     }
 }
@@ -914,7 +914,7 @@ impl From<CoreEntry> for Entry {
             id: core.id.map(|s| s.to_string()),
             title: core.title,
             title_detail: core.title_detail.map(TextConstruct::from),
-            link: core.link,
+            link: core.link.map(core::Url::into_inner),
             links: core.links.into_iter().map(Link::from).collect(),
             subtitle: core.subtitle,
             subtitle_detail: core.subtitle_detail.map(TextConstruct::from),
@@ -939,7 +939,7 @@ impl From<CoreEntry> for Entry {
             publisher_detail: core.publisher_detail.map(Person::from),
             tags: core.tags.into_iter().map(Tag::from).collect(),
             enclosures: core.enclosures.into_iter().map(Enclosure::from).collect(),
-            comments: core.comments,
+            comments: core.comments.map(core::Url::into_inner),
             source: core.source.map(Source::from),
             podcast_transcripts: core
                 .podcast_transcripts
@@ -951,7 +951,7 @@ impl From<CoreEntry> for Entry {
                 .into_iter()
                 .map(PodcastPerson::from)
                 .collect(),
-            license: core.license,
+            license: core.license.map(core::Url::into_inner),
             r#where: core.r#where.map(|b| GeoLocation::from(*b)),
             geo_lat: core.geo_lat,
             geo_long: core.geo_long,
@@ -987,10 +987,10 @@ impl From<CoreEntry> for Entry {
             thr_total: core.thr_total,
             slash_comments: core.slash_comments.map(|n| n.to_string()),
             slash_hit_parade: core.slash_hit_parade,
-            wfw_comment_rss: core.wfw_comment_rss,
+            wfw_comment_rss: core.wfw_comment_rss.map(core::Url::into_inner),
             guidislink: core.guidislink,
             language: core.language.map(|s| s.to_string()),
-            external_url: core.external_url,
+            external_url: core.external_url.map(core::Url::into_inner),
             json_extensions: sanitize_json_extensions(core.json_extensions),
         }
     }
@@ -1020,7 +1020,7 @@ impl From<CoreTextConstruct> for TextConstruct {
                 TextType::Xhtml => "application/xhtml+xml".to_string(),
             },
             language: core.language.map(|s| s.to_string()),
-            base: core.base,
+            base: core.base.map(core::Url::into_inner),
         }
     }
 }
@@ -1095,8 +1095,8 @@ impl From<CorePerson> for Person {
         Self {
             name: core.name.map(|s| s.to_string()),
             email: core.email.map(core::Email::into_inner),
-            href: core.uri,
-            avatar: core.avatar,
+            href: core.uri.map(core::Url::into_inner),
+            avatar: core.avatar.map(core::Url::into_inner),
             json_extensions: sanitize_json_extensions(core.json_extensions),
         }
     }
@@ -1197,7 +1197,7 @@ impl From<CoreImage> for Image {
             href,
             title: core.title,
             title_detail,
-            link: core.link,
+            link: core.link.map(core::Url::into_inner),
             width: core.width,
             height: core.height,
             description: core.description.clone(),
@@ -1264,8 +1264,8 @@ impl From<CoreContent> for Content {
             value: core.value,
             content_type: core.content_type.map(|t| t.to_string()),
             language: core.language.map(|s| s.to_string()),
-            base: core.base,
-            src: core.src,
+            base: core.base.map(core::Url::into_inner),
+            src: core.src.map(core::Url::into_inner),
         }
     }
 }
@@ -1285,7 +1285,7 @@ impl From<CoreGenerator> for Generator {
     fn from(core: CoreGenerator) -> Self {
         Self {
             name: core.name,
-            href: core.href,
+            href: core.href.map(core::Url::into_inner),
             version: core.version.map(|s| s.to_string()),
         }
     }
@@ -1318,8 +1318,8 @@ impl From<CoreSource> for Source {
     fn from(core: CoreSource) -> Self {
         Self {
             title: core.title,
-            href: core.href,
-            link: core.link,
+            href: core.href.map(core::Url::into_inner),
+            link: core.link.map(core::Url::into_inner),
             author: core.author,
             id: core.id,
             links: core.links.into_iter().map(Link::from).collect(),
@@ -1504,7 +1504,9 @@ pub struct MediaCopyright {
 
 impl From<CoreMediaCopyright> for MediaCopyright {
     fn from(core: CoreMediaCopyright) -> Self {
-        Self { url: core.url }
+        Self {
+            url: core.url.map(core::Url::into_inner),
+        }
     }
 }
 

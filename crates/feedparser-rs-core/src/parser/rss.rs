@@ -11,7 +11,7 @@ use crate::{
         PodcastFollow, PodcastFunding, PodcastIntegrity, PodcastLocation, PodcastMeta,
         PodcastPerson, PodcastRemoteItem, PodcastSocialInteract, PodcastSoundbite,
         PodcastTranscript, PodcastTxt, PodcastUpdateFrequency, PodcastValue, PodcastValueRecipient,
-        PodcastValueTimeSplit, Source, Tag,
+        PodcastValueTimeSplit, Source, Tag, Url,
     },
     util::{
         base_url::BaseUrlContext,
@@ -606,18 +606,16 @@ fn parse_enclosure(attrs: &[(Vec<u8>, String)], limits: &ParserLimits) -> Option
         }
     }
 
-    if url.is_empty() {
-        None
-    } else {
-        Some(Enclosure {
-            url: url.into(),
+    Url::accepted(url)
+        .filter(|url| !url.is_empty())
+        .map(|url| Enclosure {
+            url,
             length,
             enclosure_type: enc_type.map(Into::into),
             title: None,
             duration: None,
             ..Enclosure::default()
         })
-    }
 }
 
 /// Parse standard RSS 2.0 channel elements
@@ -706,7 +704,7 @@ fn parse_channel_text(ctx: &mut ChannelCtx, tag: &[u8], feed: &mut ParsedFeed) -
         b"docs" => {
             let text = read_text(ctx.xml.reader, ctx.xml.buf, ctx.xml.limits);
             if !text.is_empty() {
-                feed.feed.docs = Some(ctx.base.resolve_reference_or_keep(text));
+                feed.feed.docs = Some(ctx.base.resolve_reference_or_keep(text).into());
             }
         }
         _ => return false,
@@ -1117,7 +1115,7 @@ pub(super) fn parse_item_enclosure(
 ) -> Result<()> {
     if let Some(mut enclosure) = parse_enclosure(attrs, ctx.xml.limits) {
         enclosure.url = ctx.base.resolve_safe(&enclosure.url).into();
-        // Empty means the URL was blanked for its scheme.
+        // Empty means the URL was blocked as unsafe.
         if !enclosure.url.is_empty() && !item.has_atom_enclosure(&enclosure.url) {
             let link = Link {
                 href: enclosure.url.clone(),
@@ -1194,7 +1192,7 @@ fn parse_item_text(ctx: &mut EntryCtx, tag: &[u8], entry: &mut Entry, form: Elem
         b"comments" => {
             let text = read_item_text(&mut ctx.xml, form);
             if !keeps_earlier_value(&text, entry.comments.as_deref()) {
-                entry.comments = Some(ctx.base.resolve_reference_or_keep(text));
+                entry.comments = Some(ctx.base.resolve_reference_or_keep(text).into());
             }
         }
         _ => return false,
@@ -1251,7 +1249,7 @@ fn parse_item_links(
                 && let resolved = ctx.base.resolve_safe(&text)
                 && !resolved.is_empty()
             {
-                entry.link = Some(resolved.clone());
+                entry.link = Some(resolved.as_str().into());
                 item.provisional_link = Some(resolved.clone().into());
                 entry.links.try_push_limited(
                     Link {
@@ -2144,7 +2142,7 @@ fn parse_text_input(
                     b"link" => {
                         let base = scoped_base(base, &e, limits.max_attribute_length);
                         let text = read_text(reader, buf, limits);
-                        ti.link = Some(base.resolve_reference_or_keep(text));
+                        ti.link = Some(base.resolve_reference_or_keep(text).into());
                     }
                     _ => {}
                 }
@@ -2228,7 +2226,7 @@ fn parse_skip_days(
 fn parse_source(xml: &mut XmlCtx, attrs: &[(Vec<u8>, String)], form: ElementForm) -> Source {
     // RSS 2.0: <source url="...">Title text</source>
     // The url attribute becomes link; the text content becomes title.
-    let link = find_attribute(attrs, b"url").map(ToOwned::to_owned);
+    let link = find_attribute(attrs, b"url").map(Url::from);
     let id = None;
 
     let raw_title = read_item_prose(xml, form).into_string();

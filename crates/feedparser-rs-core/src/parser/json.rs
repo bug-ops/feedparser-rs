@@ -81,7 +81,7 @@ pub fn parse_json_feed_with_base(
     // Before inheritance: a feed author is then resolved once, not once per entry, and the
     // inheritance cap counts the resolved bytes.
     resolve::resolve_urls(&mut feed.feed, &mut feed.entries, base);
-    inherit_feed_defaults(&mut feed.entries, &json, &feed.feed.authors);
+    inherit_feed_defaults(&mut feed.entries, &json, &feed.feed);
 
     // Set last so it overrides the unknown-version message.
     if projected.entries_over_limit {
@@ -116,15 +116,15 @@ fn feed_version(version: &str, feed: &mut ParsedFeed) -> FeedVersion {
 
 /// Applies the feed-level language and authors to entries that carry none. Runs after
 /// all entries are built because `items` may precede `language` and `authors`.
-fn inherit_feed_defaults(entries: &mut [Entry], json: &Value, feed_authors: &[Person]) {
+fn inherit_feed_defaults(entries: &mut [Entry], json: &Value, feed: &FeedMeta) {
     let feed_lang = language_tag(json);
 
     // Over the cap no item inherits: the feed keeps its authors. Extensions are not
     // inherited: `inheritable_author_bytes` does not count them, so copying them into
     // every entry would multiply up to the whole extension budget by the entry count.
     let inheritable_authors: Vec<Person> =
-        if inheritable_author_bytes(feed_authors, None) <= MAX_INHERITED_AUTHOR_BYTES {
-            feed_authors
+        if inheritable_author_bytes(feed, None) <= MAX_INHERITED_AUTHOR_BYTES {
+            feed.authors
                 .iter()
                 .map(|person| Person {
                     json_extensions: HashMap::new(),
@@ -214,7 +214,7 @@ fn parse_feed_metadata(json: &Value, feed: &mut FeedMeta, limits: &ParserLimits)
     }
 
     if let Some(url) = link_member(json, "home_page_url") {
-        feed.link = Some(url.to_string());
+        feed.link = Some(url.into());
     }
 
     if let Some(feed_url) = link_member(json, "feed_url") {
@@ -230,11 +230,11 @@ fn parse_feed_metadata(json: &Value, feed: &mut FeedMeta, limits: &ParserLimits)
     }
 
     if let Some(icon) = json.get("icon").and_then(|v| v.as_str()) {
-        feed.icon = Some(icon.to_string());
+        feed.icon = Some(icon.into());
     }
 
     if let Some(favicon) = json.get("favicon").and_then(|v| v.as_str()) {
-        feed.logo = Some(favicon.to_string());
+        feed.logo = Some(favicon.into());
     }
 
     parse_authors(
@@ -244,6 +244,7 @@ fn parse_feed_metadata(json: &Value, feed: &mut FeedMeta, limits: &ParserLimits)
         &mut feed.authors,
         limits,
     );
+    feed.rejected_author_url_bytes = rejected_author_url_bytes(json, feed.authors.len());
 
     if let Some(language) = json.get("language").and_then(|v| v.as_str())
         && !language.is_empty()
@@ -268,7 +269,7 @@ fn parse_feed_metadata(json: &Value, feed: &mut FeedMeta, limits: &ParserLimits)
     if let Some(next_url) = json.get("next_url").and_then(|v| v.as_str())
         && !next_url.is_empty()
     {
-        feed.next_url = Some(next_url.to_string());
+        feed.next_url = Some(next_url.into());
     }
 
     if let Some(hubs) = json.get("hubs").and_then(|v| v.as_array()) {
@@ -359,7 +360,7 @@ fn parse_item_identity(json: &Value, entry: &mut Entry, limits: &ParserLimits) -
     };
 
     if let Some(url) = link_member(json, "url") {
-        entry.link = Some(url.to_string());
+        entry.link = Some(url.into());
         let _ = entry
             .links
             .try_push_limited(Link::alternate(url), limits.max_links_per_entry);
@@ -369,7 +370,7 @@ fn parse_item_identity(json: &Value, entry: &mut Entry, limits: &ParserLimits) -
         let _ = entry
             .links
             .try_push_limited(Link::related(external_url), limits.max_links_per_entry);
-        entry.external_url = Some(external_url.to_string());
+        entry.external_url = Some(external_url.into());
     }
 
     mistyped
@@ -493,6 +494,24 @@ fn parse_authors(
         *author_detail = Some(parsed.clone());
         let _ = authors.try_push_limited(parsed, limits.max_authors);
     }
+}
+
+/// Length of the `url` and `avatar` members that the scheme check blanked in the first
+/// `count` authors, which are the ones [`parse_authors`] stored.
+fn rejected_author_url_bytes(json: &Value, count: usize) -> usize {
+    let authors = json.get("authors").and_then(Value::as_array).map_or_else(
+        || json.get("author").map_or(&[][..], std::slice::from_ref),
+        Vec::as_slice,
+    );
+    authors
+        .iter()
+        .filter_map(Value::as_object)
+        .take(count)
+        .flat_map(|author| ["url", "avatar"].map(|key| author.get(key).and_then(Value::as_str)))
+        .flatten()
+        .filter(|url| !is_linkable(url))
+        .map(str::len)
+        .sum()
 }
 
 /// The `_`-prefixed members of a JSON Feed author, attachment or hub object, which the
