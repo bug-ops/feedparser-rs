@@ -144,9 +144,9 @@ WHEN a URL is validated for fetching or safe resolution THE SYSTEM SHALL accept 
 `https` and reject localhost names, internal suffixes (`.local`, `.localhost`, `.internal`,
 `.intranet`, `.corp`, `.home`, `.lan`), cloud metadata hosts, and non-public IPv4 and IPv6
 ranges (private, loopback, link-local, multicast, documentation, reserved, carrier-grade NAT,
-IPv4-mapped, IPv4-compatible, NAT64 and 6to4 embeddings and other IANA special-purpose blocks,
-exactly as in FR-019; host names as in FR-020). The
-reason is a typed `SsrfRejection` (rule enum `SsrfRule`); `ssrf::validate_url` returns
+site-local `fec0::/10`, IPv4-mapped, IPv4-compatible, IPv4-translated, NAT64 and 6to4 embeddings
+and other IANA special-purpose blocks, exactly as in FR-019; host names as in FR-020). The
+reason is a typed `SsrfRejection` (rule struct `SsrfRule`); `ssrf::validate_url` returns
 `Result<Url, UrlRejection>` and `ssrf::validate_ip_addr` returns `Result<(), SsrfRejection>`
 (#634).
 
@@ -286,12 +286,12 @@ WHEN an IP address is validated (URL literal or resolved address) THE SYSTEM SHA
 the IANA IPv4 and IPv6 Special-Purpose Address Registries (retrieved 2026-12-23) by the most
 specific row that contains it, and return the reason of a rejection (`SsrfRule`):
 
-1. An address whose row is not globally reachable, and any multicast address, is rejected, except
-   IPv4-mapped addresses, which clause 3 judges.
+1. An address whose row is not globally reachable, any multicast address and any site-local address
+   (`fec0::/10`), is rejected, except IPv4-mapped addresses, which clause 3 judges.
 2. An address whose row is `N/A` or empty is rejected, or is 6to4 and judged by clause 3.
-3. An IPv4-mapped, IPv4-compatible (except `::` and `::1`), NAT64 (`64:ff9b::/96`) or 6to4
-   (`2002::/16`) address is rejected exactly when the embedded IPv4 address is, with that address
-   and its reason.
+3. An IPv4-mapped, IPv4-compatible (except `::` and `::1`), IPv4-translated (`::ffff:0:0:0/96`),
+   NAT64 (`64:ff9b::/96`) or 6to4 (`2002::/16`) address is rejected exactly when the embedded IPv4
+   address is, with that address and its reason.
 4. Every address of the following globally reachable rows is rejected, and nothing else beyond
    clauses 1 to 3 is: 192.0.0.9/32, 192.0.0.10/32,
    192.31.196.0/24, 192.52.193.0/24, 192.175.48.0/24, 2001:1::1/128, 2001:1::2/128,

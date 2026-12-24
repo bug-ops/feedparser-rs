@@ -65,7 +65,7 @@ private def rules4 : List (Block 32) :=
 
 /-- The blocks of `classifyNativeV6`, in the order of its checks. -/
 private def rules6 : List (Block 128) :=
-  [⟨1, 128⟩, ⟨0, 128⟩, ⟨0xFE80#128 <<< 112, 10⟩, ⟨0xFC00#128 <<< 112, 7⟩,
+  [⟨1, 128⟩, ⟨0, 128⟩, ⟨0xFE80#128 <<< 112, 10⟩, ⟨0xFEC0#128 <<< 112, 10⟩, ⟨0xFC00#128 <<< 112, 7⟩,
    ⟨0x2001#128 <<< 112, 23⟩, ⟨0x20010DB8#128 <<< 96, 32⟩, ⟨0x0100#128 <<< 112, 64⟩,
    ⟨0x0100000000000001#128 <<< 64, 64⟩, ⟨0x0064FF9B0001#128 <<< 80, 48⟩,
    ⟨0x2620004F8000#128 <<< 80, 48⟩, ⟨0x3FFF#128 <<< 112, 20⟩, ⟨0x5F00#128 <<< 112, 16⟩,
@@ -93,20 +93,21 @@ private theorem classifyNativeV6_ne_none_iff (ip : BitVec 128) :
 /-! ### Embedded IPv4 addresses -/
 
 /-- The forms that carry an IPv4 address. -/
-private def embeddings : List (Block 128) := [compatible, mapped, nat64, sixToFour]
+private def embeddings : List (Block 128) := [compatible, mapped, translated, nat64, sixToFour]
 
 private theorem embeddedV4_eq_has (ip : BitVec 128) :
     embeddedV4 ip =
       if (ip == 0 || ip == 1) = true then none
       else if compatible.has ip = true then some (ip.extractLsb' 0 32)
       else if mapped.has ip = true then some (ip.extractLsb' 0 32)
+      else if translated.has ip = true then some (ip.extractLsb' 0 32)
       else if nat64.has ip = true then some (ip.extractLsb' 0 32)
       else if sixToFour.has ip = true then some (ip.extractLsb' 80 32)
       else none := by
   have hn : Block.mk (0x0064FF9B#128 <<< 96) 96 = nat64 := by decide
   have hs : Block.mk (0x2002#128 <<< 112) 16 = sixToFour := by decide
   unfold embeddedV4
-  rw [v6In_eq_has, v6In_eq_has, v6In_eq_has, v6In_eq_has, hn, hs]
+  rw [v6In_eq_has, v6In_eq_has, v6In_eq_has, v6In_eq_has, v6In_eq_has, hn, hs]
   rfl
 
 private theorem embeddedV4_of_zero_or_one (ip : BitVec 128) (h : ip = 0 ∨ ip = 1) :
@@ -117,9 +118,10 @@ private theorem embeddedV4_of_no_embedding (ip : BitVec 128)
     (h : ∀ a ∈ embeddings, a.has ip = false) : embeddedV4 ip = none := by
   have hc := h compatible (by decide)
   have hm := h mapped (by decide)
+  have ht := h translated (by decide)
   have hn := h nat64 (by decide)
   have hs := h sixToFour (by decide)
-  simp [embeddedV4_eq_has, hc, hm, hn, hs]
+  simp [embeddedV4_eq_has, hc, hm, ht, hn, hs]
 
 private theorem embeddedV4_of_low (ip : BitVec 128) (h : LowEmbedding ip) :
     embeddedV4 ip = some (ip.extractLsb' 0 32) := by
@@ -130,8 +132,9 @@ private theorem embeddedV4_of_low (ip : BitVec 128) (h : LowEmbedding ip) :
   rw [embeddedV4_eq_has, zo]
   generalize compatible.has ip = p at h ⊢
   generalize mapped.has ip = q at h ⊢
+  generalize translated.has ip = t at h ⊢
   generalize nat64.has ip = r at h ⊢
-  cases p <;> cases q <;> cases r <;> simp_all
+  cases p <;> cases q <;> cases t <;> cases r <;> simp_all
 
 private theorem embeddedV4_of_sixToFour (ip : BitVec 128) (h : sixToFour.has ip = true) :
     embeddedV4 ip = some (ip.extractLsb' 80 32) := by
@@ -143,10 +146,11 @@ private theorem embeddedV4_of_sixToFour (ip : BitVec 128) (h : sixToFour.has ip 
       simp [h] at this
   have hc := apart compatible (by decide)
   have hm := apart mapped (by decide)
+  have ht := apart translated (by decide)
   have hn := apart nat64 (by decide)
   have z := apart ⟨0, 128⟩ (by decide)
   have o := apart ⟨1, 128⟩ (by decide)
-  rw [embeddedV4_eq_has, beq_eq_has, beq_eq_has, hc, hm, hn, z, o, h]
+  rw [embeddedV4_eq_has, beq_eq_has, beq_eq_has, hc, hm, ht, hn, z, o, h]
   simp
 
 theorem lowEmbeddingDecides : Ssrf.Spec.lowEmbeddingDecides := by
@@ -212,7 +216,7 @@ theorem v6NotGlobalRejected : Ssrf.Spec.v6NotGlobalRejected := by
   intro ip h
   have key : ((((iana6.filter (·.reach = .no)).map (·.block)).filter (· ≠ mapped)) ++
       [multicast6]).all nativelyRejected = true := by decide
-  rcases h with ⟨⟨r, hr, k, hi, _⟩, m⟩ | h
+  rcases h with ⟨⟨r, hr, k, hi, _⟩, m⟩ | h | h
   · refine classifyV6_of_nativelyRejected r.block
       (List.all_eq_true.mp key _ (List.mem_append_left _ (List.mem_filter.mpr
         ⟨List.mem_map.mpr ⟨r, List.mem_filter.mpr ⟨hr, by simp [k]⟩, rfl⟩, ?_⟩))) ip hi
@@ -221,6 +225,7 @@ theorem v6NotGlobalRejected : Ssrf.Spec.v6NotGlobalRejected := by
     rw [e, m] at hi
     cases hi
   · exact classifyV6_of_nativelyRejected multicast6 (by decide) ip h
+  · exact classifyV6_of_nativelyRejected siteLocal6 (by decide) ip h
 
 theorem v6NotApplicableRejected : Ssrf.Spec.v6NotApplicableRejected := by
   intro ip ⟨r, hr, k, hi, _⟩
@@ -281,16 +286,16 @@ private theorem exists_mostSpecific {n : Nat} :
         exact Nat.le_refl _
       · exact absurd ⟨s, e, hsi⟩ ht
 
-/-- An address matched by a rule is in a not-global or N/A row, in the multicast addition, or in
+/-- An address matched by a rule is in a not-global or N/A row, in a project addition, or in
 a listed over-block, provided every rule lies in a row and every global row is listed or apart
 from the rules. -/
-private theorem listed_of_rule {n : Nat} (rules over : List (Block n)) (multicast : Block n)
+private theorem listed_of_rule {n : Nat} (rules over extra : List (Block n))
     (rows : List (Row n))
-    (inRows : (rules.all fun k => (rows.map (·.block) ++ [multicast]).any (covers · k)) = true)
+    (inRows : (rules.all fun k => (rows.map (·.block) ++ extra).any (covers · k)) = true)
     (global : (rows.all fun r => !(r.reach = .yes) || (over.any (covers · r.block) ||
       rules.all fun k => disjoint k r.block || disjoint r.block k)) = true)
     (ip : BitVec n) (matched : rules.any (·.has ip) = true) :
-    MostSpecific rows ip .no ∨ MostSpecific rows ip .na ∨ multicast.has ip = true ∨
+    MostSpecific rows ip .no ∨ MostSpecific rows ip .na ∨ extra.any (·.has ip) = true ∨
       over.any (·.has ip) = true := by
   have hc := any_of_covers _ rules inRows matched
   rw [List.any_append, Bool.or_eq_true] at hc
@@ -314,11 +319,11 @@ private theorem listed_of_rule {n : Nat} (rules over : List (Block n)) (multicas
           simp [hki] at this
         · have := not_has_of_disjoint d hki
           simp [hyi] at this
-  · exact Or.inr (Or.inr (Or.inl (by simpa using hc)))
+  · exact Or.inr (Or.inr (Or.inl hc))
 
 theorem v4RejectedOnlyIfListed : Ssrf.Spec.v4RejectedOnlyIfListed := by
   intro ip h
-  exact listed_of_rule rules4 overblock4 multicast4 iana4 (by decide) (by decide) ip
+  simpa using listed_of_rule rules4 overblock4 [multicast4] iana4 (by decide) (by decide) ip
     ((classifyV4_ne_none_iff ip).mp h)
 
 private theorem embeddedV4_of_not_embedding (ip : BitVec 128) (low : ¬ LowEmbedding ip)
@@ -327,18 +332,19 @@ private theorem embeddedV4_of_not_embedding (ip : BitVec 128) (low : ¬ LowEmbed
   · exact embeddedV4_of_zero_or_one ip (Or.inl z)
   by_cases o : ip = 1
   · exact embeddedV4_of_zero_or_one ip (Or.inr o)
-  have notLow : ∀ a : Block 128, (a = compatible ∨ a = mapped ∨ a = nat64) → a.has ip = false := by
+  have notLow : ∀ a : Block 128, (a = compatible ∨ a = mapped ∨ a = translated ∨ a = nat64) → a.has ip = false := by
     intro a ha
     cases c : a.has ip with
     | false => rfl
-    | true => exact absurd ⟨z, o, by rcases ha with e | e | e <;> subst e <;> simp [c]⟩ low
+    | true => exact absurd ⟨z, o, by rcases ha with e | e | e | e <;> subst e <;> simp [c]⟩ low
   apply embeddedV4_of_no_embedding
   intro a ha
   simp only [embeddings, List.mem_cons, List.not_mem_nil, or_false] at ha
-  rcases ha with e | e | e | e
+  rcases ha with e | e | e | e | e
   · exact notLow a (Or.inl e)
   · exact notLow a (Or.inr (Or.inl e))
-  · exact notLow a (Or.inr (Or.inr e))
+  · exact notLow a (Or.inr (Or.inr (Or.inl e)))
+  · exact notLow a (Or.inr (Or.inr (Or.inr e)))
   · subst e
     simpa using six
 
@@ -346,19 +352,22 @@ theorem v6RejectedOnlyIfListed : Ssrf.Spec.v6RejectedOnlyIfListed := by
   intro ip h
   by_cases low : LowEmbedding ip
   · rw [lowEmbeddingDecides ip low] at h
-    exact Or.inr (Or.inr (Or.inr (Or.inr
-      ⟨_, Or.inl ⟨low, rfl⟩, by intro e; rw [e] at h; exact h rfl⟩)))
+    exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr
+      ⟨_, Or.inl ⟨low, rfl⟩, by intro e; rw [e] at h; exact h rfl⟩))))
   by_cases six : sixToFour.has ip = true
   · rw [sixToFourDecides ip six] at h
-    exact Or.inr (Or.inr (Or.inr (Or.inr
-      ⟨_, Or.inr ⟨six, rfl⟩, by intro e; rw [e] at h; exact h rfl⟩)))
+    exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr
+      ⟨_, Or.inr ⟨six, rfl⟩, by intro e; rw [e] at h; exact h rfl⟩))))
   unfold classifyV6 at h
   rw [embeddedV4_of_not_embedding ip low six] at h
-  rcases listed_of_rule rules6 overblock6 multicast6 iana6 (by decide) (by decide) ip
+  rcases listed_of_rule rules6 overblock6 [multicast6, siteLocal6] iana6 (by decide) (by decide) ip
     ((classifyNativeV6_ne_none_iff ip).mp h) with x | x | x | x
   · exact Or.inl x
   · exact Or.inr (Or.inl x)
-  · exact Or.inr (Or.inr (Or.inl x))
-  · exact Or.inr (Or.inr (Or.inr (Or.inl x)))
+  · simp only [List.any_cons, List.any_nil, Bool.or_false, Bool.or_eq_true] at x
+    rcases x with x | x
+    · exact Or.inr (Or.inr (Or.inl x))
+    · exact Or.inr (Or.inr (Or.inr (Or.inl x)))
+  · exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inl x))))
 
 end Ssrf.Proofs

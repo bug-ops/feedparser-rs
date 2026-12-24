@@ -29,11 +29,20 @@ const REGRESSIONS: &[(&str, &str)] = &[
         "classify_v6",
         r#"{"ip":"20027f00000100000000000000000000"}"#,
     ),
+    // Site-local `fec0::1` and the IPv4-translated `::ffff:0:7f00:1` (#748).
+    (
+        "classify_v6",
+        r#"{"ip":"fec00000000000000000000000000001"}"#,
+    ),
+    (
+        "classify_v6",
+        r#"{"ip":"0000000000000000ffff00007f000001"}"#,
+    ),
 ];
 
 /// Blocks of the model that are not registry rows, as `(prefix, length)`.
 const EXTRA_V4: &[(u32, u32)] = &[(0xA9FE_A9FE, 32), (0xE000_0000, 4), (0xF000_0000, 4)];
-const EXTRA_V6: &[(u128, u32)] = &[(0xFF00 << 112, 8)];
+const EXTRA_V6: &[(u128, u32)] = &[(0xFEC0 << 112, 10), (0xFF00 << 112, 8)];
 
 /// A running oracle process, killed when dropped.
 struct Oracle {
@@ -170,11 +179,12 @@ fn check_host(oracle: &mut Oracle, raw: &str) -> Result<(), TestCaseError> {
 }
 
 /// IPv6 forms that carry the IPv4 address `v4`, and `rest` filling the free bits of 6to4.
-fn embeddings(v4: u32, rest: u128) -> [u128; 4] {
+fn embeddings(v4: u32, rest: u128) -> [u128; 5] {
     let low = u128::from(v4);
     [
         low,
         (0xFFFF << 32) | low,
+        (0xFFFF << 48) | low,
         (0x0064_FF9B << 96) | low,
         (0x2002 << 112) | (low << 80) | (rest & ((1 << 80) - 1)),
     ]
@@ -266,12 +276,13 @@ fn any_v6() -> impl Strategy<Value = u128> {
         0x5F00 << 112,
         0xFC00 << 112,
         0xFE80 << 112,
+        0xFEC0 << 112,
         0xFF00 << 112,
     ]);
     prop_oneof![
         any::<u128>(),
         (listed, any::<u128>(), 16_u32..128).prop_map(|(prefix, host, len)| prefix | (host >> len)),
-        (any_v4(), any::<u128>(), 0_usize..4)
+        (any_v4(), any::<u128>(), 0_usize..5)
             .prop_map(|(v4, rest, form)| embeddings(v4, rest)[form]),
     ]
 }

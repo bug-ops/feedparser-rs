@@ -226,6 +226,7 @@ enum V6Block {
     Loopback,
     Unspecified,
     LinkLocal,
+    SiteLocal,
     UniqueLocal,
     IetfProtocol,
     Documentation,
@@ -340,6 +341,10 @@ const fn embedded_v4(ip: u128) -> Option<u32> {
     if v6_in(ip, 0xFFFF_0000_0000, 96) {
         return Some(ip as u32);
     }
+    // IPv4-translated form `::ffff:0:a.b.c.d` (RFC 2765).
+    if v6_in(ip, 0xFFFF_0000_0000_0000, 96) {
+        return Some(ip as u32);
+    }
     // NAT64 well-known prefix (RFC 6052), standard on IPv6-only cloud subnets.
     if v6_in(ip, 0x0064_FF9B << 96, 96) {
         return Some(ip as u32);
@@ -367,6 +372,10 @@ const fn classify_v6(ip: u128) -> Option<V6Block> {
     }
     if v6_in(ip, 0xFE80 << 112, 10) {
         return Some(V6Block::LinkLocal);
+    }
+    // Deprecated by RFC 3879, still routed inside some sites.
+    if v6_in(ip, 0xFEC0 << 112, 10) {
+        return Some(V6Block::SiteLocal);
     }
     if v6_in(ip, 0xFC00 << 112, 7) {
         return Some(V6Block::UniqueLocal);
@@ -446,6 +455,7 @@ impl V6Block {
             Self::Loopback => ("IPv6 loopback address", None),
             Self::Unspecified => ("IPv6 unspecified address", None),
             Self::LinkLocal => ("IPv6 link-local address", Some("fe80::/10")),
+            Self::SiteLocal => ("IPv6 site-local address", Some("fec0::/10")),
             Self::UniqueLocal => ("IPv6 unique local address", Some("fc00::/7")),
             Self::IetfProtocol => (
                 "IPv6 IETF Protocol Assignments address",

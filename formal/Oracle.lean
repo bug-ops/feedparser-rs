@@ -45,6 +45,7 @@ def v6Verdict (ip : BitVec 128) : Json :=
   | some .loopback => native "Loopback" "IPv6 loopback address" none
   | some .unspecified => native "Unspecified" "IPv6 unspecified address" none
   | some .linkLocal => native "LinkLocal" "IPv6 link-local address" (some "fe80::/10")
+  | some .siteLocal => native "SiteLocal" "IPv6 site-local address" (some "fec0::/10")
   | some .uniqueLocal => native "UniqueLocal" "IPv6 unique local address" (some "fc00::/7")
   | some .ietfProtocol =>
     native "IetfProtocol" "IPv6 IETF Protocol Assignments address" (some "2001::/23, RFC 6890")

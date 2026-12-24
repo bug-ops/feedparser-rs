@@ -136,8 +136,9 @@ private theorem embedded_v4_refines (ip : Std.U128) :
     simp
   exact check (le_one_iff ip) rfl (check6Literal (by decide) (by decide) low
     (check6Literal (by decide) (by decide) low
+    (check6Literal (by decide) (by decide) low
     (check6 (shl96 _) (by decide) (by decide) low
-    (check6 (shl112 _) (by decide) (by decide) high ⟨none, rfl, rfl⟩))))
+    (check6 (shl112 _) (by decide) (by decide) high ⟨none, rfl, rfl⟩)))))
 
 private theorem native_refines (ip : Std.U128) (h : Ssrf.embeddedV4 ip.bv = none)
     (e : util.ssrf.embedded_v4 ip = ok none) :
@@ -147,11 +148,12 @@ private theorem native_refines (ip : Std.U128) (h : Ssrf.embeddedV4 ip.bv = none
   simp only [bind_ok]
   refine check (eq_iff_bv _ _) rfl (check (eq_iff_bv _ _) rfl
     (check6 (shl112 _) (by decide) (by decide) rfl (check6 (shl112 _) (by decide) (by decide) rfl
-    (check6 (shl112 _) (by decide) (by decide) rfl (check6 (shl96 _) (by decide) (by decide) rfl
-    (check6 (shl112 _) (by decide) (by decide) rfl (check6 (shl64 _) (by decide) (by decide) rfl
-    (check6 (shl80 _) (by decide) (by decide) rfl (check6 (shl80 _) (by decide) (by decide) rfl
     (check6 (shl112 _) (by decide) (by decide) rfl (check6 (shl112 _) (by decide) (by decide) rfl
-    (check6 (shl112 _) (by decide) (by decide) rfl ⟨none, rfl, rfl⟩))))))))))))
+    (check6 (shl96 _) (by decide) (by decide) rfl (check6 (shl112 _) (by decide) (by decide) rfl
+    (check6 (shl64 _) (by decide) (by decide) rfl (check6 (shl80 _) (by decide) (by decide) rfl
+    (check6 (shl80 _) (by decide) (by decide) rfl (check6 (shl112 _) (by decide) (by decide) rfl
+    (check6 (shl112 _) (by decide) (by decide) rfl
+    (check6 (shl112 _) (by decide) (by decide) rfl ⟨none, rfl, rfl⟩)))))))))))))
 
 theorem classifyV6Refines : Ssrf.Extracted.classifyV6Refines := by
   intro ip

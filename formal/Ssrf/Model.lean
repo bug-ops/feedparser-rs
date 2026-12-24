@@ -15,7 +15,7 @@ deriving DecidableEq, Repr
 /-- Why an IPv6 address is rejected. `embedded` carries the IPv4 address that decided. -/
 inductive V6Block where
   | embedded (v4 : BitVec 32) (block : V4Block)
-  | loopback | unspecified | linkLocal | uniqueLocal | ietfProtocol | documentation
+  | loopback | unspecified | linkLocal | siteLocal | uniqueLocal | ietfProtocol | documentation
   | discardOnly | dummyPrefix | nat64Local | as112Direct | documentation2 | segmentRouting
   | multicast
 deriving DecidableEq, Repr
@@ -46,11 +46,12 @@ def classifyV4 (ip : BitVec 32) : Option V4Block :=
   else if v4In ip 0x00000000 8 then some .thisNetwork
   else none
 
-/-- The IPv4 address that decides for `ip`: compatible, mapped, NAT64 and 6to4 forms. -/
+/-- The IPv4 address that decides for `ip`: compatible, mapped, translated, NAT64 and 6to4 forms. -/
 def embeddedV4 (ip : BitVec 128) : Option (BitVec 32) :=
   if ip == 0 || ip == 1 then none
   else if v6In ip 0 96 then some (ip.extractLsb' 0 32)
   else if v6In ip 0xFFFF00000000 96 then some (ip.extractLsb' 0 32)
+  else if v6In ip 0xFFFF000000000000 96 then some (ip.extractLsb' 0 32)
   else if v6In ip (0x0064FF9B#128 <<< 96) 96 then some (ip.extractLsb' 0 32)
   else if v6In ip (0x2002#128 <<< 112) 16 then some (ip.extractLsb' 80 32)
   else none
@@ -59,6 +60,7 @@ def classifyNativeV6 (ip : BitVec 128) : Option V6Block :=
   if ip == 1 then some .loopback
   else if ip == 0 then some .unspecified
   else if v6In ip (0xFE80#128 <<< 112) 10 then some .linkLocal
+  else if v6In ip (0xFEC0#128 <<< 112) 10 then some .siteLocal
   else if v6In ip (0xFC00#128 <<< 112) 7 then some .uniqueLocal
   else if v6In ip (0x2001#128 <<< 112) 23 then some .ietfProtocol
   else if v6In ip (0x20010DB8#128 <<< 96) 32 then some .documentation

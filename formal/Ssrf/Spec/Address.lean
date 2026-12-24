@@ -9,10 +9,15 @@ def multicast4 : Block 32 := ⟨0xE0000000, 4⟩
 /-- Project addition to the IPv6 registry: multicast. -/
 def multicast6 : Block 128 := ⟨0xFF000000000000000000000000000000, 8⟩
 
+/-- Project addition to the IPv6 registry: deprecated site-local addresses (RFC 3879). -/
+def siteLocal6 : Block 128 := ⟨0xFEC00000000000000000000000000000, 10⟩
+
 /-- Deprecated IPv4-compatible form `::a.b.c.d`. -/
 def compatible : Block 128 := ⟨0, 96⟩
 /-- IPv4-mapped form `::ffff:a.b.c.d`. -/
 def mapped : Block 128 := ⟨0xFFFF00000000, 96⟩
+/-- IPv4-translated form `::ffff:0:a.b.c.d` (RFC 2765). -/
+def translated : Block 128 := ⟨0xFFFF000000000000, 96⟩
 /-- NAT64 well-known prefix `64:ff9b::/96`. -/
 def nat64 : Block 128 := ⟨0x0064FF9B000000000000000000000000, 96⟩
 /-- 6to4 `2002::/16`. -/
@@ -40,7 +45,8 @@ def overblock6 : List (Block 128) :=
 /-- `ip` is judged by the IPv4 address in its low 32 bits. `::` and `::1` are not. -/
 def LowEmbedding (ip : BitVec 128) : Prop :=
   ip ≠ 0 ∧ ip ≠ 1 ∧
-    (compatible.has ip = true ∨ mapped.has ip = true ∨ nat64.has ip = true)
+    (compatible.has ip = true ∨ mapped.has ip = true ∨ translated.has ip = true ∨
+      nat64.has ip = true)
 
 /-- `ip` embeds the IPv4 address `v4`. -/
 def Embeds (ip : BitVec 128) (v4 : BitVec 32) : Prop :=
@@ -55,18 +61,19 @@ def v4NotGlobalRejected : Prop :=
 def v4NotApplicableRejected : Prop :=
   ∀ ip : BitVec 32, MostSpecific iana4 ip .na → classifyV4 ip ≠ none
 
-/-- An IPv6 address that is not globally reachable, or multicast, is rejected. The mapped row is
-left to `lowEmbeddingDecides`. -/
+/-- An IPv6 address that is not globally reachable, or multicast, or site-local, is rejected. The
+mapped row is left to `lowEmbeddingDecides`. -/
 def v6NotGlobalRejected : Prop :=
   ∀ ip : BitVec 128,
-    (MostSpecific iana6 ip .no ∧ mapped.has ip = false) ∨ multicast6.has ip = true →
+    (MostSpecific iana6 ip .no ∧ mapped.has ip = false) ∨ multicast6.has ip = true ∨
+        siteLocal6.has ip = true →
       classifyV6 ip ≠ none
 
 /-- An IPv6 address of an N/A row is rejected, or is 6to4, where `sixToFourDecides` applies. -/
 def v6NotApplicableRejected : Prop :=
   ∀ ip : BitVec 128, MostSpecific iana6 ip .na → classifyV6 ip ≠ none ∨ sixToFour.has ip = true
 
-/-- Mapped, compatible and NAT64 addresses get exactly the verdict of the embedded IPv4 address,
+/-- Mapped, compatible, translated and NAT64 addresses get exactly the verdict of the embedded IPv4 address,
 with that address and its reason. -/
 def lowEmbeddingDecides : Prop :=
   ∀ ip : BitVec 128, LowEmbedding ip →
@@ -89,6 +96,7 @@ def v4RejectedOnlyIfListed : Prop :=
 def v6RejectedOnlyIfListed : Prop :=
   ∀ ip : BitVec 128, classifyV6 ip ≠ none →
     MostSpecific iana6 ip .no ∨ MostSpecific iana6 ip .na ∨ multicast6.has ip = true ∨
+      siteLocal6.has ip = true ∨
       overblock6.any (·.has ip) = true ∨ ∃ v4, Embeds ip v4 ∧ classifyV4 v4 ≠ none
 
 /-- Every listed over-block is a globally reachable registry row, and every address in it is
@@ -106,17 +114,21 @@ theorem v4NotApplicableRejected_witness : MostSpecific iana4 0xC0586301 .na := b
 
 theorem v6NotGlobalRejected_witness :
     MostSpecific iana6 1 .no ∧ mapped.has 1 = false ∧
-      multicast6.has 0xFF020000000000000000000000000001 = true := by
+      multicast6.has 0xFF020000000000000000000000000001 = true ∧
+      siteLocal6.has 0xFEC00000000000000000000000000001 = true := by
   unfold MostSpecific; decide
 
 theorem v6NotApplicableRejected_witness :
     MostSpecific iana6 0x20010000000000000000000000000001 .na := by
   unfold MostSpecific; decide
 
-/-- `64:ff9b::7f00:1`, and it is rejected. -/
+/-- `64:ff9b::7f00:1` (NAT64) and `::ffff:0:7f00:1` (translated) are rejected,
+`::ffff:0:808:808` is allowed. -/
 theorem lowEmbeddingDecides_witness :
     LowEmbedding 0x0064FF9B00000000000000007F000001 ∧
-      classifyV6 0x0064FF9B00000000000000007F000001 ≠ none := by
+      classifyV6 0x0064FF9B00000000000000007F000001 ≠ none ∧
+      LowEmbedding 0xFFFF00007F000001 ∧ classifyV6 0xFFFF00007F000001 ≠ none ∧
+      LowEmbedding 0xFFFF000008080808 ∧ classifyV6 0xFFFF000008080808 = none := by
   unfold LowEmbedding; decide
 
 /-- `2002:7f00:1::` is rejected, `2002:808:808::` is allowed. -/

@@ -143,20 +143,25 @@ def util.ssrf.embedded_v4 (ip : Std.U128) : Result (Option Std.U32) := do
       then let i ← lift (UScalar.cast .U32 ip)
            ok (some i)
       else
-        let i ← 6619035#u128 <<< 96#i32
-        let b2 ← util.ssrf.v6_in ip i 96#u32
+        let b2 ← util.ssrf.v6_in ip 18446462598732840960#u128 96#u32
         if b2
-        then let i1 ← lift (UScalar.cast .U32 ip)
-             ok (some i1)
+        then let i ← lift (UScalar.cast .U32 ip)
+             ok (some i)
         else
-          let i1 ← 8194#u128 <<< 112#i32
-          let b3 ← util.ssrf.v6_in ip i1 16#u32
+          let i ← 6619035#u128 <<< 96#i32
+          let b3 ← util.ssrf.v6_in ip i 96#u32
           if b3
-          then
-            let i2 ← ip >>> 80#i32
-            let i3 ← lift (UScalar.cast .U32 i2)
-            ok (some i3)
-          else ok none
+          then let i1 ← lift (UScalar.cast .U32 ip)
+               ok (some i1)
+          else
+            let i1 ← 8194#u128 <<< 112#i32
+            let b4 ← util.ssrf.v6_in ip i1 16#u32
+            if b4
+            then
+              let i2 ← ip >>> 80#i32
+              let i3 ← lift (UScalar.cast .U32 i2)
+              ok (some i3)
+            else ok none
 
 /-- [feedparser_rs::util::ssrf::classify_v6]:
     Source: <normalized> -/
@@ -176,56 +181,61 @@ def util.ssrf.classify_v6
         if b
         then ok (some util.ssrf.V6Block.LinkLocal)
         else
-          let i1 ← 64512#u128 <<< 112#i32
-          let b1 ← util.ssrf.v6_in ip i1 7#u32
+          let i1 ← 65216#u128 <<< 112#i32
+          let b1 ← util.ssrf.v6_in ip i1 10#u32
           if b1
-          then ok (some util.ssrf.V6Block.UniqueLocal)
+          then ok (some util.ssrf.V6Block.SiteLocal)
           else
-            let i2 ← 8193#u128 <<< 112#i32
-            let b2 ← util.ssrf.v6_in ip i2 23#u32
+            let i2 ← 64512#u128 <<< 112#i32
+            let b2 ← util.ssrf.v6_in ip i2 7#u32
             if b2
-            then ok (some util.ssrf.V6Block.IetfProtocol)
+            then ok (some util.ssrf.V6Block.UniqueLocal)
             else
-              let i3 ← 536939960#u128 <<< 96#i32
-              let b3 ← util.ssrf.v6_in ip i3 32#u32
+              let i3 ← 8193#u128 <<< 112#i32
+              let b3 ← util.ssrf.v6_in ip i3 23#u32
               if b3
-              then ok (some util.ssrf.V6Block.Documentation)
+              then ok (some util.ssrf.V6Block.IetfProtocol)
               else
-                let i4 ← 256#u128 <<< 112#i32
-                let b4 ← util.ssrf.v6_in ip i4 64#u32
+                let i4 ← 536939960#u128 <<< 96#i32
+                let b4 ← util.ssrf.v6_in ip i4 32#u32
                 if b4
-                then ok (some util.ssrf.V6Block.DiscardOnly)
+                then ok (some util.ssrf.V6Block.Documentation)
                 else
-                  let i5 ← 72057594037927937#u128 <<< 64#i32
+                  let i5 ← 256#u128 <<< 112#i32
                   let b5 ← util.ssrf.v6_in ip i5 64#u32
                   if b5
-                  then ok (some util.ssrf.V6Block.DummyPrefix)
+                  then ok (some util.ssrf.V6Block.DiscardOnly)
                   else
-                    let i6 ← 433785077761#u128 <<< 80#i32
-                    let b6 ← util.ssrf.v6_in ip i6 48#u32
+                    let i6 ← 72057594037927937#u128 <<< 64#i32
+                    let b6 ← util.ssrf.v6_in ip i6 64#u32
                     if b6
-                    then ok (some util.ssrf.V6Block.Nat64Local)
+                    then ok (some util.ssrf.V6Block.DummyPrefix)
                     else
-                      let i7 ← 41918886019072#u128 <<< 80#i32
+                      let i7 ← 433785077761#u128 <<< 80#i32
                       let b7 ← util.ssrf.v6_in ip i7 48#u32
                       if b7
-                      then ok (some util.ssrf.V6Block.As112Direct)
+                      then ok (some util.ssrf.V6Block.Nat64Local)
                       else
-                        let i8 ← 16383#u128 <<< 112#i32
-                        let b8 ← util.ssrf.v6_in ip i8 20#u32
+                        let i8 ← 41918886019072#u128 <<< 80#i32
+                        let b8 ← util.ssrf.v6_in ip i8 48#u32
                         if b8
-                        then ok (some util.ssrf.V6Block.Documentation2)
+                        then ok (some util.ssrf.V6Block.As112Direct)
                         else
-                          let i9 ← 24320#u128 <<< 112#i32
-                          let b9 ← util.ssrf.v6_in ip i9 16#u32
+                          let i9 ← 16383#u128 <<< 112#i32
+                          let b9 ← util.ssrf.v6_in ip i9 20#u32
                           if b9
-                          then ok (some util.ssrf.V6Block.SegmentRouting)
+                          then ok (some util.ssrf.V6Block.Documentation2)
                           else
-                            let i10 ← 65280#u128 <<< 112#i32
-                            let b10 ← util.ssrf.v6_in ip i10 8#u32
+                            let i10 ← 24320#u128 <<< 112#i32
+                            let b10 ← util.ssrf.v6_in ip i10 16#u32
                             if b10
-                            then ok (some util.ssrf.V6Block.Multicast)
-                            else ok none
+                            then ok (some util.ssrf.V6Block.SegmentRouting)
+                            else
+                              let i11 ← 65280#u128 <<< 112#i32
+                              let b11 ← util.ssrf.v6_in ip i11 8#u32
+                              if b11
+                              then ok (some util.ssrf.V6Block.Multicast)
+                              else ok none
   | some v4 =>
     let o1 ← util.ssrf.classify_v4 v4
     match o1 with

@@ -48,6 +48,7 @@ inductive util.ssrf.V6Block where
 | Loopback : util.ssrf.V6Block
 | Unspecified : util.ssrf.V6Block
 | LinkLocal : util.ssrf.V6Block
+| SiteLocal : util.ssrf.V6Block
 | UniqueLocal : util.ssrf.V6Block
 | IetfProtocol : util.ssrf.V6Block
 | Documentation : util.ssrf.V6Block

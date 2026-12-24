@@ -35,6 +35,7 @@ def toV6 : util.ssrf.V6Block → Ssrf.V6Block
   | .Loopback => .loopback
   | .Unspecified => .unspecified
   | .LinkLocal => .linkLocal
+  | .SiteLocal => .siteLocal
   | .UniqueLocal => .uniqueLocal
   | .IetfProtocol => .ietfProtocol
   | .Documentation => .documentation

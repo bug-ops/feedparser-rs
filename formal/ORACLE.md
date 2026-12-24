@@ -26,11 +26,11 @@ A **verdict** is `null` when the address is allowed, otherwise:
 - `block`: variant name. IPv4: `Private`, `Loopback`, `LinkLocal`, `Broadcast`, `Documentation`,
   `Multicast`, `Reserved`, `IetfProtocol`, `SixToFourRelay`, `Benchmarking`, `SharedAddress`,
   `As112`, `Amt`, `As112Direct`, `ThisNetwork`. Native IPv6: `Loopback`, `Unspecified`,
-  `LinkLocal`, `UniqueLocal`, `IetfProtocol`, `Documentation`, `DiscardOnly`, `DummyPrefix`,
+  `LinkLocal`, `SiteLocal`, `UniqueLocal`, `IetfProtocol`, `Documentation`, `DiscardOnly`, `DummyPrefix`,
   `Nat64Local`, `As112Direct`, `Documentation2`, `SegmentRouting`, `Multicast`.
 - `label`, `range`: the texts of the Rust `SsrfRule`; `range` may be `null`.
 - `embedded_v4`: for an IPv6 address judged by its embedded IPv4 address (mapped, compatible,
-  NAT64, 6to4), that address as a number; `block`, `label`, `range` are then the IPv4 ones.
+  translated (`::ffff:0:a.b.c.d`), NAT64, 6to4), that address as a number; `block`, `label`, `range` are then the IPv4 ones.
 
 The `Display` text of the Rust rejection is
 `"{label} not allowed: {ip}"` plus `" ({range})"` when `range` is not `null`, where `ip` is
