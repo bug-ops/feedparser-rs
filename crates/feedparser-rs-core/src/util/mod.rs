@@ -5,7 +5,10 @@
 pub mod base_url;
 pub mod date;
 pub mod encoding;
+mod foreign_names;
 mod html_cost;
+mod html_tags;
+mod inner_base;
 pub mod sanitize;
 /// Shared SSRF validation logic, reused by `http::validation` and `base_url`
 pub(crate) mod ssrf;

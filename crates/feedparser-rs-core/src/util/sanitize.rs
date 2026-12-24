@@ -6,6 +6,7 @@
 use super::base_url::BaseUrlContext;
 use super::html_cost::{UrlBudget, within_serializer_budget};
 use super::tag_bounds::within_tag_bounds;
+use super::{foreign_names, inner_base};
 use crate::ParserLimits;
 use crate::types::{
     Content, Entry, EntryField, FeedField, FeedMeta, MimeType, ParsedFeed, TextConstruct, TextType,
@@ -463,19 +464,37 @@ struct EmbeddedUrls {
 
 impl UrlRelativeEvaluate<'_> for EmbeddedUrls {
     fn evaluate<'url>(&self, url: &'url str) -> Option<Cow<'url, str>> {
-        // A fragment points into the value itself, and joining it would copy the base's query,
-        // possibly a private token, into the HTML.
-        let fragment = url.trim_start_matches(|c| c <= ' ').starts_with('#');
-        if fragment || self.budget.is_spent() {
-            return Some(Cow::Borrowed(url));
-        }
-        // Ammonia has filtered schemes already, so a resolved URL must be a web one.
-        let resolved = self.base.resolve_reference(url).filter(|resolved| {
-            (resolved.starts_with("http:") || resolved.starts_with("https:"))
-                && self.budget.admits(resolved)
-        });
+        let resolved = resolve_embedded(&self.base, &self.budget, url);
         Some(resolved.map_or(Cow::Borrowed(url), Cow::Owned))
     }
+}
+
+/// `url`, found inside a value, joined to `base`. `None` keeps it as written: a fragment, a URL
+/// that is not relative or does not join to a web one, or one `budget` no longer covers.
+pub(super) fn resolve_embedded(
+    base: &BaseUrlContext,
+    budget: &UrlBudget,
+    url: &str,
+) -> Option<String> {
+    // A fragment points into the value itself, and joining it would copy the base's query,
+    // possibly a private token, into the HTML.
+    let fragment = url.trim_start_matches(|c| c <= ' ').starts_with('#');
+    if fragment || budget.is_spent() {
+        return None;
+    }
+    // Ammonia filters schemes, so a resolved URL must be a web one.
+    base.resolve_reference(url).filter(|resolved| {
+        (resolved.starts_with("http:") || resolved.starts_with("https:")) && budget.admits(resolved)
+    })
+}
+
+/// What a value was serialized from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Syntax {
+    /// HTML, where `xml:base` means nothing.
+    Html,
+    /// XHTML, whose elements may carry their own `xml:base`.
+    Xhtml,
 }
 
 /// The sanitizer of one feed.
@@ -496,17 +515,36 @@ impl Sanitizer {
     }
 
     fn clean(&mut self, input: &str, base: Option<&str>) -> String {
+        self.clean_as(Syntax::Html, input, base)
+    }
+
+    fn clean_as(&mut self, syntax: Syntax, input: &str, base: Option<&str>) -> String {
         // A URL attribute needs a `=`.
-        let base = base.filter(|_| self.urls == UrlResolution::Resolve && input.contains('='));
-        let Some(base) = base else {
+        let resolves = self.urls == UrlResolution::Resolve && input.contains('=');
+        let base = base.filter(|_| resolves);
+        // An absolute inner base resolves links without a base of the value.
+        let inner_bases = resolves && syntax == Syntax::Xhtml && input.contains("xml:base");
+        if base.is_none() && !inner_bases {
             return sanitize_html_bounded(input, self.max_depth);
+        }
+        let Some(markup) = parsable(input, self.max_depth) else {
+            return escape_unparsed(input);
+        };
+        let budget = UrlBudget::new(input);
+        let markup = if inner_bases {
+            inner_base::resolve(&markup, base, &budget)
+        } else {
+            Cow::Borrowed(markup.as_ref())
+        };
+        let Some(base) = base else {
+            return SAFE_HTML_BUILDER.clean(&markup).to_string();
         };
         let builder = self.resolving.get_or_insert_with(safe_html_builder);
         builder.url_relative(UrlRelative::Custom(Box::new(EmbeddedUrls {
             base: BaseUrlContext::with_base(base),
-            budget: UrlBudget::new(input),
+            budget,
         })));
-        clean_bounded(builder, input, self.max_depth)
+        builder.clean(&markup).to_string()
     }
 
     /// Sanitize the HTML-bearing fields of `FeedMeta`.
@@ -603,7 +641,12 @@ impl Sanitizer {
         {
             return html_escape::encode_text(&detail.value).into_owned();
         }
-        self.clean(&detail.value, detail.base.as_deref())
+        let syntax = if detail.content_type == TextType::Xhtml {
+            Syntax::Xhtml
+        } else {
+            Syntax::Html
+        };
+        self.clean_as(syntax, &detail.value, detail.base.as_deref())
     }
 
     /// Sanitize a `Content` block, fail-closed on its declared MIME type.
@@ -619,7 +662,11 @@ impl Sanitizer {
         {
             return;
         }
-        content.value = self.clean(&content.value, content.base.as_deref());
+        let syntax = match content.content_type.as_deref() {
+            Some(t) if t.eq_ignore_ascii_case("application/xhtml+xml") => Syntax::Xhtml,
+            _ => Syntax::Html,
+        };
+        content.value = self.clean_as(syntax, &content.value, content.base.as_deref());
     }
 
     /// Treats a field that has no type metadata, which is plain text unless it shows markup.
@@ -650,20 +697,30 @@ fn sanitize_html_bounded(input: &str, max_depth: usize) -> String {
 }
 
 fn clean_bounded(builder: &Builder<'_>, input: &str, max_depth: usize) -> String {
-    if html_nesting_exceeds(input, max_depth)
-        || !within_tag_bounds(input)
-        || !within_serializer_budget(input)
-    {
-        escape_html_plain(&decode_entities(input))
-    } else {
-        builder.clean(input).to_string()
-    }
+    parsable(input, max_depth).map_or_else(
+        || escape_unparsed(input),
+        |markup| builder.clean(&markup).to_string(),
+    )
+}
+
+/// `input` as ammonia is to parse it, or `None` if parsing it would cost too much.
+fn parsable(input: &str, max_depth: usize) -> Option<Cow<'_, str>> {
+    let markup = foreign_names::rename(input);
+    (!html_nesting_exceeds(&markup, max_depth)
+        && within_tag_bounds(&markup)
+        && within_serializer_budget(&markup))
+    .then_some(markup)
+}
+
+/// A value that is not parsed, as text.
+fn escape_unparsed(input: &str) -> String {
+    escape_html_plain(&decode_entities(input))
 }
 
 /// HTML void elements — self-closing by the HTML5 spec, never nest. A gallery
 /// of hundreds of `<img>`/`<br>` tags is not "deeply nested" and must not
 /// trip the depth bound.
-const VOID_ELEMENTS: &[&str] = &[
+pub(super) const VOID_ELEMENTS: &[&str] = &[
     "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source",
     "track", "wbr",
 ];
