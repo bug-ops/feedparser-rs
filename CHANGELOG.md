@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Contributor and agent instructions under `.github/` now match the parser code (#825)
+
 ## [0.9.1] - 2026-12-25
 
 First release of 0.9 on crates.io: 0.9.0 was published to PyPI and npm only.
