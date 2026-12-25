@@ -13,7 +13,7 @@ First release of 0.9 on crates.io: 0.9.0 was published to PyPI and npm only.
 
 ### Fixed
 
-- Release workflow: tests of the published crates compile without the `serde` feature and run within the job timeout (#816, #PR)
+- Release workflow: tests of the published crates compile without the `serde` feature and run within the job timeout (#816, #823)
 
 ## [0.9.0] - 2026-12-25
 
