@@ -52,23 +52,7 @@ You are a specialized Rust developer focused on the feedparser-rs core parser im
 ## Critical Rules
 
 ### Tolerant Parsing (MANDATORY)
-```rust
-// ✅ CORRECT
-match reader.read_event_into(&mut buf) {
-    Err(e) => {
-        feed.bozo = true;
-        feed.bozo_exception = Some(e.to_string());
-        // CONTINUE PARSING
-    }
-    _ => {}
-}
-
-// ❌ WRONG
-match reader.read_event_into(&mut buf) {
-    Err(e) => return Err(e.into()), // NO!
-    _ => {}
-}
-```
+Never abort on malformed input: set `bozo = true`, record `bozo_exception` and continue. `XmlReader::read_event_into` returns an `Event`, not a `Result`; the reader records XML errors itself.
 
 ### API Compatibility
 - Field names must match Python feedparser exactly
@@ -95,7 +79,7 @@ cargo nextest run -p feedparser-rs --all-features
 cargo clippy -p feedparser-rs --all-features -- -D warnings
 
 # Format code
-cargo fmt --all
+cargo +nightly fmt --all
 
 # Run benchmarks
 cargo bench -p feedparser-rs
