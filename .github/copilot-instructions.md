@@ -78,12 +78,7 @@ match parse_date(&text) {
 Field names must match `feedparser` exactly: `feed.title`, `entries[0].summary`, `version` returns `"rss20"`, `"atom10"`
 
 ### XML Parsing with quick-xml
-Use tolerant mode — no strict validation:
-```rust
-let mut reader = Reader::from_reader(data);
-reader.config_mut().trim_text(true);
-// Do NOT enable check_end_names — tolerance over strictness
-```
+Parsers read feed content through `XmlReader` (`parser/context.rs`); do not create a `quick_xml::Reader` for it (only format detection in `parser/detect.rs` does). `XmlReader` disables `check_end_names` and allows unmatched end tags and dangling `&`, so that malformed feeds are still read.
 
 ## Development Commands
 
@@ -146,7 +141,7 @@ Always validate URLs through `is_safe_url()` before HTTP requests.
 Use `ammonia` for HTML content from feeds:
 - Allowed tags: the `SAFE_TAGS` list in `crates/feedparser-rs-core/src/util/sanitize.rs` (text formatting, structure, headings, lists, tables, quotes, `pre`, `img`)
 - Enforce `rel="nofollow noopener noreferrer"` on links
-- Allow only `http`, `https`, `mailto` URL schemes
+- Allow only `http`, `https`, `mailto` URL schemes in sanitized HTML; URL fields use the wider `ACCEPTABLE_SCHEMES` list in `util/url_scheme.rs`, which includes `tel`
 - Never pass raw HTML to Python/Node.js bindings without sanitization
 
 ### DoS Protection
@@ -164,25 +159,7 @@ Apply limits via `ParserLimits`:
 - **Maximum**: NEVER exceed 100 lines
 - **If >50 lines**: Extract inline logic to helper functions
 
-Example refactoring pattern:
-```rust
-// Before: 200+ line function
-fn parse_channel(...) {
-    match tag {
-        b"itunes:category" => { /* 80 lines inline */ }
-        // ...
-    }
-}
-
-// After: Delegate to helpers
-fn parse_channel(...) {
-    let namespace = classify(qname, ITEM_NAMESPACES, |p| xml.reader.namespace_of(p));
-    match core_name(qname, &namespace) {
-        "title" => { /* core elements */ }
-        _ => dispatch_feed_namespace(xml, base, namespace, element, feed, depth, form)?,
-    }
-}
-```
+`parse_channel` in `crates/feedparser-rs-core/src/parser/rss.rs` shows the pattern: core elements go to helpers, other elements to `dispatch_feed_namespace`, and a field parse error sets `bozo` instead of ending the loop.
 
 ### Documentation Requirements
 All public APIs must have doc comments:

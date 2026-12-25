@@ -12,23 +12,19 @@ applyTo: "crates/feedparser-rs-core/src/parser/**"
 
 ```rust
 // ✅ CORRECT - Set bozo flag and continue
-match reader.read_event_into(&mut buf) {
-    Ok(Event::Start(e)) => { /* process */ }
-    Err(e) => {
-        feed.bozo = true;
-        feed.bozo_exception = Some(e.to_string());
-        // CONTINUE PARSING - don't return error
-    }
-    _ => {}
+if let Err(e) = parse_item(reader, &mut buf) {
+    feed.bozo = true;
+    feed.bozo_exception = Some(e.to_string());
+    // CONTINUE PARSING - don't return error
 }
 
 // ❌ WRONG - Never panic or abort parsing
-match reader.read_event_into(&mut buf) {
-    Ok(Event::Start(e)) => { /* process */ }
-    Err(e) => return Err(e.into()), // NO! This breaks tolerance
-    _ => {}
+if let Err(e) = parse_item(reader, &mut buf) {
+    return Err(e); // NO! This breaks tolerance
 }
 ```
+
+XML syntax errors need no arm of their own: `XmlReader::read_event_into` returns an `Event`, not a `Result`. The reader recovers or records the error and sets `bozo` for the feed.
 
 **Why?** Real-world feeds are often broken:
 - Missing closing tags
@@ -50,84 +46,19 @@ Python feedparser handles all these gracefully. We must too.
 
 ### Refactoring Pattern
 
-```rust
-// ✅ GOOD - Delegate to specialized functions
-fn parse_channel(reader: &mut Reader<&[u8]>, feed: &mut ParsedFeed, limits: &ParserLimits, depth: &mut usize) -> Result<()> {
-    loop {
-        match reader.read_event_into(&mut buf) {
-            Ok(Event::Start(e) | Event::Empty(e)) => {
-                match e.name().as_ref() {
-                    tag if is_standard_rss_tag(tag) =>
-                        parse_channel_standard(tag, reader, &mut buf, feed, limits)?,
-                    tag if is_itunes_tag_any(tag) =>
-                        parse_channel_itunes(tag, &e, reader, &mut buf, feed, limits, depth)?,
-                    tag if is_podcast_tag(tag) =>
-                        parse_channel_podcast(tag, &e, reader, &mut buf, feed, limits)?,
-                    _ => skip_element(reader, &mut buf, limits, *depth)?
-                }
-            }
-            Ok(Event::End(e)) if e.local_name().as_ref() == b"channel" => break,
-            Err(e) => {
-                feed.bozo = true;
-                feed.bozo_exception = Some(e.to_string());
-            }
-            _ => {}
-        }
-        buf.clear();
-    }
-    Ok(())
-}
-
-// Helper functions (<50 lines each)
-fn parse_channel_standard(...) -> Result<()> { ... }
-fn parse_channel_itunes(...) -> Result<bool> { ... }
-fn parse_channel_podcast(...) -> Result<bool> { ... }
-```
+`parse_channel` in `parser/rss.rs` is the reference: the loop stays small and delegates core elements to `parse_channel_standard`, `item` to `parse_channel_item`, and everything else to `dispatch_feed_namespace`. Do not propagate a field parse error with `?`, it would end the channel loop and lose the items that follow. Catch it, set `bozo` and drain the element, as `recover_channel_error` does.
 
 ## quick-xml Usage Patterns
 
 ### Reader Configuration
 
-Parsers read through `XmlReader` (`parser/context.rs`); do not create a `quick_xml::Reader` for feed content. It disables `check_end_names` and allows unmatched end tags and dangling `&`, so that malformed feeds are still read.
+Parsers read through `XmlReader` (`parser/context.rs`); do not create a `quick_xml::Reader` for feed content (only format detection in `parser/detect.rs` does). It disables `check_end_names` and allows unmatched end tags and dangling `&`, so that malformed feeds are still read.
 
 ### Event Loop Pattern
 
-```rust
-let mut buf = Vec::with_capacity(EVENT_BUFFER_CAPACITY); // Reuse buffer
-let mut depth: usize = 1;
-
-loop {
-    match reader.read_event_into(&mut buf) {
-        Ok(Event::Start(e)) => {
-            depth += 1;
-            check_depth(depth, limits.max_nesting_depth)?;
-            // Process start tag
-        }
-        Ok(Event::End(e)) => {
-            depth = depth.saturating_sub(1);
-            // Check for terminating tag
-            if e.local_name().as_ref() == b"channel" {
-                break;
-            }
-        }
-        Ok(Event::Text(e)) => {
-            // Extract text content
-            let text = e.unescape().unwrap_or_default();
-        }
-        Ok(Event::Empty(e)) => {
-            // Self-closing tag (e.g., <link href="..." />)
-        }
-        Ok(Event::Eof) => break,
-        Err(e) => {
-            feed.bozo = true;
-            feed.bozo_exception = Some(format!("XML error: {e}"));
-            // Continue parsing if possible
-        }
-        _ => {} // Ignore other events (comments, PI, etc.)
-    }
-    buf.clear(); // Reuse buffer allocation
-}
-```
+- Reuse one buffer: `Vec::with_capacity(EVENT_BUFFER_CAPACITY)` and `buf.clear()` after each event.
+- `read_event_into` returns an `Event`; stop on `Event::Eof`.
+- Check the depth with `check_depth` for each opened element, and decrement it when the element closes. `read_text` and `skip_element` consume the end tag, so decrement after calling them.
 
 ## Format-Specific Rules
 
@@ -150,21 +81,7 @@ loop {
 
 ### Atom Parser (`atom.rs`)
 
-1. **Text Constructs**: Atom has three content types
-   ```rust
-   fn parse_text_construct(element: &BytesStart, reader: &mut Reader, buf: &mut Vec<u8>) -> TextConstruct {
-       let content_type = element.attributes()
-           .find(|a| a.key.as_ref() == b"type")
-           .and_then(|a| a.unescape_value().ok())
-           .map(|v| match v.as_ref() {
-               "html" => TextType::Html,
-               "xhtml" => TextType::Xhtml,
-               _ => TextType::Text,
-           })
-           .unwrap_or(TextType::Text);
-       // ...
-   }
-   ```
+1. **Text Constructs**: Atom has three content types (`text`, `html`, `xhtml`), read by `parse_text_construct` in `atom.rs`
 
 2. **Links**: Atom supports multiple link relations
    - `rel="alternate"` → main link
@@ -203,11 +120,8 @@ Never match a prefix by hand. Classify the element name with `parser/item_ns.rs:
 - children of `media:*` and `itunes:category`: `item_ns::classify_nested`
 
 ```rust
-let namespace = classify(qname, ATOM_NAMESPACES, |prefix| reader.namespace_of(prefix));
-match core_name(qname, &namespace) {
-    "title" => { /* core element of the format */ }
-    _ => dispatch_feed_namespace(xml, base, namespace, element, feed, depth, form)?,
-}
+let namespace = classify(qname, ATOM_NAMESPACES, reader);
+let name = core_name(qname, &namespace); // empty for a prefixed name outside the format's namespace
 ```
 
 A new namespace element goes into the dispatch once, so all formats read it alike.
@@ -286,7 +200,9 @@ mod tests {
 // ✅ GOOD - Reuse buffer
 let mut buf = Vec::with_capacity(EVENT_BUFFER_CAPACITY);
 loop {
-    reader.read_event_into(&mut buf)?;
+    if matches!(reader.read_event_into(&mut buf), Event::Eof) {
+        break;
+    }
     // Process
     buf.clear(); // Reuse allocation
 }
@@ -294,7 +210,7 @@ loop {
 // ❌ BAD - Allocate every iteration
 loop {
     let mut buf = Vec::new(); // New heap allocation each time
-    reader.read_event_into(&mut buf)?;
+    let event = reader.read_event_into(&mut buf);
 }
 ```
 
@@ -309,7 +225,7 @@ skip_element(reader, buf, limits, depth)?;
 // ❌ WRONG - Depth not checked, could overflow stack
 loop {
     match reader.read_event_into(buf) {
-        Ok(Event::End(_)) => break,
+        Event::End(_) => break,
         _ => {}
     }
 }
@@ -317,17 +233,7 @@ loop {
 
 ### Don't Use Panic-Happy Methods
 
-```rust
-// ❌ WRONG
-let value = attributes.find(|a| a.key.as_ref() == b"href").unwrap();
-
-// ✅ CORRECT
-if let Some(attr) = attributes.find(|a| a.key.as_ref() == b"href") {
-    if let Ok(value) = attr.unescape_value() {
-        // Use value
-    }
-}
-```
+Never `unwrap()` an attribute lookup. Decode attribute values with `parser/common.rs::attribute_value`, which never fails.
 
 ### Don't Ignore Limits
 
