@@ -43,6 +43,7 @@ fn url_new_keeps_every_other_value_unchanged() {
     }
 }
 
+#[cfg(feature = "serde")]
 #[test]
 fn url_deserialize_applies_the_scheme_check_and_serialize_stays_a_string()
 -> std::result::Result<(), serde_json::Error> {

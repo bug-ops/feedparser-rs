@@ -201,6 +201,22 @@ rustdoc warnings denied (#799).
 
 **Priority**: should
 
+### FR-018
+
+WHEN `ci.yml` runs the Rust tests on Linux THE SYSTEM SHALL also compile the test targets of
+`feedparser-rs` and `feedparser-rs-cli` without `--all-features` (`cargo test --no-run`), as
+`release.yml` tests them, so a test that needs an optional feature must be gated on it (#816).
+
+**Priority**: must
+
+### FR-019
+
+WHEN `release.yml` tests the published crates before publishing to crates.io THE SYSTEM SHALL run
+the release-profile tests with LTO off and 16 codegen units: with LTO every test binary is linked
+separately and the run does not fit the job timeout (#816).
+
+**Priority**: must
+
 ## 4. Non-Functional Requirements
 
 ### NFR-SEC-001

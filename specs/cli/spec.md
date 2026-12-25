@@ -323,8 +323,9 @@ WHEN the crate is first released THE SYSTEM SHALL be installable with `cargo ins
 feedparser-rs-cli` at the workspace version. The first crates.io publication is done by hand with a
 token, after the core crate of the same version, because trusted publishing cannot create a crate;
 `release.yml` keeps one publish step for the core and then the CLI. The first release of the CLI
-is 0.9.0, together with the core; #748, #759 and #760, which gate it, are merged. Prebuilt release archives usable
-by `cargo binstall` follow once the output contract is stable.
+is 0.9.1, together with the core: 0.9.0 reached PyPI and npm only (#816). #748, #759 and #760, which
+gate it, are merged. Prebuilt release archives usable by `cargo binstall` follow once the output
+contract is stable.
 
 **Priority**: should
 

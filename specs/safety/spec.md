@@ -522,7 +522,6 @@ pass; the fuzz targets run without crashes.
 - `strip_tags` of sanitized output can exceed the tag limit, because sanitizing writes omitted end
   tags, and then returns escaped text (#809).
 - The `sanitize` fuzz target does not call `sanitize_feed_keeping_blocks` (#813).
-- `acceptance_797_url` tests need the `serde` feature to compile (#816).
 - The `html5ever` serializer itself remains quadratic; the guard only bounds it (#721).
 - `Url` guarantees the scheme only (FR-009); it is not SSRF protection.
 - Mutation survivors accepted in `util/html_cost.rs`: two equivalent fast-path mutants and two in

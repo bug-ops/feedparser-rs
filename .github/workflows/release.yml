@@ -36,7 +36,11 @@ jobs:
         with:
           toolchain: stable
       - run: cargo build --release --all-features -p feedparser-rs -p feedparser-rs-cli
+      # LTO links every test binary separately and does not fit the job timeout.
       - run: cargo test --release -p feedparser-rs -p feedparser-rs-cli
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "false"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
       # In one command: the CLI is packaged against the core version that is not published yet.
       - run: cargo package -p feedparser-rs -p feedparser-rs-cli
 

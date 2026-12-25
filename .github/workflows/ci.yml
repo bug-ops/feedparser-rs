@@ -368,6 +368,11 @@ jobs:
       - name: Run Rust doctests
         run: mise run test:doc
 
+      # release.yml tests without features, so every test target must compile that way
+      - name: Compile tests of the published crates without features
+        if: runner.os == 'Linux'
+        run: cargo test --no-run -p feedparser-rs -p feedparser-rs-cli
+
   # Python bindings tests
   test-python:
     name: Test Python (${{ matrix.os }} - Py${{ matrix.python }})
