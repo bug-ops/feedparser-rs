@@ -694,7 +694,7 @@ checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
 name = "feedparser-rs"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "ammonia",
  "compact_str",
@@ -720,7 +720,7 @@ dependencies = [
 
 [[package]]
 name = "feedparser-rs-cli"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "clap",
  "feedparser-rs",
@@ -730,7 +730,7 @@ dependencies = [
 
 [[package]]
 name = "feedparser-rs-formal-tests"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "feedparser-rs",
  "proptest",
@@ -740,7 +740,7 @@ dependencies = [
 
 [[package]]
 name = "feedparser-rs-node"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "feedparser-rs",
  "jiff",
@@ -752,7 +752,7 @@ dependencies = [
 
 [[package]]
 name = "feedparser-rs-py"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "feedparser-rs",
  "jiff",

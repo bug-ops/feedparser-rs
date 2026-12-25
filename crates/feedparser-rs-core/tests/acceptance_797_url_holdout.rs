@@ -1,5 +1,7 @@
 //! Holdout acceptance tests for #797.
 
+#![cfg(feature = "serde")]
+
 use feedparser_rs::{Enclosure, Link, Url};
 
 #[test]

@@ -65,6 +65,12 @@ related:
 - [x] T023: Document the core crate without default features in `lint:doc` (FR-017) (#799)
 - [ ] T024: Pass the `needs.*.result` values of `ci-success` through `env` (FR-013) (#818)
 
+## Release 0.9.1
+
+- [x] T025: Gate the `serde` tests and compile the published crates' tests without `--all-features` in `ci.yml` (FR-018) (#816)
+- [x] T026: Run the release-profile tests of `release.yml` with LTO off (FR-019) (#816)
+- [ ] T027: Publish 0.9.1 to crates.io with a green `Crates: Verify` job (FR-019, [[cli/spec]] FR-015)
+
 ## See Also
 
 - [[MOC-specs]]

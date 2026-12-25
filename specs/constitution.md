@@ -39,7 +39,7 @@ All parsing logic lives in the core crate; bindings and the CLI only convert opt
 
 ## II. Technology Stack
 
-- Rust edition 2024, MSRV 1.100.0, workspace version 0.9.0.
+- Rust edition 2024, MSRV 1.100.0, workspace version 0.9.1.
 - XML: `quick-xml`; JSON: `serde_json`; encodings: `encoding_rs`; dates: `jiff`;
   sanitization: `ammonia`; HTTP: `reqwest` (blocking, `rustls`).
 - Dependency versions are declared only in the root `[workspace.dependencies]`.

@@ -12,7 +12,8 @@ status: moc
 
 > [!abstract]
 > Index of the `feedparser-rs` specifications. They describe the behaviour of the code at
-> release v0.9.0 (2026-12-25, branch `release/v0.9.0`, changes since v0.8.0 up to #819). Every
+> release v0.9.1 (prepared 2026-12-25, branch `release/v0.9.1`, not yet published). v0.9.0 reached
+> PyPI and npm only (#816), so v0.9.1 is the first crates.io release of 0.9. Every
 > delta under `specs/<capability>/changes/archive/` is merged into its `spec.md`. Where a spec and
 > the code disagree, the code wins and the discrepancy is recorded in the spec.
 
@@ -29,7 +30,7 @@ status: moc
 | XML namespace extensions | [[namespaces/spec\|spec]] | [[namespaces/plan\|plan]] | [[namespaces/tasks\|tasks]] | #817 |
 | iTunes and Podcast 2.0 | [[podcast/spec\|spec]] | [[podcast/plan\|plan]] | [[podcast/tasks\|tasks]] | none |
 | Encoding, dates, text and URL resolution | [[text-processing/spec\|spec]] | [[text-processing/plan\|plan]] | [[text-processing/tasks\|tasks]] | #812 |
-| HTML sanitization, parser limits, URL safety | [[safety/spec\|spec]] | [[safety/plan\|plan]] | [[safety/tasks\|tasks]] | #721, #809, #811, #813, #816 |
+| HTML sanitization, parser limits, URL safety | [[safety/spec\|spec]] | [[safety/plan\|plan]] | [[safety/tasks\|tasks]] | #721, #809, #811, #813 |
 | HTTP fetching | [[http-fetching/spec\|spec]] | [[http-fetching/plan\|plan]] | [[http-fetching/tasks\|tasks]] | #692 |
 | Python bindings | [[python-bindings/spec\|spec]] | [[python-bindings/plan\|plan]] | [[python-bindings/tasks\|tasks]] | none |
 | Node.js bindings | [[node-bindings/spec\|spec]] | [[node-bindings/plan\|plan]] | [[node-bindings/tasks\|tasks]] | none |
