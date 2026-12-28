@@ -36,7 +36,7 @@ napi = "3.16"
 napi-derive = "3.7"
 proptest = "1.12"
 pyo3 = "0.30"
-quick-xml = "0.42"
+quick-xml = "0.43"
 reqwest = { version = "0.13", default-features = false }
 rustix = "1.1.6"
 serde = "1.0"
