@@ -2,14 +2,14 @@ use std::fmt;
 use thiserror::Error;
 
 macro_rules! opaque_error {
-    ($(#[$meta:meta])* $name:ident($inner:ty)) => {
+    ($(#[$meta:meta])* $name:ident($inner:ty) => $display:path) => {
         $(#[$meta])*
         #[derive(Debug)]
         pub struct $name($inner);
 
         impl fmt::Display for $name {
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                self.0.fmt(f)
+                $display(&self.0, f)
             }
         }
 
@@ -21,12 +21,26 @@ macro_rules! opaque_error {
     };
 }
 
+/// Writes an XML error with its cause, which the reader's own `Display` leaves out.
+pub fn fmt_xml_error(error: &quick_xml::Error, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    use quick_xml::Error;
+    match error {
+        Error::Io(e) => write!(f, "I/O error: {e}"),
+        Error::Syntax(e) => write!(f, "syntax error: {e}"),
+        Error::IllFormed(e) => write!(f, "ill-formed document: {e}"),
+        Error::InvalidAttr(e) => write!(f, "error while parsing attribute: {e}"),
+        Error::Encoding(e) => fmt::Display::fmt(e, f),
+        Error::Escape(e) => fmt::Display::fmt(e, f),
+        Error::Namespace(e) => fmt::Display::fmt(e, f),
+    }
+}
+
 opaque_error! {
     /// An XML syntax error reported by the underlying reader.
     ///
     /// The reader's error type is not part of this crate's API; walk
     /// [`std::error::Error::source`] for the original error.
-    XmlParseError(quick_xml::Error)
+    XmlParseError(quick_xml::Error) => fmt_xml_error
 }
 
 #[cfg(feature = "http")]
@@ -35,7 +49,7 @@ opaque_error! {
     ///
     /// The parser's error type is not part of this crate's API; walk
     /// [`std::error::Error::source`] for the original error.
-    UrlParseError(url::ParseError)
+    UrlParseError(url::ParseError) => fmt::Display::fmt
 }
 
 impl XmlParseError {
@@ -116,6 +130,16 @@ mod tests {
         assert!(err.to_string().starts_with("XML parsing error: "));
         assert!(err.to_string().contains(&inner));
         assert_matches!(err, FeedError::XmlError(_));
+    }
+
+    #[test]
+    fn xml_error_display_names_the_cause() {
+        let cause = quick_xml::errors::SyntaxError::UnclosedTag;
+        let err = FeedError::xml(quick_xml::Error::Syntax(cause));
+        assert_eq!(
+            err.to_string(),
+            format!("XML parsing error: syntax error: {cause}")
+        );
     }
 
     #[test]
