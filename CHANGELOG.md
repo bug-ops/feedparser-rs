@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Contributor and agent instructions under `.github/` now match the parser code (#825)
+- Update `quick-xml` to 0.43; XML error messages keep naming the cause (#830)
 
 ## [0.9.1] - 2026-12-25
 

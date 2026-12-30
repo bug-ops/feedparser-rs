@@ -17,6 +17,7 @@ use quick_xml::{
 
 use super::common::decode_entity;
 use crate::ParserLimits;
+use crate::error::fmt_xml_error;
 use crate::types::ParsedFeed;
 use crate::util::base_url::BaseUrlContext;
 
@@ -1163,8 +1164,10 @@ impl<'d> XmlReader<'d> {
     }
 
     fn record_xml_error(&mut self, error: &quick_xml::Error) {
-        self.xml_error
-            .get_or_insert_with(|| format!("XML parsing error: {error}"));
+        self.xml_error.get_or_insert_with(|| {
+            let cause = std::fmt::from_fn(|f| fmt_xml_error(error, f));
+            format!("XML parsing error: {cause}")
+        });
     }
 
     /// Number of elements currently open.
